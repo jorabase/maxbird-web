@@ -23,6 +23,7 @@ import {
   shikhoApi,
 } from './lib/api'
 import { tr, usePreferences } from './lib/preferences'
+import CoursesPage from './pages/CoursesPage'
 
 type AuthStep = 'phone' | 'pin' | 'otp' | 'set-pin' | 'reset-success'
 type Tab = 'home' | 'courses' | 'library' | 'settings'
@@ -626,16 +627,7 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
           </section>
         )}
 
-        {tab === 'courses' && (
-          <EmptyState
-            title={tr(language, 'Courses are being connected', 'কোর্স সংযোগ করা হচ্ছে')}
-            description={tr(
-              language,
-              'The Android course logic is being ported module by module with the same API queries and status rules.',
-              'একই API query ও status rule ব্যবহার করে Android-এর course logic ধাপে ধাপে web-এ আনা হচ্ছে।',
-            )}
-          />
-        )}
+        {tab === 'courses' && <CoursesPage profile={profile} userId={userId} />}
 
         {tab === 'library' && (
           <EmptyState

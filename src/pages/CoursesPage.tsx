@@ -1,0 +1,442 @@
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { ArrowLeft, BookOpen, ChevronRight, LockKeyhole, PlayCircle, Sparkles } from 'lucide-react'
+import {
+  fetchAcademicPrograms,
+  fetchAcademicSubjects,
+  fetchCourseCommerceStatus,
+  fetchPhaseWiseChapters,
+  fetchProgramPhases,
+  formatSyllabusBatchId,
+  isCourseActivelyUnlocked,
+  resolveCourseAccessState,
+  type EnrolledProgram,
+  type OtherProgram,
+} from '../lib/courses'
+import { tr, usePreferences } from '../lib/preferences'
+
+export interface CourseProfile {
+  id?: string
+  first_name?: string
+  last_name?: string
+  avatar?: string
+  study_group?: string
+  passing_year?: string
+  class?: { code?: string; display?: string }
+  school?: { id?: string; name?: string }
+  user?: { phone?: string; email?: string }
+}
+
+type Program = EnrolledProgram | OtherProgram
+
+function programTitle(program: Program): string {
+  return program.title_bn?.trim() || 'MaxBird Course'
+}
+
+function accessLabel(state: string, language: 'bn' | 'en'): string {
+  switch (state) {
+    case 'ACTIVE':
+      return tr(language, 'Unlocked', 'আনলকড')
+    case 'ACCESS_REQUESTED':
+      return tr(language, 'Access requested', 'অ্যাক্সেসের আবেদন করা হয়েছে')
+    case 'APPROVED_TO_BUY':
+      return tr(language, 'Approved to buy', 'কেনার অনুমোদন পেয়েছেন')
+    case 'PAYMENT_PENDING':
+      return tr(language, 'Payment pending', 'পেমেন্ট যাচাই চলছে')
+    case 'PAYMENT_REJECTED':
+      return tr(language, 'Payment rejected', 'পেমেন্ট বাতিল হয়েছে')
+    case 'INSTALLMENT_OVERDUE':
+      return tr(language, 'Installment overdue', 'কিস্তির মেয়াদ শেষ')
+    default:
+      return tr(language, 'Locked', 'লকড')
+  }
+}
+
+export default function CoursesPage({
+  profile,
+  userId,
+}: {
+  profile?: CourseProfile
+  userId: string
+}) {
+  const { language } = usePreferences()
+  const [selectedProgram, setSelectedProgram] = useState<EnrolledProgram | null>(null)
+  const [selectedPhaseId, setSelectedPhaseId] = useState<string>('')
+  const [selectedSubjectCode, setSelectedSubjectCode] = useState<string>('')
+
+  const className = profile?.class?.code?.trim() ?? ''
+  const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
+
+  const programsQuery = useQuery({
+    queryKey: ['academic-programs', batchId, className, profile?.study_group],
+    enabled: Boolean(className),
+    queryFn: () =>
+      fetchAcademicPrograms({
+        batchId,
+        className,
+        group: profile?.study_group,
+        vendor: 'BD',
+      }),
+  })
+
+  const commerceQuery = useQuery({
+    queryKey: ['course-commerce', profile?.user?.phone, userId],
+    queryFn: () =>
+      fetchCourseCommerceStatus({
+        phone: profile?.user?.phone,
+        userId,
+      }),
+  })
+
+  const phasesQuery = useQuery({
+    queryKey: ['program-phases', selectedProgram?.id],
+    enabled: Boolean(selectedProgram?.id),
+    queryFn: () => fetchProgramPhases(selectedProgram!.id),
+  })
+
+  const effectivePhaseId =
+    selectedPhaseId ||
+    phasesQuery.data?.find((phase) => phase.is_current === true)?.id ||
+    phasesQuery.data?.[0]?.id ||
+    ''
+
+  const subjectsQuery = useQuery({
+    queryKey: ['academic-subjects', selectedProgram?.id, effectivePhaseId],
+    enabled: Boolean(selectedProgram?.id),
+    queryFn: () => fetchAcademicSubjects(selectedProgram!.id, effectivePhaseId || null),
+  })
+
+  const chaptersQuery = useQuery({
+    queryKey: [
+      'phase-wise-chapters',
+      selectedProgram?.id,
+      effectivePhaseId,
+      selectedSubjectCode,
+    ],
+    enabled: Boolean(selectedProgram?.id && effectivePhaseId && selectedSubjectCode),
+    queryFn: () =>
+      fetchPhaseWiseChapters(selectedProgram!.id, effectivePhaseId, selectedSubjectCode),
+  })
+
+  const { activePrograms, lockedPrograms } = useMemo(() => {
+    const enrolled = programsQuery.data?.enrolled ?? []
+    const other = programsQuery.data?.other ?? []
+    const combined = [
+      ...enrolled,
+      ...other.filter((program) => !enrolled.some((item) => item.id === program.id)),
+    ] as EnrolledProgram[]
+
+    // CourseViewModel.fetchEnrolledPrograms(): only commerce-unlocked courses
+    // are active; everything else stays in the locked/purchasable list.
+    const active = combined.filter((program) =>
+      isCourseActivelyUnlocked(commerceQuery.data, program.id, program.title_bn),
+    )
+    const activeIds = new Set(active.map((program) => program.id))
+    const locked = combined.filter((program) => !activeIds.has(program.id))
+    return { activePrograms: active, lockedPrograms: locked }
+  }, [commerceQuery.data, programsQuery.data])
+
+  if (!className) {
+    return (
+      <section className="surface rounded-[2rem] p-8 text-center">
+        <BookOpen className="mx-auto text-[#0284C7]" size={36} />
+        <h2 className="font-display mt-4 text-2xl font-extrabold">
+          {tr(language, 'Complete your profile first', 'আগে আপনার প্রোফাইল সম্পূর্ণ করুন')}
+        </h2>
+        <p className="muted mx-auto mt-2 max-w-md">
+          {tr(
+            language,
+            'Your class information is needed to load the correct courses.',
+            'সঠিক কোর্স লোড করতে আপনার শ্রেণির তথ্য দরকার।',
+          )}
+        </p>
+      </section>
+    )
+  }
+
+  if (selectedProgram) {
+    const subjects = subjectsQuery.data?.subjects ?? selectedProgram.subjects ?? []
+    const progressByCode = new Map(
+      (subjectsQuery.data?.subjects_progress_bar ?? []).map((item) => [item.code, item]),
+    )
+
+    return (
+      <section className="space-y-6">
+        <button
+          className="ghost-btn inline-flex items-center gap-2"
+          onClick={() => {
+            setSelectedProgram(null)
+            setSelectedPhaseId('')
+            setSelectedSubjectCode('')
+          }}
+          type="button"
+        >
+          <ArrowLeft size={18} />
+          {tr(language, 'All courses', 'সব কোর্স')}
+        </button>
+
+        <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6] p-7 text-white shadow-2xl shadow-sky-950/20 sm:p-10">
+          {selectedProgram.banner_url && (
+            <img
+              alt=""
+              className="absolute inset-0 h-full w-full object-cover opacity-25"
+              src={selectedProgram.banner_url}
+            />
+          )}
+          <div className="relative">
+            <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-bold">
+              <Sparkles size={16} />
+              {accessLabel('ACTIVE', language)}
+            </div>
+            <h2 className="font-display max-w-3xl text-4xl font-extrabold leading-tight">
+              {programTitle(selectedProgram)}
+            </h2>
+          </div>
+        </div>
+
+        {phasesQuery.data && phasesQuery.data.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {phasesQuery.data.map((phase) => (
+              <button
+                className={`shrink-0 rounded-full px-5 py-2.5 font-extrabold transition ${
+                  effectivePhaseId === phase.id
+                    ? 'bg-gradient-to-r from-[#0284C7] to-[#00B4D8] text-white shadow-lg shadow-sky-500/20'
+                    : 'surface'
+                }`}
+                key={phase.id}
+                onClick={() => {
+                  setSelectedPhaseId(phase.id)
+                  setSelectedSubjectCode('')
+                }}
+                type="button"
+              >
+                {phase.title || phase.id}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {subjectsQuery.isLoading && (
+          <div className="surface rounded-[2rem] p-8 text-center font-bold">
+            {tr(language, 'Loading subjects…', 'বিষয় লোড হচ্ছে…')}
+          </div>
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {subjects.map((subject) => {
+            const progress = progressByCode.get(subject.code)
+            const percentage = Math.max(0, Math.min(100, progress?.percentage ?? 0))
+            return (
+              <button
+                className={`surface group rounded-[1.75rem] p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl ${
+                  selectedSubjectCode === subject.code ? 'ring-2 ring-[#0284C7]' : ''
+                }`}
+                key={subject.code}
+                onClick={() => subject.code && setSelectedSubjectCode(subject.code)}
+                type="button"
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <span
+                    className="grid h-12 w-12 place-items-center rounded-2xl text-white"
+                    style={{ background: subject.color_code || '#0284C7' }}
+                  >
+                    <BookOpen size={22} />
+                  </span>
+                  <ChevronRight className="muted transition group-hover:translate-x-1" />
+                </div>
+                <h3 className="font-display mt-4 text-lg font-extrabold">
+                  {subject.display_bn || subject.code}
+                </h3>
+                {progress && (
+                  <>
+                    <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-500/15">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#0284C7] to-[#10B981]"
+                        style={{ width: `${percentage}%` }}
+                      />
+                    </div>
+                    <p className="muted mt-2 text-sm font-semibold">
+                      {progress.completed_chapters ?? 0}/{progress.total_chapters ?? 0}{' '}
+                      {tr(language, 'chapters', 'অধ্যায়')}
+                    </p>
+                  </>
+                )}
+              </button>
+            )
+          })}
+        </div>
+
+        {selectedSubjectCode && (
+          <div>
+            <h3 className="font-display mb-4 text-2xl font-extrabold">
+              {tr(language, 'Chapters', 'অধ্যায়সমূহ')}
+            </h3>
+            {chaptersQuery.isLoading && (
+              <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                {tr(language, 'Loading chapters…', 'অধ্যায় লোড হচ্ছে…')}
+              </div>
+            )}
+            {chaptersQuery.isError && (
+              <div className="surface rounded-[2rem] p-8 text-center">
+                <p className="font-bold text-rose-500">
+                  {chaptersQuery.error instanceof Error
+                    ? chaptersQuery.error.message
+                    : tr(language, 'Could not load chapters', 'অধ্যায় লোড করা যায়নি')}
+                </p>
+              </div>
+            )}
+            <div className="space-y-3">
+              {chaptersQuery.data?.map((chapter, index) => (
+                <article
+                  className="surface flex items-center gap-4 rounded-[1.5rem] p-4 shadow-sm transition hover:shadow-lg sm:p-5"
+                  key={chapter.id}
+                >
+                  <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sky-500/12 font-display font-extrabold text-[#0284C7]">
+                    {chapter.chapter_no ?? chapter.no ?? index + 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h4 className="truncate font-extrabold">
+                      {chapter.chapter_name || chapter.name || tr(language, 'Chapter', 'অধ্যায়')}
+                    </h4>
+                    <p className="muted text-sm">
+                      {chapter.class_counter ?? 0} {tr(language, 'classes', 'ক্লাস')} •{' '}
+                      {chapter.exam_counter ?? 0} {tr(language, 'exams', 'পরীক্ষা')}
+                    </p>
+                  </div>
+                  <PlayCircle className="shrink-0 text-[#0284C7]" size={26} />
+                </article>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    )
+  }
+
+  return (
+    <section className="space-y-8">
+      <div>
+        <h2 className="font-display text-3xl font-extrabold">
+          {tr(language, 'My courses', 'আমার কোর্স')}
+        </h2>
+        <p className="muted mt-1">
+          {profile?.class?.display || className}
+          {batchId ? ` • ${batchId}` : ''}
+        </p>
+      </div>
+
+      {(programsQuery.isLoading || commerceQuery.isLoading) && (
+        <div className="surface rounded-[2rem] p-10 text-center font-bold">
+          {tr(language, 'Loading courses…', 'কোর্স লোড হচ্ছে…')}
+        </div>
+      )}
+
+      {programsQuery.isError && (
+        <div className="surface rounded-[2rem] p-8 text-center">
+          <p className="font-extrabold text-rose-500">
+            {programsQuery.error instanceof Error
+              ? programsQuery.error.message
+              : tr(
+                  language,
+                  'Could not load course list. Please check your internet connection and try again.',
+                  'কোর্স তালিকা লোড করা যায়নি। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।',
+                )}
+          </p>
+          <button className="ghost-btn mt-5" onClick={() => programsQuery.refetch()} type="button">
+            {tr(language, 'Try again', 'আবার চেষ্টা করুন')}
+          </button>
+        </div>
+      )}
+
+      {!programsQuery.isLoading && activePrograms.length === 0 && (
+        <div className="surface rounded-[2rem] p-8 text-center">
+          <LockKeyhole className="mx-auto text-[#0284C7]" size={36} />
+          <h3 className="font-display mt-4 text-xl font-extrabold">
+            {tr(language, 'No unlocked course yet', 'এখনো কোনো আনলকড কোর্স নেই')}
+          </h3>
+          <p className="muted mx-auto mt-2 max-w-md">
+            {tr(
+              language,
+              'Courses approved or unlocked by admin will appear here.',
+              'অ্যাডমিন অনুমোদন বা আনলক করলে কোর্স এখানে দেখা যাবে।',
+            )}
+          </p>
+        </div>
+      )}
+
+      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+        {activePrograms.map((program) => (
+          <button
+            className="surface group overflow-hidden rounded-[2rem] text-left shadow-sm transition hover:-translate-y-1 hover:shadow-2xl"
+            key={program.id}
+            onClick={() => setSelectedProgram(program)}
+            type="button"
+          >
+            {program.banner_url ? (
+              <img alt="" className="h-44 w-full object-cover" src={program.banner_url} />
+            ) : (
+              <div className="h-44 bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6]" />
+            )}
+            <div className="p-5">
+              <span className="rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-extrabold text-emerald-600 dark:text-emerald-300">
+                {accessLabel('ACTIVE', language)}
+              </span>
+              <h3 className="font-display mt-3 text-xl font-extrabold leading-snug">
+                {programTitle(program)}
+              </h3>
+              <p className="muted mt-2 text-sm">
+                {program.subjects?.length ?? 0} {tr(language, 'subjects', 'বিষয়')}
+              </p>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      {lockedPrograms.length > 0 && (
+        <div>
+          <h3 className="font-display mb-4 text-2xl font-extrabold">
+            {tr(language, 'More courses', 'আরও কোর্স')}
+          </h3>
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {lockedPrograms.map((program) => {
+              const state = resolveCourseAccessState(
+                commerceQuery.data,
+                program.id,
+                program.title_bn,
+              )
+              return (
+                <article
+                  className="surface overflow-hidden rounded-[2rem] shadow-sm"
+                  key={program.id}
+                >
+                  <div className="relative">
+                    {program.banner_url ? (
+                      <img
+                        alt=""
+                        className="h-44 w-full object-cover opacity-80"
+                        src={program.banner_url}
+                      />
+                    ) : (
+                      <div className="h-44 bg-gradient-to-br from-[#111C2D] to-[#1A283F]" />
+                    )}
+                    <span className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-black/45 text-white backdrop-blur">
+                      <LockKeyhole size={19} />
+                    </span>
+                  </div>
+                  <div className="p-5">
+                    <span className="rounded-full bg-amber-500/12 px-3 py-1 text-xs font-extrabold text-amber-600 dark:text-amber-300">
+                      {accessLabel(state, language)}
+                    </span>
+                    <h4 className="font-display mt-3 text-lg font-extrabold leading-snug">
+                      {programTitle(program)}
+                    </h4>
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
