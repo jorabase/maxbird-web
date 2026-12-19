@@ -118,9 +118,9 @@ export interface QuizResultSummaryPayload {
 
 export function quizBadgeImageUrl(summary?: QuizResultSummaryPayload | null): string | null {
   if (!summary?.badge_image_base_url?.trim() || !summary.badge_image_name?.trim()) return null
-  return `${summary.badge_image_base_url.trim().replace(/\/$/, '')}/male/${summary.badge_image_name
+  return `${summary.badge_image_base_url.trim().replace(/\/+$/, '')}/male/${summary.badge_image_name
     .trim()
-    .replace(/^\//, '')}`
+    .replace(/^\/+/, '')}`
 }
 
 function normalizeBengali(value?: string | null): string {
@@ -371,8 +371,9 @@ export async function startPracticeQuizSession(input: {
 export interface QuestionAnswerPayload {
   id: string
   given_ans: string
-  start_time: string
-  submit_time: string
+  start_time?: string
+  submit_time?: string
+  is_submitted?: boolean
 }
 
 export async function submitPracticeQuizSession(input: {
@@ -492,9 +493,9 @@ export async function fetchMcqSessionFeedback(
       }
     }`,
   )
-  if (full) return full
-
-  const core = await fetchFeedbackOnce(
+  const session =
+    full ??
+    (await fetchFeedbackOnce(
     sessionId,
     `query getMcqSessionFeedback($sessionId: String!) {
       getMcqSessionFeedback(session_id: $sessionId) {
@@ -514,9 +515,33 @@ export async function fetchMcqSessionFeedback(
         }
       }
     }`,
-  )
-  if (!core) throw new Error('Could not load solution')
-  return core
+    ))
+  if (!session) throw new Error('Could not load solution')
+
+  // Android repository: if any feedback question title is missing, enrich
+  // title/description/question_no/source/mcq_options from getMcqSession.
+  if (session.questions?.some((question) => !question.title?.trim())) {
+    const baseSession = await getMcqSession(sessionId).catch(() => null)
+    const baseById = new Map((baseSession?.questions ?? []).map((question) => [question.id, question]))
+    if (baseById.size) {
+      return {
+        ...session,
+        questions: (session.questions ?? []).map((question, index) => {
+          const original = baseById.get(question.id) ?? baseSession?.questions?.[index]
+          if (!original) return question
+          return {
+            ...question,
+            title: question.title?.trim() ? question.title : original.title,
+            description: question.description?.trim() ? question.description : original.description,
+            question_no: question.question_no?.trim() ? question.question_no : original.question_no,
+            source: question.source?.trim() ? question.source : original.source,
+            mcq_options: question.mcq_options?.length ? question.mcq_options : original.mcq_options,
+          }
+        }),
+      }
+    }
+  }
+  return session
 }
 
 export async function getMcqSession(

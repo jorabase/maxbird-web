@@ -78,6 +78,18 @@ export function getWebDeviceId(): string {
   return deviceId
 }
 
+// SessionManager.getGoogleAdsId(): a persisted UUID is generated on first
+// use and sent on sendSms/login; it is never null/blank in Android.
+export function getGoogleAdsId(): string {
+  const key = 'google_ads_id'
+  let adsId = localStorage.getItem(key)
+  if (!adsId?.trim()) {
+    adsId = crypto.randomUUID()
+    localStorage.setItem(key, adsId)
+  }
+  return adsId
+}
+
 async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -134,7 +146,7 @@ export const shikhoApi = {
       type: 'student',
       auth_type: authType,
       vendor: 'shikho',
-      google_ads_id: null,
+      google_ads_id: getGoogleAdsId(),
     })
   },
 
@@ -146,7 +158,12 @@ export const shikhoApi = {
     })
   },
 
-  signup(phone: string, otp: string, password?: string) {
+  signup(
+    phone: string,
+    otp: string,
+    password?: string,
+    profileOverride?: { first_name?: string; gender?: string },
+  ) {
     return postJson<AuthResponse>('/api/shikho/auth/signup', {
       type: 'student',
       auth_type: 'signup',
@@ -154,9 +171,9 @@ export const shikhoApi = {
       otp,
       source: 'website',
       profile: {
-        first_name: '',
+        first_name: profileOverride?.first_name ?? '',
         class: { code: 'C11' },
-        gender: '',
+        gender: profileOverride?.gender ?? '',
         avatar: '',
         study_group: 'HUM',
         type: 'student',
@@ -172,7 +189,7 @@ export const shikhoApi = {
       otp,
       type: 'student',
       profile: { device_id: getWebDeviceId() },
-      google_ads_id: null,
+      google_ads_id: getGoogleAdsId(),
     })
   },
 

@@ -77,3 +77,48 @@ class MaxBirdDatabase extends Dexie {
 }
 
 export const db = new MaxBirdDatabase()
+
+const COMPLETED_LESSONS_KEY = 'completed_lessons'
+
+export function getSessionCompletedLessonIds(): Set<string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(COMPLETED_LESSONS_KEY) ?? '[]') as unknown
+    return new Set(
+      (Array.isArray(parsed) ? parsed : []).filter(
+        (value): value is string => typeof value === 'string' && value.trim().length > 0,
+      ),
+    )
+  } catch {
+    return new Set()
+  }
+}
+
+/** Android completed set = Room completed_items IDs ∪ SessionManager set. */
+export async function getCompletedLessonIds(): Promise<Set<string>> {
+  const rows = await db.completedItems.toArray().catch(() => [] as CompletedItem[])
+  const ids = getSessionCompletedLessonIds()
+  for (const row of rows) if (row.itemId?.trim()) ids.add(row.itemId)
+  // Repository syncs DB IDs back into the session set.
+  try {
+    localStorage.setItem(COMPLETED_LESSONS_KEY, JSON.stringify([...ids]))
+  } catch { /* browser-local only */ }
+  return ids
+}
+
+export async function markLessonCompleted(item: Partial<CompletedItem> & { itemId: string }): Promise<void> {
+  if (!item.itemId?.trim()) return
+  await db.completedItems.put({
+    itemType: 'LESSON',
+    title: '',
+    subjectId: '',
+    programId: '',
+    chapterId: '',
+    completedAt: Date.now(),
+    ...item,
+  })
+  const ids = getSessionCompletedLessonIds()
+  ids.add(item.itemId)
+  try {
+    localStorage.setItem(COMPLETED_LESSONS_KEY, JSON.stringify([...ids]))
+  } catch { /* browser-local only */ }
+}

@@ -93,23 +93,92 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
   const [otp, setOtp] = useState('')
   const [pin, setPin] = useState('')
   const [confirmPin, setConfirmPin] = useState('')
-  const [isSignup, setIsSignup] = useState(false)
+  const [, setIsSignup] = useState(false)
   const [lastVerifiedOtp, setLastVerifiedOtp] = useState('')
   const [message, setMessage] = useState('')
+  // AuthViewModel OTP cooldown state (default 120s, server next_otp_in_seconds).
+  const [otpRemainingSeconds, setOtpRemainingSeconds] = useState(120)
+  const [hasRateLimitPendingOtp, setHasRateLimitPendingOtp] = useState(false)
+  const [lastOtpPhone, setLastOtpPhone] = useState('')
+  const [lastOtpAuthType, setLastOtpAuthType] = useState('signup')
+  const [sendingOtp, setSendingOtp] = useState(false)
+
+  useEffect(() => {
+    if (step !== 'otp' || otpRemainingSeconds <= 0) return
+    const timer = window.setInterval(
+      () => setOtpRemainingSeconds((current) => Math.max(0, current - 1)),
+      1000,
+    )
+    return () => window.clearInterval(timer)
+  }, [step, otpRemainingSeconds > 0])
+
+  const serverErrorParts = (error: unknown): { message?: string; nextOtp?: number } => {
+    if (!(error instanceof ApiError)) return {}
+    const payload = error.payload as
+      | { error?: string; message?: string; next_otp_in_seconds?: number }
+      | null
+    const nextOtp =
+      typeof payload?.next_otp_in_seconds === 'number' && payload.next_otp_in_seconds >= 0
+        ? payload.next_otp_in_seconds
+        : undefined
+    return { message: payload?.error || payload?.message || undefined, nextOtp }
+  }
 
   const sendSms = async (targetPhone: string, targetAuthType: string) => {
-    const response = await shikhoApi.sendSms(targetPhone, targetAuthType)
-    if (response.code === 200 || response.code === 201) {
-      setPhone(targetPhone)
-      setAuthType(targetAuthType)
-      setStep('otp')
-      return
+    setLastOtpPhone(targetPhone)
+    setLastOtpAuthType(targetAuthType)
+    setSendingOtp(true)
+    try {
+      const response = await shikhoApi.sendSms(targetPhone, targetAuthType)
+      if (response.code === 200 || response.code === 201) {
+        setOtpRemainingSeconds(response.next_otp_in_seconds ?? 120)
+        setHasRateLimitPendingOtp(false)
+        setPhone(targetPhone)
+        setAuthType(targetAuthType)
+        setStep('otp')
+        return
+      }
+      if (typeof response.next_otp_in_seconds === 'number' && response.next_otp_in_seconds >= 0) {
+        setOtpRemainingSeconds(response.next_otp_in_seconds)
+      }
+      if (response.code === 429 || (response.next_otp_in_seconds ?? 0) > 0) {
+        setHasRateLimitPendingOtp(true)
+      }
+      throw new Error(
+        response.error ||
+          response.message ||
+          tr(language, 'Could not send OTP. Please try again shortly.', 'ওটিপি পাঠানো যায়নি। একটু পর আবার চেষ্টা করুন।'),
+      )
+    } catch (error) {
+      if (error instanceof ApiError) {
+        const { message: serverMessage, nextOtp } = serverErrorParts(error)
+        if (nextOtp !== undefined) setOtpRemainingSeconds(nextOtp)
+        if (error.status === 429 || (nextOtp ?? 0) > 0) setHasRateLimitPendingOtp(true)
+        throw new Error(
+          serverMessage ||
+            tr(
+              language,
+              `Could not send OTP (HTTP ${error.status})`,
+              `ওটিপি পাঠানো যায়নি (HTTP ${error.status})`,
+            ),
+        )
+      }
+      throw error
+    } finally {
+      setSendingOtp(false)
     }
-    throw new Error(
-      response.error ||
-        response.message ||
-        tr(language, 'Could not send OTP. Please try again shortly.', 'ওটিপি পাঠানো যায়নি। একটু পর আবার চেষ্টা করুন।'),
-    )
+  }
+
+  // AuthViewModel.proceedToOtpDuringCooldown()
+  const proceedToOtpDuringCooldown = () => {
+    const target = formatPhone(phoneInput) || lastOtpPhone
+    if (target.length === 13 && target.startsWith('8801')) {
+      setPhone(target)
+      setAuthType(lastOtpPhone === target ? lastOtpAuthType : 'signup')
+      setHasRateLimitPendingOtp(false)
+      setMessage('')
+      setStep('otp')
+    }
   }
 
   const checkUser = useMutation({
@@ -117,9 +186,14 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
       const formattedPhone = formatPhone(phoneInput)
       if (formattedPhone.length !== 13 || !formattedPhone.startsWith('8801')) {
         throw new Error(
-          tr(language, 'Enter a valid 11-digit mobile number.', 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন।'),
+          tr(
+            language,
+            'Enter a valid 11-digit mobile number (e.g. 017...)',
+            'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (যেমন: 017...)',
+          ),
         )
       }
+      setHasRateLimitPendingOtp(false)
 
       try {
         const response = await shikhoApi.checkUser(formattedPhone)
@@ -136,6 +210,9 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
           await sendSms(formattedPhone, 'signup')
           return
         }
+        if (error instanceof ApiError) {
+          throw new Error(serverErrorParts(error).message || `API Error: ${error.status}`)
+        }
         throw error
       }
     },
@@ -143,12 +220,25 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
   })
 
   const submitPin = useMutation({
-    mutationFn: async () => {
-      const cleanPin = normalizeDigits(pin).replace(/\D/g, '')
+    mutationFn: async (pinValue?: string) => {
+      const cleanPin = normalizeDigits(pinValue ?? pin).replace(/\D/g, '')
       if (cleanPin.length !== 6) {
         throw new Error(tr(language, 'Enter your 6-digit PIN.', 'আপনার ৬ ডিজিটের পিন দিন।'))
       }
-      const response = await shikhoApi.login(phone, cleanPin)
+      let response
+      try {
+        response = await shikhoApi.login(phone, cleanPin)
+      } catch (error) {
+        if (error instanceof ApiError) {
+          throw new Error(
+            serverErrorParts(error).message ||
+              tr(language, 'Incorrect PIN. Please try again.', 'ভুল পিন দিয়েছেন, আবার চেষ্টা করুন।'),
+          )
+        }
+        throw new Error(
+          tr(language, 'Login failed. Please try again.', 'লগইন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।'),
+        )
+      }
       if (!response.authenticated) {
         throw new Error(
           response.error ||
@@ -162,13 +252,34 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
   })
 
   const submitOtp = useMutation({
-    mutationFn: async () => {
-      const cleanOtp = normalizeDigits(otp).replace(/\D/g, '')
+    mutationFn: async (otpValue?: string) => {
+      const cleanOtp = normalizeDigits(otpValue ?? otp).replace(/\D/g, '')
       if (cleanOtp.length !== 4) {
-        throw new Error(tr(language, 'Please enter a valid OTP', 'সঠিক OTP প্রদান করুন'))
+        throw new Error(tr(language, 'Enter a valid 4-digit OTP', '৪ সংখ্যার সঠিক OTP দিন'))
       }
 
-      const verifyResponse = await shikhoApi.verifyOtp(phone, cleanOtp)
+      let verifyResponse
+      try {
+        verifyResponse = await shikhoApi.verifyOtp(phone, cleanOtp)
+      } catch (error) {
+        if (error instanceof ApiError) {
+          throw new Error(
+            serverErrorParts(error).message ||
+              tr(
+                language,
+                'OTP verification failed. Please enter a valid OTP.',
+                'OTP ভেরিফিকেশন ব্যর্থ হয়েছে। সঠিক OTP দিন।',
+              ),
+          )
+        }
+        throw new Error(
+          tr(
+            language,
+            'OTP verification failed. Please try again.',
+            'OTP ভেরিফিকেশন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।',
+          ),
+        )
+      }
       if (verifyResponse.code !== 200 && verifyResponse.code !== 201) {
         throw new Error(
           verifyResponse.error ||
@@ -231,7 +342,11 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
 
       const session = await shikhoApi.session()
       if (!session.authenticated && lastVerifiedOtp) {
-        await shikhoApi.signup(phone, lastVerifiedOtp, cleanPin)
+        // Android deferred signup: first_name Student/শিক্ষার্থী, gender M.
+        await shikhoApi.signup(phone, lastVerifiedOtp, cleanPin, {
+          first_name: tr(language, 'Student', 'শিক্ষার্থী'),
+          gender: 'M',
+        }).catch(() => undefined)
       }
 
       const response = await shikhoApi.graphql<{ setUserPin?: { message?: string } }>(
@@ -246,17 +361,24 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
         !nextSession.authenticated
       ) {
         throw new Error(
-          response.errors?.[0]?.message ||
-            tr(language, 'Could not set PIN. Please try again.', 'PIN সেট করা যায়নি। আবার চেষ্টা করুন।'),
+          responseMessage ||
+            tr(language, 'Could not set PIN. Please try again.', 'পিন সেট করা যায়নি। আবার চেষ্টা করুন।'),
         )
       }
+      // Android setPin() auto-logs-out and clears the session on success;
+      // ResetSuccess then routes to PIN login, not straight home.
+      await shikhoApi.logout().catch(() => undefined)
     },
     onSuccess: () => setStep('reset-success'),
     onError: (error) => setMessage(errorMessage(error, language)),
   })
 
   const busy =
-    checkUser.isPending || submitPin.isPending || submitOtp.isPending || setPinMutation.isPending
+    sendingOtp ||
+    checkUser.isPending ||
+    submitPin.isPending ||
+    submitOtp.isPending ||
+    setPinMutation.isPending
 
   return (
     <main className="relative min-h-screen overflow-hidden px-4 py-6 sm:px-8">
@@ -311,7 +433,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
               {step === 'pin' && tr(language, 'Enter your PIN', 'আপনার PIN দিন')}
               {step === 'otp' && tr(language, 'Enter OTP', 'OTP দিন')}
               {step === 'set-pin' && tr(language, 'Set your PIN', 'আপনার PIN সেট করুন')}
-              {step === 'reset-success' && tr(language, 'PIN set successfully', 'PIN সফলভাবে সেট হয়েছে')}
+              {step === 'reset-success' && tr(language, 'All Set!', 'অভিনন্দন!')}
             </h2>
             <p className="muted mt-2">
               {step === 'phone'
@@ -334,12 +456,31 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                     autoComplete="tel"
                     placeholder="01XXXXXXXXX"
                     value={phoneInput}
-                    onChange={(event) => setPhoneInput(event.target.value)}
+                    onChange={(event) => {
+                      let sanitized = normalizeDigits(event.target.value).replace(/\D/g, '')
+                      if (sanitized.startsWith('8801') && sanitized.length > 11) {
+                        sanitized = sanitized.slice(2)
+                      }
+                      if (sanitized.length <= 11) {
+                        setPhoneInput(sanitized)
+                        setMessage('')
+                      }
+                    }}
                     onKeyDown={(event) => event.key === 'Enter' && checkUser.mutate()}
                   />
                   <button className="primary-btn" disabled={busy} onClick={() => checkUser.mutate()} type="button">
                     {busy ? tr(language, 'Please wait…', 'অপেক্ষা করুন…') : tr(language, 'Continue', 'এগিয়ে যান')}
                   </button>
+                  {hasRateLimitPendingOtp && phoneInput.length >= 10 && (
+                    <button
+                      className="ghost-btn w-full"
+                      disabled={busy}
+                      onClick={proceedToOtpDuringCooldown}
+                      type="button"
+                    >
+                      {tr(language, 'Already have an OTP? Enter OTP →', 'ইতিমধ্যে OTP পেয়েছেন? ওটিপি দিন →')}
+                    </button>
+                  )}
                 </>
               )}
 
@@ -356,10 +497,12 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                     onChange={(event) => {
                       const next = normalizeDigits(event.target.value).replace(/\D/g, '').slice(0, 6)
                       setPin(next)
+                      setMessage('')
+                      if (step === 'pin' && next.length === 6 && !busy) submitPin.mutate(next)
                     }}
                     onKeyDown={(event) =>
                       event.key === 'Enter' &&
-                      (step === 'pin' ? submitPin.mutate() : setPinMutation.mutate())
+                      (step === 'pin' ? submitPin.mutate(undefined) : setPinMutation.mutate())
                     }
                   />
                   {step === 'set-pin' && (
@@ -371,16 +514,17 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                       placeholder={tr(language, 'Confirm PIN', 'পিন নিশ্চিত করুন')}
                       type="password"
                       value={confirmPin}
-                      onChange={(event) =>
+                      onChange={(event) => {
                         setConfirmPin(normalizeDigits(event.target.value).replace(/\D/g, '').slice(0, 6))
-                      }
+                        setMessage('')
+                      }}
                       onKeyDown={(event) => event.key === 'Enter' && setPinMutation.mutate()}
                     />
                   )}
                   <button
                     className="primary-btn"
                     disabled={busy}
-                    onClick={() => (step === 'pin' ? submitPin.mutate() : setPinMutation.mutate())}
+                    onClick={() => (step === 'pin' ? submitPin.mutate(undefined) : setPinMutation.mutate())}
                     type="button"
                   >
                     {busy
@@ -418,36 +562,71 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                     maxLength={4}
                     placeholder="••••"
                     value={otp}
-                    onChange={(event) => setOtp(event.target.value)}
-                    onKeyDown={(event) => event.key === 'Enter' && submitOtp.mutate()}
+                    onChange={(event) => {
+                      const next = normalizeDigits(event.target.value).replace(/\D/g, '').slice(0, 4)
+                      setOtp(next)
+                      setMessage('')
+                      if (next.length === 4 && !busy) submitOtp.mutate(next)
+                    }}
+                    onKeyDown={(event) => event.key === 'Enter' && submitOtp.mutate(undefined)}
                   />
-                  <button className="primary-btn" disabled={busy} onClick={() => submitOtp.mutate()} type="button">
+                  <button className="primary-btn" disabled={busy} onClick={() => submitOtp.mutate(undefined)} type="button">
                     {busy ? tr(language, 'Please wait…', 'অপেক্ষা করুন…') : tr(language, 'Verify OTP', 'OTP যাচাই করুন')}
                   </button>
-                  <button
-                    className="ghost-btn w-full"
-                    disabled={busy}
-                    onClick={async () => {
-                      setMessage('')
-                      try {
-                        await sendSms(phone, authType)
-                      } catch (error) {
-                        setMessage(errorMessage(error, language))
-                      }
-                    }}
-                    type="button"
-                  >
-                    {tr(language, 'Resend OTP', 'আবার OTP পাঠান')}
-                  </button>
+                  {otpRemainingSeconds > 0 ? (
+                    <p className="muted text-center text-sm font-semibold">
+                      {tr(language, 'You can request a new OTP in:', 'নতুন OTP পাঠাতে অপেক্ষা করুন:')}{' '}
+                      <span className="font-extrabold text-rose-500">
+                        {String(Math.floor(otpRemainingSeconds / 60)).padStart(2, '0')} :{' '}
+                        {String(otpRemainingSeconds % 60).padStart(2, '0')}{' '}
+                        {otpRemainingSeconds < 60
+                          ? tr(language, 'sec', 'সেকেন্ড')
+                          : tr(language, 'min', 'মিনিট')}
+                      </span>
+                    </p>
+                  ) : (
+                    <button
+                      className="ghost-btn w-full"
+                      disabled={busy}
+                      onClick={async () => {
+                        setMessage('')
+                        try {
+                          await sendSms(phone, authType)
+                        } catch (error) {
+                          setMessage(errorMessage(error, language))
+                        }
+                      }}
+                      type="button"
+                    >
+                      {tr(language, 'Resend OTP', 'পুনরায় OTP পাঠান')}
+                    </button>
+                  )}
                 </>
               )}
 
               {step === 'reset-success' && (
-                <button className="primary-btn" onClick={onAuthenticated} type="button">
-                  {isSignup
-                    ? tr(language, 'Start learning', 'শেখা শুরু করুন')
-                    : tr(language, 'Go to home', 'হোমে যান')}
-                </button>
+                <>
+                  <p className="muted text-center font-semibold">
+                    {tr(
+                      language,
+                      'Your account is ready. Log in with your PIN to continue.',
+                      'আপনার অ্যাকাউন্ট প্রস্তুত। পিন দিয়ে লগইন করে এগিয়ে যান।',
+                    )}
+                  </p>
+                  <button
+                    className="primary-btn"
+                    onClick={() => {
+                      setPin('')
+                      setConfirmPin('')
+                      setOtp('')
+                      setMessage('')
+                      setStep('pin')
+                    }}
+                    type="button"
+                  >
+                    {tr(language, 'Log In', 'লগইন করুন')}
+                  </button>
+                </>
               )}
 
               {step !== 'phone' && step !== 'reset-success' && (

@@ -7,7 +7,7 @@
 // real web OneSignal status only; no FCM fields are impersonated.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Bell, BellRing, CalendarClock, Copy, RefreshCw, Terminal } from 'lucide-react'
+import { AlarmClock, Bell, BellRing, CalendarClock, Copy, Plus, RefreshCw, Terminal, Trash2 } from 'lucide-react'
 import {
   fetchAcademicPrograms,
   fetchCourseCommerceStatus,
@@ -19,10 +19,14 @@ import {
 import { fetchWeeklyRoutine } from '../lib/routine'
 import {
   LEAD_TIME_OPTIONS,
+  cleanupLegacyCustomAlarms,
   extractClassReminders,
   fireDueClassReminders,
+  fireDueCustomAlarms,
   getLeadTimeMinutes,
+  saveCustomAlarms,
   setLeadTimeMinutes,
+  type CustomAlarm,
 } from '../lib/classReminders'
 import {
   getOneSignalStatus,
@@ -109,6 +113,7 @@ export default function NotificationSettingsPanel({
   })
   const effectivePhaseId =
     phasesQuery.data?.find((phase) => phase.is_current === true)?.id ??
+    phasesQuery.data?.find((phase) => phase.status?.toUpperCase() === 'ACTIVE')?.id ??
     phasesQuery.data?.[0]?.id ??
     ''
   const routineQuery = useQuery({
@@ -120,16 +125,24 @@ export default function NotificationSettingsPanel({
     () => extractClassReminders(routineQuery.data ?? [], leadTime, language),
     [language, leadTime, routineQuery.data],
   )
-  const remindersRef = useRef(reminders)
+  const firingReminders = useMemo(
+    () =>
+      extractClassReminders(routineQuery.data ?? [], leadTime, language, Date.now(), true),
+    [language, leadTime, routineQuery.data],
+  )
+  const remindersRef = useRef(firingReminders)
   useEffect(() => {
-    remindersRef.current = reminders
+    remindersRef.current = firingReminders
   })
 
   // In-page reminder ticker: reliable while this tab is open.
   useEffect(() => {
     let cancelled = false
     const tick = async () => {
-      const fired = await fireDueClassReminders(remindersRef.current, leadTime, language)
+      const fired = [
+        ...(await fireDueClassReminders(remindersRef.current, leadTime, language)),
+        ...(await fireDueCustomAlarms()),
+      ]
       if (!cancelled) fired.forEach(log)
     }
     void tick()
@@ -140,6 +153,67 @@ export default function NotificationSettingsPanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [language, leadTime])
+
+  // Custom alarms (Android CustomAlarmScheduler); legacy test_* cleaned on open.
+  const [customAlarms, setCustomAlarms] = useState<CustomAlarm[]>(() =>
+    cleanupLegacyCustomAlarms(),
+  )
+  const [alarmTitle, setAlarmTitle] = useState('')
+  const [alarmMessage, setAlarmMessage] = useState('')
+  const [alarmTime, setAlarmTime] = useState('')
+  const [alarmError, setAlarmError] = useState('')
+  const [showAlarmForm, setShowAlarmForm] = useState(false)
+
+  const openAlarmForm = () => {
+    const trigger = new Date(Date.now() + 30 * 60_000)
+    trigger.setSeconds(0, 0)
+    const dhaka = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }).formatToParts(trigger)
+    const part = (type: string) => dhaka.find((item) => item.type === type)?.value ?? ''
+    setAlarmTime(
+      `${part('year')}-${part('month')}-${part('day')}T${part('hour') === '24' ? '00' : part('hour')}:${part('minute')}`,
+    )
+    setAlarmTitle(tr(language, 'Study & Revision Reminder', 'পড়ার ও রিভিশন রিমাইন্ডার'))
+    setAlarmMessage(
+      tr(
+        language,
+        'Time to review chapter notes and solve practice quizzes!',
+        'নির্ধারিত অধ্যায়ের নোট ও প্র্যাকটিস কুইজ সমাধান করার সময় হয়েছে!',
+      ),
+    )
+    setAlarmError('')
+    setShowAlarmForm(true)
+  }
+
+  const addCustomAlarm = () => {
+    // datetime-local value is Asia/Dhaka wall time.
+    const triggerTimeMs = Date.parse(`${alarmTime}:00+06:00`)
+    if (!Number.isFinite(triggerTimeMs) || triggerTimeMs <= Date.now()) {
+      setAlarmError(
+        tr(language, 'Please select a future time', 'ভবিষ্যতের কোনো সময় নির্বাচন করুন'),
+      )
+      return
+    }
+    const alarm: CustomAlarm = {
+      id: `custom_${Date.now()}`,
+      title: alarmTitle.trim() || tr(language, 'Study Reminder', 'স্টাডি রিমাইন্ডার'),
+      message: alarmMessage.trim() || tr(language, 'Time to study!', 'পড়ার সময় হয়েছে!'),
+      triggerTimeMs,
+      isEnabled: true,
+    }
+    const next = [...customAlarms, alarm]
+    saveCustomAlarms(next)
+    setCustomAlarms(next)
+    setShowAlarmForm(false)
+  }
+
+  const updateCustomAlarms = (next: CustomAlarm[]) => {
+    saveCustomAlarms(next)
+    setCustomAlarms(next)
+  }
 
   const permissionLabel =
     status.permission === 'granted'
@@ -292,6 +366,108 @@ export default function NotificationSettingsPanel({
             {activeProgram
               ? tr(language, 'No upcoming class was returned for this course.', 'এই কোর্সের জন্য কোনো আসন্ন ক্লাস পাওয়া যায়নি।')
               : tr(language, 'No active course is unlocked yet, so class reminders cannot be loaded.', 'এখনো কোনো চালু কোর্স আনলক হয়নি, তাই ক্লাস রিমাইন্ডার লোড করা যাচ্ছে না।')}
+          </p>
+        )}
+      </div>
+
+      {/* Custom study alarms */}
+      <div className="surface-2 mt-4 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2 font-extrabold">
+            <AlarmClock className="text-[#0284C7]" size={19} />
+            {tr(language, 'Custom alarms', 'কাস্টম অ্যালার্ম')}
+          </span>
+          <button className="ghost-btn inline-flex items-center gap-2" onClick={openAlarmForm} type="button">
+            <Plus size={16} /> {tr(language, 'Add alarm', 'অ্যালার্ম যোগ করুন')}
+          </button>
+        </div>
+        <p className="muted mt-2 text-sm font-semibold">
+          {tr(
+            language,
+            'Custom alarms fire while MaxBird Web is open in a tab.',
+            'কাস্টম অ্যালার্ম MaxBird Web ট্যাব খোলা থাকলে বাজবে।',
+          )}
+        </p>
+        {showAlarmForm && (
+          <div className="surface mt-4 space-y-3 rounded-2xl p-4">
+            <input
+              className="input"
+              onChange={(event) => setAlarmTitle(event.target.value)}
+              placeholder={tr(language, 'Title', 'শিরোনাম')}
+              value={alarmTitle}
+            />
+            <input
+              className="input"
+              onChange={(event) => setAlarmMessage(event.target.value)}
+              placeholder={tr(language, 'Message', 'বার্তা')}
+              value={alarmMessage}
+            />
+            <input
+              className="input"
+              onChange={(event) => setAlarmTime(event.target.value)}
+              type="datetime-local"
+              value={alarmTime}
+            />
+            {alarmError && <p className="font-bold text-rose-500">{alarmError}</p>}
+            <div className="flex flex-wrap gap-2">
+              <button className="primary-btn !w-auto px-5" onClick={addCustomAlarm} type="button">
+                {tr(language, 'Save alarm', 'অ্যালার্ম সংরক্ষণ করুন')}
+              </button>
+              <button className="ghost-btn" onClick={() => setShowAlarmForm(false)} type="button">
+                {tr(language, 'Cancel', 'বাতিল')}
+              </button>
+            </div>
+          </div>
+        )}
+        {customAlarms.length ? (
+          <ul className="mt-4 space-y-2">
+            {customAlarms.map((alarm) => {
+              const expired = alarm.triggerTimeMs <= Date.now()
+              return (
+                <li className="surface flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4" key={alarm.id}>
+                  <span className="min-w-0">
+                    <span className="block truncate font-extrabold">{alarm.title}</span>
+                    <span className="muted block truncate text-sm">{alarm.message}</span>
+                    <span className="muted block text-xs font-bold">
+                      {formatTime(alarm.triggerTimeMs)}
+                      {expired && ` • ${tr(language, 'Expired', 'মেয়াদ শেষ')}`}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <input
+                      aria-label={tr(language, 'Enable alarm', 'অ্যালার্ম চালু করুন')}
+                      checked={alarm.isEnabled && !expired}
+                      className="h-5 w-5 accent-[#0284C7]"
+                      disabled={expired}
+                      onChange={(event) =>
+                        updateCustomAlarms(
+                          customAlarms.map((item) =>
+                            item.id === alarm.id
+                              ? { ...item, isEnabled: event.target.checked }
+                              : item,
+                          ),
+                        )
+                      }
+                      type="checkbox"
+                    />
+                    <button
+                      aria-label={tr(language, 'Delete alarm', 'অ্যালার্ম মুছুন')}
+                      className="ghost-btn !rounded-full !p-2 text-rose-500"
+                      onClick={() =>
+                        updateCustomAlarms(customAlarms.filter((item) => item.id !== alarm.id))
+                      }
+                      type="button"
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <p className="muted mt-4 font-bold">
+            {tr(language, 'No custom alarm yet.', 'এখনো কোনো কাস্টম অ্যালার্ম নেই।')}
           </p>
         )}
       </div>

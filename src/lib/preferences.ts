@@ -2,6 +2,8 @@ import { create } from 'zustand'
 
 export type AppLanguage = 'bn' | 'en'
 export type ThemeMode = 'light' | 'dark'
+// Android app_theme_mode: "system" (default) | "light" | "dark".
+export type ThemeModeSetting = 'system' | 'light' | 'dark'
 
 export interface HeaderWallpaperConfig {
   type: string
@@ -15,20 +17,29 @@ export interface HeaderWallpaperConfig {
 interface PreferencesState {
   language: AppLanguage
   theme: ThemeMode
+  themeMode: ThemeModeSetting
   headerWallpaper: HeaderWallpaperConfig
   setLanguage: (language: AppLanguage) => void
   setTheme: (theme: ThemeMode) => void
+  setThemeMode: (mode: ThemeModeSetting) => void
   toggleTheme: () => void
   setHeaderWallpaper: (config: HeaderWallpaperConfig) => void
 }
 
 function initialLanguage(): AppLanguage {
-  return localStorage.getItem('app_language') === 'en' ? 'en' : 'bn'
+  // Website first-run default is Bengali (user preference); an explicitly
+  // saved English choice is still honored.
+  const code = localStorage.getItem('app_language')?.trim().toLowerCase()
+  return code === 'en' || code === 'en-us' || code === 'english' ? 'en' : 'bn'
 }
 
-function initialTheme(): ThemeMode {
+function initialThemeMode(): ThemeModeSetting {
   const saved = localStorage.getItem('app_theme_mode')
-  if (saved === 'light' || saved === 'dark') return saved
+  return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system'
+}
+
+function resolveTheme(mode: ThemeModeSetting): ThemeMode {
+  if (mode === 'light' || mode === 'dark') return mode
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
@@ -42,17 +53,23 @@ function initialHeaderWallpaper(): HeaderWallpaperConfig {
     customUri: localStorage.getItem('header_wallpaper_custom_uri'),
     customTitle: localStorage.getItem('header_wallpaper_custom_title'),
     isAnimationEnabled: localStorage.getItem('header_wallpaper_anim_enabled') !== 'false',
-    dimOpacity: Number(localStorage.getItem('header_wallpaper_dim') ?? 0.25) || 0.25,
+    dimOpacity: (() => {
+      const raw = localStorage.getItem('header_wallpaper_dim')
+      const parsed = raw === null ? NaN : Number(raw)
+      return Number.isFinite(parsed) ? parsed : 0.25
+    })(),
     customThemeCode: localStorage.getItem('header_wallpaper_custom_code'),
   }
 }
 
-const startingTheme = initialTheme()
+const startingThemeMode = initialThemeMode()
+const startingTheme = resolveTheme(startingThemeMode)
 applyTheme(startingTheme)
 
 export const usePreferences = create<PreferencesState>((set, get) => ({
   language: initialLanguage(),
   theme: startingTheme,
+  themeMode: startingThemeMode,
   setLanguage: (language) => {
     localStorage.setItem('app_language', language)
     set({ language })
@@ -60,7 +77,15 @@ export const usePreferences = create<PreferencesState>((set, get) => ({
   setTheme: (theme) => {
     localStorage.setItem('app_theme_mode', theme)
     applyTheme(theme)
-    set({ theme })
+    set({ theme, themeMode: theme })
+  },
+  setThemeMode: (mode) => {
+    const valid: ThemeModeSetting =
+      mode === 'light' || mode === 'dark' || mode === 'system' ? mode : 'system'
+    localStorage.setItem('app_theme_mode', valid)
+    const resolved = resolveTheme(valid)
+    applyTheme(resolved)
+    set({ theme: resolved, themeMode: valid })
   },
   toggleTheme: () => get().setTheme(get().theme === 'dark' ? 'light' : 'dark'),
   headerWallpaper: initialHeaderWallpaper(),
@@ -81,3 +106,14 @@ export const usePreferences = create<PreferencesState>((set, get) => ({
 export function tr(language: AppLanguage, english: string, bengali: string): string {
   return language === 'bn' ? bengali : english
 }
+
+// System mode follows OS changes live (Android isSystemInDarkTheme()).
+window
+  .matchMedia('(prefers-color-scheme: dark)')
+  .addEventListener('change', () => {
+    const state = usePreferences.getState()
+    if (state.themeMode !== 'system') return
+    const resolved = resolveTheme('system')
+    applyTheme(resolved)
+    usePreferences.setState({ theme: resolved })
+  })

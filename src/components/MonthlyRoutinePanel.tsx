@@ -9,6 +9,7 @@ import {
   isLessonRecordingProcessing,
   isLessonUpcoming,
   lessonClassPositionLabel,
+  parseIsoToDhakaMillis,
 } from '../lib/liveClass'
 import { isModelTestLesson } from '../lib/modelTest'
 import {
@@ -42,8 +43,9 @@ function digits(value: string | number, language: 'bn' | 'en'): string {
 function timeLabel(lesson: StudentLessonItem, language: 'bn' | 'en'): string {
   const start = lesson.start_time ?? lesson.live_class?.start_time
   if (!start) return ''
-  const date = new Date(start)
-  if (Number.isNaN(date.getTime())) return start
+  const millis = parseIsoToDhakaMillis(start)
+  if (millis === null) return start
+  const date = new Date(millis)
   return new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-GB', {
     timeZone: 'Asia/Dhaka', hour: 'numeric', minute: '2-digit',
   }).format(date)
@@ -104,8 +106,10 @@ export default function MonthlyRoutinePanel({
   const moveWeek = (offset: number) => {
     const nextWeek = addDhakaDays(weekStart, offset * 7)
     setWeekStart(nextWeek)
-    const todayIndex = weekDays.findIndex((day) => day === todayStart)
-    setSelectedDayStart(addDhakaDays(nextWeek, todayIndex >= 0 && offset === 0 ? todayIndex : 0))
+    // Android selectedDayIndex: today if it falls in the new week, else 0.
+    const nextDays = Array.from({ length: 7 }, (_, index) => addDhakaDays(nextWeek, index))
+    const todayIndex = nextDays.findIndex((day) => day === todayStart)
+    setSelectedDayStart(addDhakaDays(nextWeek, todayIndex >= 0 ? todayIndex : 0))
   }
   const pickMonth = (year: number, monthZeroIndexed: number) => {
     const first = dhakaDayStartMillis(year, monthZeroIndexed + 1, 1)

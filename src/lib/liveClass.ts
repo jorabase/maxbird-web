@@ -163,9 +163,15 @@ export function parseIsoToDhakaMillis(
 
   if (!clean.includes('-') && clean.includes(':')) {
     const parts = clean.split(':')
-    const hour = Number.parseInt(parts[0]?.trim() ?? '', 10) || 0
-    const minute = Number.parseInt(parts[1]?.trim() ?? '', 10) || 0
-    const second = Number.parseInt((parts[2]?.trim() ?? '').slice(0, 2), 10) || 0
+    // Kotlin String.toIntOrNull(): the whole trimmed part must be an integer,
+    // unlike parseInt which would accept a numeric prefix such as "10abc".
+    const strictInt = (value: string | undefined): number => {
+      const text = value?.trim() ?? ''
+      return /^[+-]?\d+$/.test(text) ? Number(text) : 0
+    }
+    const hour = strictInt(parts[0])
+    const minute = strictInt(parts[1])
+    const second = strictInt((parts[2]?.trim() ?? '').slice(0, 2))
     const today = dhakaTodayParts()
     return dhakaWallToMillis(
       today.year,
@@ -219,8 +225,14 @@ export function parseIsoToDhakaMillis(
   }
 
   if (clean.includes('+') || (clean.includes('-') && clean.length > 10 && clean.lastIndexOf('-') > 10)) {
-    const parsed = Date.parse(clean.replace(' ', 'T'))
-    if (Number.isFinite(parsed)) return parsed
+    // Android uses SimpleDateFormat "...XXX", which requires a ±HH:MM offset.
+    // Date.parse would also accept +0600 / +06:00:00; Android rejects those
+    // and falls through to the Dhaka-local parse below, so do the same.
+    const cleanT = clean.replace(' ', 'T')
+    if (/[+-]\d{2}:\d{2}$/.test(cleanT)) {
+      const parsed = Date.parse(cleanT)
+      if (Number.isFinite(parsed)) return parsed
+    }
   }
 
   const local = clean.replace(' ', 'T').slice(0, 19)
@@ -236,9 +248,13 @@ export function parseIsoToDhakaMillis(
     return dhakaWallToMillis(y, mo, d, isEndOfDay ? 23 : 0, isEndOfDay ? 59 : 0, isEndOfDay ? 59 : 0, isEndOfDay ? 999 : 0)
   }
 
-  const numeric = Number(clean)
-  if (Number.isFinite(numeric) && numeric > 1_000_000_000) {
-    return numeric < 100_000_000_000 ? numeric * 1000 : numeric
+  // Android clean.toLongOrNull(): integer strings only. A decimal/exponent
+  // string such as "1234567890.5" is not a timestamp there.
+  if (/^[+-]?\d+$/.test(clean)) {
+    const numeric = Number(clean)
+    if (Number.isFinite(numeric) && numeric > 1_000_000_000) {
+      return numeric < 100_000_000_000 ? numeric * 1000 : numeric
+    }
   }
   return null
 }
@@ -353,15 +369,16 @@ export function lessonHasRecording(lesson: StudentLessonItem, now = Date.now()):
     return false
   }
 
-  const recordingUrl =
-    [lesson.live_class?.recording_url, lesson.recording_url]
-      .map((url) => url?.trim())
-      .find((url) => url && url !== 'null') ?? null
-  if (recordingUrl) return true
+  // Android checks the raw values: isNotBlank() && != "null" (case-sensitive,
+  // untrimmed), so e.g. " null " counts as a present recording URL there.
+  const rawPresent = (url?: string | null): boolean => Boolean(url?.trim()) && url !== 'null'
+  if (rawPresent(lesson.live_class?.recording_url) || rawPresent(lesson.recording_url)) {
+    return true
+  }
 
   if (!isLiveClassLesson(lesson)) {
-    if (lesson.video_url?.trim() && lesson.video_url.trim() !== 'null') return true
-    if (lesson.stream_url?.trim() && lesson.stream_url.trim() !== 'null') return true
+    if (rawPresent(lesson.video_url)) return true
+    if (rawPresent(lesson.stream_url)) return true
     return lessonCandidateStreamUrlsExact(lesson).length > 0
   }
 
@@ -480,9 +497,13 @@ export function lessonClassPositionLabel(
 }
 
 export function liveClassIds(lesson: StudentLessonItem): { classId: string; lessonId: string } {
-  const classId =
-    lesson.live_class?.id?.trim() || lesson.content_id?.trim() || lesson.id?.trim() || ''
-  const lessonId = lesson.id?.trim() || classId
+  // AppNavigation.handleOpenLessonDetail: takeIf { it.isNotBlank() } keeps the
+  // original (untrimmed) id; lessonId is lesson.id itself, even when blank.
+  // Downstream join/academic calls trim and fall back exactly like Android.
+  const nonBlank = (value?: string | null): string | undefined =>
+    value && value.trim() ? value : undefined
+  const classId = nonBlank(lesson.live_class?.id) ?? nonBlank(lesson.content_id) ?? lesson.id ?? ''
+  const lessonId = lesson.id ?? classId
   return { classId, lessonId }
 }
 

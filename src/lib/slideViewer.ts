@@ -14,3 +14,11 @@ function javaHashCode(value: string): number {
 export function slideDownloadId(url: string, title: string): string {
   return `pdf_${javaHashCode(url)}_${javaHashCode(title)}`.replaceAll('-', 'n')
 }
+
+/** Local/no-remote downloadId: pdf_local_<urlHash>_<titleHash>. */
+export function slideLocalDownloadId(url: string, title: string): string {
+  return `pdf_local_${javaHashCode(url)}_${javaHashCode(title)}`.replaceAll(
+    '-',
+    'n',
+  )
+}

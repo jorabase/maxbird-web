@@ -6,7 +6,12 @@ import { shikhoApi } from './api'
 import type { AcademicSubject, EnrolledProgram, ProgramSubject } from './courses'
 import type { StudentLessonItem } from './lessons'
 
-export type PrioritySubject = AcademicSubject & { display?: string }
+// Android subject code is nullable: null falls back to display_bn, an
+// empty-string code does not.
+export type PrioritySubject = Omit<AcademicSubject, 'code'> & {
+  code: string | null
+  display?: string
+}
 
 const keyFor = (programId: string) => `priority_subjects_${programId}`
 
@@ -24,7 +29,7 @@ export function saveSelectedSubjectCodes(programId: string, codes: Iterable<stri
 
 function normalizeProgramSubjects(subjects?: ProgramSubject[] | null): PrioritySubject[] {
   return (subjects ?? []).map((s) => ({
-    code: s.code ?? '', color_code: s.color_code, display_bn: s.display_bn, display: s.display, icon: s.icon,
+    code: s.code ?? null, color_code: s.color_code, display_bn: s.display_bn, display: s.display, icon: s.icon,
   }))
 }
 
@@ -86,7 +91,7 @@ export async function fetchPrioritySubjects(input: {
   const seen = new Set<string>()
   return subjects.filter((s) => {
     if (!s.code?.trim() && !s.display_bn?.trim()) return false
-    const key = s.code || s.display_bn || ''
+    const key = s.code ?? s.display_bn ?? ''
     if (seen.has(key)) return false
     seen.add(key)
     return true
@@ -101,7 +106,9 @@ export function effectiveSelectedSubjectCodes(
   const saved = getSelectedSubjectCodes(programId)
   if (saved !== null) return saved
   if (current && current.size) return current
-  return new Set(subjects.map((s) => s.code || s.display_bn || '').filter(Boolean))
+  return new Set(
+    subjects.map((s) => s.code ?? s.display_bn ?? '').filter(Boolean),
+  )
 }
 
 /** Explicit save only. Local first; backend sync only if non-empty (Android). */

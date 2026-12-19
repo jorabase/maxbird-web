@@ -67,19 +67,76 @@ export function modelTestContextFromLesson(
   }
 }
 
-/** parseIsoDateToMillis equivalent; date-only end values use end of Dhaka day. */
+/**
+ * parseIsoDateToMillis / parseIsoToDhakaMillis equivalent:
+ * 0000-00-00 and 1970-01-01 are null; time-only means today in Dhaka;
+ * date-only / zero-time end values use end of Dhaka day; naive datetimes
+ * are Dhaka time; integer epoch >1e9 (seconds below 1e11).
+ */
 export function parseModelTestDate(value?: string | null, isEndOfDay = false): number | null {
   if (!value?.trim()) return null
   const raw = value.trim()
-  const numeric = Number(raw)
-  if (Number.isFinite(numeric) && numeric > 1_000_000_000) {
-    return numeric < 100_000_000_000 ? numeric * 1000 : numeric
+  if (raw.startsWith('0000-00-00') || raw.startsWith('1970-01-01')) return null
+
+  if (!raw.includes('-') && raw.includes(':')) {
+    const parts = raw.split(':')
+    const hour = Number.parseInt(parts[0]?.trim() ?? '', 10) || 0
+    const minute = Number.parseInt(parts[1]?.trim() ?? '', 10) || 0
+    const second = Number.parseInt((parts[2]?.trim() ?? '').slice(0, 2), 10) || 0
+    const dhakaToday = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date())
+    const ms = isEndOfDay && hour === 23 && minute === 59 ? '.999' : ''
+    const parsed = Date.parse(
+      `${dhakaToday}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}${ms}+06:00`,
+    )
+    return Number.isFinite(parsed) ? parsed : null
   }
-  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw)
-    ? `${raw}T${isEndOfDay ? '23:59:59' : '00:00:00'}+06:00`
-    : raw.replace(' ', 'T')
-  const parsed = Date.parse(normalized)
-  return Number.isFinite(parsed) ? parsed : null
+
+  const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+  const isZeroTime = raw.includes('T00:00:00') || raw.includes(' 00:00:00')
+  if (isDateOnly || (isZeroTime && isEndOfDay)) {
+    const datePart = raw.slice(0, 10)
+    const parsed = Date.parse(
+      `${datePart}T${isEndOfDay ? '23:59:59.999' : '00:00:00'}+06:00`,
+    )
+    return Number.isFinite(parsed) ? parsed : null
+  }
+
+  if (/^-?\d+$/.test(raw)) {
+    const numeric = Number(raw)
+    if (numeric > 1_000_000_000) {
+      return numeric < 100_000_000_000 ? numeric * 1000 : numeric
+    }
+    return null
+  }
+
+  const normalized = raw.replace(' ', 'T')
+  const hasZone = /z$/i.test(normalized) || /[+-]\d{2}:?\d{2}$/.test(normalized.slice(10))
+  const parsed = Date.parse(hasZone ? normalized : `${normalized.slice(0, 19)}+06:00`)
+  if (!Number.isFinite(parsed)) return null
+  if (isEndOfDay) {
+    const dhakaTime = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Dhaka',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date(parsed))
+    if (dhakaTime === '00:00:00') {
+      const dhakaDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Dhaka',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(parsed))
+      return Date.parse(`${dhakaDate}T23:59:59.999+06:00`)
+    }
+  }
+  return parsed
 }
 
 export type ModelTestStatus = 'completed' | 'live' | 'missed' | 'upcoming'
@@ -89,11 +146,24 @@ export function dashboardModelTestStatus(lesson: StudentLessonItem, now = Date.n
   const startMs = parseModelTestDate(lesson.start_time)
   const endMs = parseModelTestDate(lesson.end_time, true)
   const completed = state === 'COMPLETED' || state === 'ATTENDED'
-  const liveNow =
-    lesson.live_class?.is_on_going === true ||
+  // Android isLiveNow for model tests is isExamLive: LIVE state, else
+  // start (lesson or live_class) -5min .. end (lesson or live_class,
+  // default start+90min). live_class.is_on_going does not count.
+  const examStartMs = parseModelTestDate(lesson.start_time ?? lesson.live_class?.start_time)
+  const examEndMs =
+    parseModelTestDate(lesson.end_time ?? lesson.live_class?.end_time, true) ??
+    (examStartMs != null ? examStartMs + 90 * 60_000 : null)
+  const isExamLive =
     state === 'LIVE' ||
-    (startMs != null && now >= startMs - 5 * 60_000 && (endMs == null || now <= endMs))
-  const live = !completed && (state === 'LIVE' || liveNow)
+    (examStartMs != null &&
+      examEndMs != null &&
+      now >= examStartMs - 5 * 60_000 &&
+      now <= examEndMs)
+  const live =
+    !completed &&
+    (state === 'LIVE' ||
+      isExamLive ||
+      (startMs != null && now >= startMs - 5 * 60_000 && (endMs == null || now <= endMs)))
   const missed = !live && !completed && ((endMs != null && now > endMs) || state === 'MISSED')
   return live ? 'live' : completed ? 'completed' : missed ? 'missed' : 'upcoming'
 }
@@ -153,7 +223,7 @@ export function detailModelTestStatus(input: {
     ['COMPLETED', 'ATTENDED'].includes(input.userActivityState?.toUpperCase() ?? '')
   const state = completed
     ? 'COMPLETED'
-    : (input.info?.user_activity_state?.trim() || input.userActivityState || '').toUpperCase()
+    : ((input.info?.user_activity_state?.trim() ? input.info.user_activity_state : input.userActivityState) || '').toUpperCase()
   const startMs = parseModelTestDate(input.info?.start_time ?? input.startTime)
   const endMs = parseModelTestDate(input.info?.end_time ?? input.endTime, true)
   const live = (() => {
@@ -179,10 +249,14 @@ export function detailModelTestStatus(input: {
 
 async function graphql<T>(operationName: string, query: string, variables: Record<string, unknown>): Promise<T> {
   const response = await shikhoApi.graphql<T>(operationName, query, variables)
-  if (response.errors?.length) {
-    throw new Error(response.errors.map((error) => error.message).filter(Boolean).join(', ') || `${operationName} failed`)
+  // Android executeApiQuery does not reject on the GraphQL errors field;
+  // callers throw their own error when the expected data is missing.
+  if (!response.data) {
+    throw new Error(
+      response.errors?.map((error) => error.message).filter(Boolean).join(', ') ||
+        `${operationName} returned no data`,
+    )
   }
-  if (!response.data) throw new Error(`${operationName} returned no data`)
   return response.data
 }
 
@@ -263,12 +337,19 @@ export interface ModelTestSession {
   mcq_session_id?: string | null; cq_session_id?: string | null; session_id?: string | null
 }
 export function effectiveMcqSessionId(session?: ModelTestSession | null): string {
-  return session?.stages?.find((stage) => stage.type?.toUpperCase() === 'MCQ')?.session_id?.trim()
-    || session?.mcq_session_id?.trim() || session?.session_id?.trim() || ''
+  return (
+    session?.stages?.find((stage) => stage.type?.toUpperCase() === 'MCQ')?.session_id ??
+    session?.mcq_session_id ??
+    session?.session_id ??
+    ''
+  )
 }
 export function effectiveCqSessionId(session?: ModelTestSession | null): string {
-  return session?.stages?.find((stage) => stage.type?.toUpperCase() === 'CQ')?.session_id?.trim()
-    || session?.cq_session_id?.trim() || ''
+  return (
+    session?.stages?.find((stage) => stage.type?.toUpperCase() === 'CQ')?.session_id ??
+    session?.cq_session_id ??
+    ''
+  )
 }
 
 const SESSION_QUERY = `query GetModelTestSessions($is_practice: Boolean!, $model_test_id: String!, $lesson_id: String, $query_only: Boolean!) {
@@ -288,7 +369,7 @@ export async function createModelTestSession(input: {
     return data.getModelTestSession ?? data.getModelTestSessions ?? null
   }
   try {
-    const session = await attempt(input.lessonId?.trim() || null)
+    const session = await attempt(input.lessonId?.trim() ? input.lessonId : null)
     if (session) return session
     throw new Error('Failed to generate model test session')
   } catch (error) {
@@ -299,7 +380,27 @@ export async function createModelTestSession(input: {
   }
 }
 
+const COMPLETED_KEY = 'maxbird_model_test_completed'
+export function markModelTestCompletedLocally(modelTestId: string): void {
+  if (!modelTestId.trim()) return
+  try {
+    const ids = new Set(JSON.parse(localStorage.getItem(COMPLETED_KEY) ?? '[]') as string[])
+    ids.add(modelTestId)
+    localStorage.setItem(COMPLETED_KEY, JSON.stringify([...ids]))
+  } catch { /* private mode */ }
+}
+export function isModelTestCompletedLocally(modelTestId: string): boolean {
+  if (!modelTestId.trim()) return false
+  try {
+    return (JSON.parse(localStorage.getItem(COMPLETED_KEY) ?? '[]') as string[]).includes(modelTestId)
+  } catch { return false }
+}
+
 export async function checkModelTestCompletionStatus(modelTestId: string, lessonId?: string | null): Promise<boolean> {
+  // Android: local completed mark short-circuits; a server-confirmed
+  // completion is marked locally; errors fall back to the local mark.
+  if (isModelTestCompletedLocally(modelTestId)) return true
+  try {
   const data = await graphql<{ getModelTestSession?: ModelTestSession; getModelTestSessions?: ModelTestSession }>(
     'GetModelTestSessions',
     `query GetModelTestSessions($is_practice: Boolean!, $model_test_id: String!, $lesson_id: String, $query_only: Boolean!) {
@@ -307,10 +408,17 @@ export async function checkModelTestCompletionStatus(modelTestId: string, lesson
         id is_final_submitted stages { type is_running is_completed }
       }
     }`,
-    { is_practice: false, model_test_id: modelTestId, lesson_id: lessonId?.trim() || null, query_only: true },
+    { is_practice: false, model_test_id: modelTestId, lesson_id: lessonId?.trim() ? lessonId : null, query_only: true },
   )
   const session = data.getModelTestSession ?? data.getModelTestSessions
-  return session?.is_final_submitted === true || session?.stages?.some((stage) => stage.is_completed === true) === true
+  const isDone =
+    session?.is_final_submitted === true ||
+    session?.stages?.some((stage) => stage.is_completed === true) === true
+  if (isDone) markModelTestCompletedLocally(modelTestId)
+  return isDone
+  } catch {
+    return isModelTestCompletedLocally(modelTestId)
+  }
 }
 
 export interface PracticeAttempt {
@@ -336,8 +444,8 @@ export async function listRetakeModelTestSessions(modelTestId: string): Promise<
     const mcq = item.stages?.find((stage) => stage.type?.toUpperCase() === 'MCQ')
     const cq = item.stages?.find((stage) => stage.type?.toUpperCase() === 'CQ')
     return {
-      sessionId: mcq?.session_id?.trim() || item.id || '',
-      cqSessionId: cq?.session_id?.trim() || '',
+      sessionId: mcq?.session_id ?? item.id ?? '',
+      cqSessionId: cq?.session_id ?? '',
       attemptNumber: index + 1,
       startTime: item.start_time,
       endTime: item.end_time,
@@ -602,6 +710,14 @@ export async function fetchModelTestMcqFeedback(sessionId: string): Promise<Mode
   )
   const session = data.getMcqSessionFeedback?.session
   if (!session?.questions?.length) throw new Error('Feedback session empty')
+  // Android: enrich blank feedback titles from getMcqInfoOfModelTest.
+  const baseTitles = session.questions.some((question) => !question.title?.trim())
+    ? new Map(
+        (await fetchMcqInfoOfModelTest(sessionId).catch(() => null))?.questions.map(
+          (question) => [question.id, question.title] as const,
+        ) ?? [],
+      )
+    : new Map<string, string>()
   const answers = new Map((session.question_answer ?? []).map((item) => [item.id, item]))
   const items = session.questions.map((question, index) => {
     const answer = answers.get(question.id)
@@ -616,17 +732,17 @@ export async function fetchModelTestMcqFeedback(sessionId: string): Promise<Mode
       : null
     const solution = question.solution?.trim() || question.description?.trim() || undefined
     const correctOption = resolveCorrectOptionIndex({
-      directCorrectOption: question.correct_option,
+      directCorrectOption: question.correct_option ?? answer?.correct_ans,
       ansCorrectOption: answer?.correct_ans,
       solutionText: solution,
-      optionsDescriptions: options.map((option) => option.text),
+      optionsDescriptions: (question.mcq_options ?? []).map((option) => option.description),
       userSelectedOptionIndex: userOption != null && userOption >= 0 ? userOption : null,
       isUserMarkedCorrectByServer: answer?.is_correct,
     })
     return {
       id: question.id,
       questionNo: question.question_no,
-      title: question.title?.trim() || `Question ${index + 1}`,
+      title: question.title?.trim() || baseTitles.get(question.id)?.trim() || `Question ${index + 1}`,
       options,
       userOption: userOption != null && userOption >= 0 ? userOption : null,
       correctOption,
@@ -651,7 +767,8 @@ export async function fetchMcqMasterSolutionUrl(mcqId: string): Promise<string |
     `query GetMCQMasterSolutionUrls($mcqId: String!) { mcqExam(id: $mcqId) { master_solutions { title url } } }`,
     { mcqId },
   )
-  return data.mcqExam?.master_solutions?.find((item) => item.url?.trim())?.url?.trim() || null
+  const url = data.mcqExam?.master_solutions?.[0]?.url
+  return url?.trim() ? url : null
 }
 export async function fetchCqMasterSolutionUrl(cqId: string): Promise<string | null> {
   const data = await graphql<{ cqExam?: { master_solutions?: Array<{ title?: string; url?: string }> } }>(
@@ -659,7 +776,8 @@ export async function fetchCqMasterSolutionUrl(cqId: string): Promise<string | n
     `query GetCQMasterSolutionUrls($cqId: String!) { cqExam(id: $cqId) { master_solutions { title url } } }`,
     { cqId },
   )
-  return data.cqExam?.master_solutions?.find((item) => item.url?.trim())?.url?.trim() || null
+  const url = data.cqExam?.master_solutions?.[0]?.url
+  return url?.trim() ? url : null
 }
 
 export interface CqUploadInfo {
@@ -757,7 +875,8 @@ export async function submitCqQuestionAnswer(input: {
   return mapCqSession(input.sessionId, session)
 }
 
-export async function finalSubmitCqSession(sessionId: string, isTimeout = false): Promise<boolean> {
+export async function finalSubmitCqSession(sessionId: string, _isTimeout = false): Promise<boolean> {
+  // Android finalSubmitCqSession always sends is_timeout: false.
   const data = await graphql<{ submitCqSession?: { message?: string; session?: { is_final_submitted?: boolean } } }>(
     'CqSessionFinalSubmit',
     `mutation CqSessionFinalSubmit($id: String!, $is_final_submitted: Boolean!, $is_timeout: Boolean!) {
@@ -765,7 +884,7 @@ export async function finalSubmitCqSession(sessionId: string, isTimeout = false)
         message session { exam_id expiry_time id is_final_submitted is_started parent_id }
       }
     }`,
-    { id: sessionId, is_final_submitted: true, is_timeout: isTimeout },
+    { id: sessionId, is_final_submitted: true, is_timeout: false },
   )
   if (data.submitCqSession?.session?.is_final_submitted !== true) {
     throw new Error(data.submitCqSession?.message || 'CQ final submission was not confirmed by server')

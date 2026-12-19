@@ -27,7 +27,8 @@ import { db } from '../lib/db'
 import { tr, usePreferences } from '../lib/preferences'
 import { buildNoteContentJson, toggleSavedItem } from '../lib/savedItems'
 import { recordSavedOrQuizActivity } from '../lib/gamification'
-import { slideDownloadId } from '../lib/slideViewer'
+import { toLocalizedDigits } from '../lib/courses'
+import { slideDownloadId, slideLocalDownloadId } from '../lib/slideViewer'
 
 export interface SlideViewerItem {
   url: string
@@ -55,10 +56,12 @@ const CANVAS_BG: Record<ReadingTheme, string> = {
   1: '#1C1917',
   2: '#000000',
 }
+// Android ColorMatrix: SEPIA diag 0.95/0.89/0.76 offsets 18/12/0,
+// NIGHT invert RGB with +255 offset (SVG feColorMatrix equivalents).
 const CONTENT_FILTER: Record<ReadingTheme, string> = {
   0: 'none',
-  1: 'sepia(0.35) saturate(0.9)',
-  2: 'invert(0.92) hue-rotate(180deg)',
+  1: 'url(#mb-reader-sepia)',
+  2: 'url(#mb-reader-night)',
 }
 
 function storedOrdinal(key: string, max: number): number {
@@ -99,11 +102,25 @@ export default function SlideViewerDialog({
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null)
 
   const item = items[index]
-  const itemTitle = item?.title || title || tr(language, 'Lecture Notes', 'লেকচার নোট')
-  const downloadId = useMemo(
-    () => (item ? item.downloadId || slideDownloadId(item.url, itemTitle) : ''),
-    [item, itemTitle],
-  )
+  // Android hashes/saves the exact title passed in; display falls back
+  // only when blank.
+  const rawTitle = item?.title ?? title
+  const itemTitle = rawTitle.trim()
+    ? rawTitle
+    : tr(language, 'Lecture Notes', 'লেকচার নোট')
+  const downloadId = useMemo(() => {
+    if (!item) return ''
+    if (item.downloadId) return item.downloadId
+    const remote =
+      item.saveUrl && /^https?:\/\//i.test(item.saveUrl)
+        ? item.saveUrl
+        : /^https?:\/\//i.test(item.url)
+          ? item.url
+          : null
+    return remote
+      ? slideDownloadId(remote, rawTitle)
+      : slideLocalDownloadId(item.url, rawTitle)
+  }, [item, rawTitle])
   const bookmarkId = `note_${downloadId}`
   const image = item ? isImageUrl(item.url) : false
   const pdf = item ? isPdfUrl(item.url) : false
@@ -137,11 +154,31 @@ export default function SlideViewerDialog({
     localStorage.setItem('pref_view_mode', String(viewMode))
   }, [theme, viewMode])
 
+  // Persist last page debounced 300ms, immediately on dispose.
+  const lastPageRef = useRef<{ id: string; page: number } | null>(null)
   useEffect(() => {
-    if (downloadId && pdf) {
-      localStorage.setItem(`last_page_${downloadId}`, String(Math.max(page - 1, 0)))
-    }
+    if (!downloadId || !pdf) return
+    lastPageRef.current = { id: downloadId, page }
+    const timer = window.setTimeout(() => {
+      localStorage.setItem(
+        `last_page_${downloadId}`,
+        String(Math.max(page - 1, 0)),
+      )
+    }, 300)
+    return () => window.clearTimeout(timer)
   }, [downloadId, page, pdf])
+  useEffect(
+    () => () => {
+      const last = lastPageRef.current
+      if (last) {
+        localStorage.setItem(
+          `last_page_${last.id}`,
+          String(Math.max(last.page - 1, 0)),
+        )
+      }
+    },
+    [],
+  )
 
   // Android keepScreenOn while reading.
   useEffect(() => {
@@ -173,12 +210,12 @@ export default function SlideViewerDialog({
     (delta: number) => {
       if (image) {
         setImageScale((current) => {
-          const next = Math.min(Math.max(current + delta / 100, 0.5), 4)
+          const next = Math.min(Math.max(current + delta / 100, 1), 4)
           if (next <= 1) setImagePan({ x: 0, y: 0 })
           return next
         })
       } else {
-        setPdfZoom((current) => Math.min(Math.max((current ?? 100) + delta, 40), 400))
+        setPdfZoom((current) => Math.min(Math.max((current ?? 100) + delta, 100), 400))
       }
     },
     [image],
@@ -213,7 +250,10 @@ export default function SlideViewerDialog({
       type: 'NOTE',
       title: itemTitle,
       subtitle: tr(language, 'Lecture Notes & Slides', 'লেকচার নোট ও স্লাইড'),
-      contentJson: buildNoteContentJson({ url: item.saveUrl || item.url, pdfTitle: itemTitle }),
+      contentJson: buildNoteContentJson({
+        url: item.saveUrl || item.url,
+        pdfTitle: rawTitle,
+      }),
       timestamp: Date.now(),
     })
     setBookmarked(nowSaved)
@@ -237,9 +277,9 @@ export default function SlideViewerDialog({
   })()
 
   const zoomLabel = image
-    ? `${Math.round(imageScale * 100)}%`
+    ? `${toLocalizedDigits(Math.round(imageScale * 100), language)}%`
     : pdfZoom !== null
-      ? `${pdfZoom}%`
+      ? `${toLocalizedDigits(pdfZoom, language)}%`
       : tr(language, 'Fit', 'ফিট')
 
   return (
@@ -251,6 +291,22 @@ export default function SlideViewerDialog({
       aria-label={itemTitle}
       style={{ background: CANVAS_BG[theme] }}
     >
+      <svg aria-hidden="true" className="absolute h-0 w-0">
+        <defs>
+          <filter id="mb-reader-sepia">
+            <feColorMatrix
+              type="matrix"
+              values="0.95 0 0 0 0.0706 0 0.89 0 0 0.0471 0 0 0.76 0 0 0 0 0 1 0"
+            />
+          </filter>
+          <filter id="mb-reader-night">
+            <feColorMatrix
+              type="matrix"
+              values="-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0"
+            />
+          </filter>
+        </defs>
+      </svg>
       <div className="flex flex-wrap items-center gap-2 px-4 py-3">
         <button
           aria-label={tr(language, 'Close', 'বন্ধ করুন')}
@@ -265,12 +321,13 @@ export default function SlideViewerDialog({
         </h4>
         {items.length > 1 && (
           <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-extrabold">
-            {index + 1} / {items.length}
+            {toLocalizedDigits(index + 1, language)} /{' '}
+            {toLocalizedDigits(items.length, language)}
           </span>
         )}
         {pdf && (
           <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-extrabold">
-            {tr(language, 'Page', 'পৃষ্ঠা')} {page}
+            {tr(language, 'Page', 'পৃষ্ঠা')} {toLocalizedDigits(page, language)}
           </span>
         )}
         <button
@@ -332,7 +389,10 @@ export default function SlideViewerDialog({
           <div
             className={`grid h-full place-items-center overflow-hidden ${imageScale > 1 ? 'cursor-grab active:cursor-grabbing' : ''}`}
             onDoubleClick={() => {
-              setImageScale((current) => (current > 1 ? 1 : 2))
+              // Android double-tap: <1.5 -> 2.2, <2.8 -> 3.2, else 1.
+              setImageScale((current) =>
+                current < 1.5 ? 2.2 : current < 2.8 ? 3.2 : 1,
+              )
               setImagePan({ x: 0, y: 0 })
             }}
             onPointerDown={(event) => {
@@ -348,9 +408,18 @@ export default function SlideViewerDialog({
             onPointerMove={(event) => {
               const drag = dragRef.current
               if (!drag) return
+              const rect = event.currentTarget.getBoundingClientRect()
+              const maxX = (rect.width * (imageScale - 1)) / 2
+              const maxY = (rect.height * (imageScale - 1)) / 2
               setImagePan({
-                x: drag.panX + event.clientX - drag.startX,
-                y: drag.panY + event.clientY - drag.startY,
+                x: Math.min(
+                  Math.max(drag.panX + event.clientX - drag.startX, -maxX),
+                  maxX,
+                ),
+                y: Math.min(
+                  Math.max(drag.panY + event.clientY - drag.startY, -maxY),
+                  maxY,
+                ),
               })
             }}
             onPointerUp={() => {

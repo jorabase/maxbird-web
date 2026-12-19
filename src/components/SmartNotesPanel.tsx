@@ -35,7 +35,7 @@ export default function SmartNotesPanel({
 }: SmartNotesPanelProps) {
   const { language } = usePreferences()
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<'chapter' | 'subject'>('chapter')
+  const [tab, setTab] = useState<'chapter' | 'subject'>('subject')
   const [selectedTitle, setSelectedTitle] = useState('')
   const [attachments, setAttachments] = useState<SmartNoteAttachment[]>([])
   const [activeAttachment, setActiveAttachment] = useState<SmartNoteAttachment | null>(null)
@@ -43,7 +43,7 @@ export default function SmartNotesPanel({
   const [message, setMessage] = useState('')
 
   const chapterQuery = useQuery({
-    queryKey: ['smart-notes-chapter', programId, phaseId, subjectCode, chapterId, altChapterId],
+    queryKey: ['smart-notes-chapter', programId, phaseId, subjectCode, chapterId, altChapterId, language],
     queryFn: () =>
       loadChapterSmartNotes({
         chapterId,
@@ -51,11 +51,11 @@ export default function SmartNotesPanel({
         phaseId,
         subjectCode,
         programId,
+        language,
       }),
   })
   const subjectQuery = useQuery({
     queryKey: ['smart-notes-subject', programId, phaseId, subjectCode],
-    enabled: tab === 'subject',
     queryFn: () => loadSubjectSmartNotes({ subjectCode, phaseId, programId }),
   })
   const savedQuery = useQuery({
@@ -75,7 +75,11 @@ export default function SmartNotesPanel({
         isSubjectSpecific: tab === 'subject',
       }),
     onSuccess: (result, resource) => {
-      setSelectedTitle(resource.title || tr(language, 'PDF Notes', 'পিডিএফ নোট'))
+      setSelectedTitle(
+        tab === 'subject'
+          ? (resource.title ?? tr(language, 'E-Book', 'ই-বুক'))
+          : `${resource.title ?? tr(language, 'Note', 'নোট')} - ${chapterName ?? ''}`,
+      )
       setAttachments(result)
       setActiveAttachment(result[0] ?? null)
       setMessage(
@@ -97,8 +101,13 @@ export default function SmartNotesPanel({
   const loading = tab === 'chapter' ? chapterQuery.isLoading : subjectQuery.isLoading
   const error = tab === 'chapter' ? chapterQuery.error : subjectQuery.error
 
+  // SlideViewerDialog title = attachment.title ?: Smart Note; bookmark
+  // downloadId hashes that exact title.
   const noteSaveId = (attachment: SmartNoteAttachment) =>
-    `note_${slideDownloadId(attachment.url ?? '', attachment.title || selectedTitle || 'Smart Note')}`
+    `note_${slideDownloadId(
+      attachment.url ?? '',
+      attachment.title ?? tr(language, 'Smart Note', 'ই-বুক / স্মার্ট নোট'),
+    )}`
 
   const saveAttachment = async (attachment: SmartNoteAttachment) => {
     if (!attachment.url) return
@@ -293,21 +302,20 @@ export default function SmartNotesPanel({
       )}
       {showSlideViewer && activeAttachment?.url && (
         <SlideViewerDialog
-          initialIndex={Math.max(
-            attachments.findIndex((attachment) => attachment.url === activeAttachment.url),
-            0,
-          )}
-          items={attachments.flatMap((attachment) =>
-            attachment.url
-              ? [{ url: attachment.url, title: attachment.title || selectedTitle }]
-              : [],
-          )}
+          initialIndex={0}
+          items={[
+            {
+              url: activeAttachment.url,
+              title:
+                activeAttachment.title ??
+                tr(language, 'Smart Note', 'ই-বুক / স্মার্ট নোট'),
+            },
+          ]}
           onClose={() => setShowSlideViewer(false)}
-          onIndexChange={(index) => {
-            const next = attachments.filter((attachment) => attachment.url)[index]
-            if (next) setActiveAttachment(next)
-          }}
-          title={selectedTitle}
+          title={
+            activeAttachment.title ??
+            tr(language, 'Smart Note', 'ই-বুক / স্মার্ট নোট')
+          }
         />
       )}
     </section>

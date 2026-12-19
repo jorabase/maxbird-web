@@ -39,11 +39,55 @@ interface SupportLink {
 }
 
 const SAVED_STUDENT_NAME_KEY = 'maxbird_saved_student_name'
+const PENDING_LOCAL_KEY = 'key_pending_requested_local'
+const SUPPORT_LINKS_CACHE_KEY = 'activation_support_links_cache'
+
+// ActivationSupportRepository.getDefaultFallbackLinks()
+function fallbackSupportLinks(language: 'en' | 'bn'): SupportLink[] {
+  return [
+    {
+      id: 'fallback-telegram',
+      title: tr(language, 'Telegram Support', 'Telegram সাপোর্ট'),
+      subtitle: tr(language, 'Message @fahim017740', '@fahim017740 এ মেসেজ দিন'),
+      url: 'https://t.me/fahim017740',
+      is_active: true,
+    },
+    {
+      id: 'fallback-whatsapp',
+      title: tr(language, 'WhatsApp Helpline', 'WhatsApp হেল্পলাইন'),
+      subtitle: tr(
+        language,
+        'Contact us directly on WhatsApp',
+        'সরাসরি WhatsApp এ যোগাযোগ করুন',
+      ),
+      url: 'https://wa.me/8801774092040',
+      is_active: true,
+    },
+  ]
+}
+
+function cachedSupportLinks(language: 'en' | 'bn'): SupportLink[] {
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(SUPPORT_LINKS_CACHE_KEY) ?? '[]',
+    ) as SupportLink[]
+    const valid = (Array.isArray(parsed) ? parsed : []).filter(
+      (link) => link.is_active !== false && link.title && safeSupportUrl(link.url),
+    )
+    return valid.length > 0 ? valid : fallbackSupportLinks(language)
+  } catch {
+    return fallbackSupportLinks(language)
+  }
+}
 
 function safeSupportUrl(value?: string): string {
-  if (!value) return ''
+  if (!value?.trim()) return ''
+  // Android ActivationSupportRepository.openUrl prefixes bare domains.
+  const candidate = /^(https?:\/\/|tel:|mailto:)/i.test(value.trim())
+    ? value.trim()
+    : `https://${value.trim()}`
   try {
-    const url = new URL(value)
+    const url = new URL(candidate)
     return ['https:', 'http:', 'tel:', 'mailto:'].includes(url.protocol)
       ? url.toString()
       : ''
@@ -58,7 +102,9 @@ export default function DeviceAccessGate({
   children: (canViewProfiles: boolean) => ReactNode
 }) {
   const { language, theme, toggleTheme } = usePreferences()
-  const [status, setStatus] = useState<DeviceAccessStatus>('loading')
+  const [status, setStatus] = useState<DeviceAccessStatus>(() =>
+    localStorage.getItem(PENDING_LOCAL_KEY) === 'true' ? 'pending' : 'loading',
+  )
   const [canViewProfiles, setCanViewProfiles] = useState(false)
   const [entered, setEntered] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -68,13 +114,25 @@ export default function DeviceAccessGate({
     () => localStorage.getItem(SAVED_STUDENT_NAME_KEY) ?? '',
   )
   const [displayDeviceId, setDisplayDeviceId] = useState('')
-  const [supportLinks, setSupportLinks] = useState<SupportLink[]>([])
+  const [supportLinks, setSupportLinks] = useState<SupportLink[]>(() =>
+    cachedSupportLinks(language),
+  )
   const busyRef = useRef(false)
-  const statusRef = useRef<DeviceAccessStatus>('loading')
+  const statusRef = useRef<DeviceAccessStatus>(
+    localStorage.getItem(PENDING_LOCAL_KEY) === 'true' ? 'pending' : 'loading',
+  )
   const enteredRef = useRef(false)
 
   const applyResult = useCallback(
-    (result: DeviceAccessResult, options: { manual?: boolean; initial?: boolean } = {}) => {
+    (rawResult: DeviceAccessResult, options: { manual?: boolean; initial?: boolean } = {}) => {
+      // DeviceActivationRepository key_pending_requested_local: a failed or
+      // unrecognized check stays Pending when a request was already sent.
+      const result: DeviceAccessResult =
+        rawResult.status === 'error' && localStorage.getItem(PENDING_LOCAL_KEY) === 'true'
+          ? { ...rawResult, status: 'pending', reason: '' }
+          : rawResult
+      if (result.status === 'pending') localStorage.setItem(PENDING_LOCAL_KEY, 'true')
+      else if (result.status !== 'error') localStorage.removeItem(PENDING_LOCAL_KEY)
       statusRef.current = result.status
       setStatus(result.status)
       setReason(result.reason)
@@ -85,7 +143,9 @@ export default function DeviceAccessGate({
         if (nameOnly) setStudentName(nameOnly)
       }
       if (result.status === 'approved' && result.is_approved) {
-        setCanViewProfiles(result.can_view_profiles === true)
+        if (typeof result.can_view_profiles === 'boolean') {
+          setCanViewProfiles(result.can_view_profiles)
+        }
         if (options.initial) {
           enteredRef.current = true
           setEntered(true)
@@ -196,14 +256,18 @@ export default function DeviceAccessGate({
         'activation_support_links',
         '?is_active=eq.true&order=priority.desc,created_at.desc',
       )
-      .then((links) =>
-        setSupportLinks(
-          (Array.isArray(links) ? links : []).filter(
-            (link) => link.is_active !== false && link.title && safeSupportUrl(link.url),
-          ),
-        ),
-      )
-      .catch(() => undefined)
+      .then((links) => {
+        const fresh = (Array.isArray(links) ? links : []).filter(
+          (link) => link.is_active !== false && link.title && safeSupportUrl(link.url),
+        )
+        if (fresh.length > 0) {
+          localStorage.setItem(SUPPORT_LINKS_CACHE_KEY, JSON.stringify(fresh))
+          setSupportLinks(fresh)
+        } else {
+          setSupportLinks(cachedSupportLinks(language))
+        }
+      })
+      .catch(() => setSupportLinks(cachedSupportLinks(language)))
     // Initial gate check only; later checks are manual, focus, or heartbeat.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -524,8 +588,7 @@ export default function DeviceAccessGate({
                   <input
                     autoComplete="name"
                     className="input mt-2 text-lg"
-                    maxLength={100}
-                    onChange={(event) => setStudentName(event.target.value)}
+                        onChange={(event) => setStudentName(event.target.value)}
                     onKeyDown={(event) => event.key === 'Enter' && void handleRequest()}
                     placeholder={tr(language, 'Your name (optional)', 'আপনার নাম (ঐচ্ছিক)')}
                     value={studentName}

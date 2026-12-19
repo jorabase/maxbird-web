@@ -35,6 +35,24 @@ export function indexToEnglishLetter(index?: number | null): string {
   return ENGLISH_LETTERS[index] ?? String.fromCharCode(65 + index)
 }
 
+export function toBengaliLetter(input?: string | null): string {
+  const index = normalizeToOptionIndex(input)
+  return index != null ? indexToBengaliLetter(index) : (input?.trim() ?? '')
+}
+
+export function toEnglishLetter(input?: string | null): string {
+  const index = normalizeToOptionIndex(input)
+  return index != null ? indexToEnglishLetter(index) : (input?.trim() ?? '')
+}
+
+export function isAnswerCorrect(givenAns?: string | null, correctAns?: string | null): boolean {
+  if (!givenAns?.trim() || !correctAns?.trim()) return false
+  if (givenAns.trim().toLowerCase() === correctAns.trim().toLowerCase()) return true
+  const givenIndex = normalizeToOptionIndex(givenAns)
+  const correctIndex = normalizeToOptionIndex(correctAns)
+  return givenIndex != null && correctIndex != null && givenIndex === correctIndex
+}
+
 export function cleanOptionText(description?: string | null): string {
   if (!description?.trim()) return ''
   const trimmed = description.trim()
@@ -83,16 +101,21 @@ export function extractCorrectIndexFromSolution(
         if (cleanDescription.length >= 2 && remainder.includes(cleanDescription.toLowerCase())) return index
       }
     }
+    // Android: one match wins; multiple matches take the one occurring
+    // closest to the conclusion (greatest lastIndexOf).
     const matching = optionsDescriptions
       .map((description, index) => {
         if (!description?.trim()) return null
         const cleanDescription = sanitizeText(cleanOptionText(description))
-        return cleanDescription.length >= 2 && clean.toLowerCase().includes(cleanDescription.toLowerCase())
-          ? index
-          : null
+        if (cleanDescription.length < 2) return null
+        const lastPos = clean.toLowerCase().lastIndexOf(cleanDescription.toLowerCase())
+        return lastPos >= 0 ? { index, lastPos } : null
       })
-      .filter((index): index is number => index != null)
-    if (matching.length === 1) return matching[0]
+      .filter((item): item is { index: number; lastPos: number } => item != null)
+    if (matching.length === 1) return matching[0].index
+    if (matching.length > 1) {
+      return matching.reduce((best, item) => (item.lastPos > best.lastPos ? item : best)).index
+    }
   }
   return null
 }
@@ -109,8 +132,22 @@ export function resolveCorrectOptionIndex(input: {
   if (direct != null) return direct
   const answer = normalizeToOptionIndex(input.ansCorrectOption)
   if (answer != null) return answer
-  if (input.isUserMarkedCorrectByServer === true && input.userSelectedOptionIndex != null) {
+  if (
+    input.isUserMarkedCorrectByServer === true &&
+    input.userSelectedOptionIndex != null &&
+    input.userSelectedOptionIndex >= 0 &&
+    input.userSelectedOptionIndex <= 3
+  ) {
     return input.userSelectedOptionIndex
   }
-  return extractCorrectIndexFromSolution(input.solutionText, input.optionsDescriptions)
+  const extracted = extractCorrectIndexFromSolution(input.solutionText, input.optionsDescriptions)
+  // Android priority 4 guard: never return the user's option when the
+  // server explicitly marked it wrong.
+  if (
+    extracted != null &&
+    !(input.isUserMarkedCorrectByServer === false && extracted === input.userSelectedOptionIndex)
+  ) {
+    return extracted
+  }
+  return null
 }

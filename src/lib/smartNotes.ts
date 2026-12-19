@@ -1,7 +1,17 @@
 // Ported from MaxBirdN SmartNotesRepository.kt and SmartNotesViewModel.kt.
 // GraphQL operations, variables, fallback order and PDF filtering match Android.
 import { shikhoApi } from './api'
-import { fetchAllLessonsForProgram, attachmentUrl } from './lessons'
+import {
+  attachmentDisplayTitle,
+  attachmentUrl,
+  fetchAllLessonsForProgram,
+  lessonAllAttachments,
+  lessonResolvedSlideUrl,
+} from './lessons'
+
+export type SmartNotesLanguage = 'bn' | 'en'
+const trText = (language: SmartNotesLanguage, en: string, bn: string) =>
+  language === 'en' ? en : bn
 
 export interface TaggableResourceItem {
   id?: string | null
@@ -204,25 +214,27 @@ export async function filterResourcesWithPdf(input: {
   resources: TaggableResourceItem[]
 }): Promise<TaggableResourceItem[]> {
   if (!input.resources.length) return []
-  const checked = await Promise.all(
-    input.resources.map(async (resource) => {
-      if (!resource.id) return null
-      try {
-        const attachments = await getResourceAttachmentsOfChapter({
-          subjectId: input.subjectCode,
-          moduleId: input.programId,
-          phaseId: input.phaseId,
-          chapterIds: input.chapterIds ?? [],
-          resourceTypeTagIds: [resource.id],
-          isSubjectSpecific: input.isSubjectSpecific,
-        })
-        return attachments.some((attachment) => attachment.url?.trim()) ? resource : null
-      } catch {
-        return null
+  // Android mapNotNull is sequential.
+  const checked: TaggableResourceItem[] = []
+  for (const resource of input.resources) {
+    if (!resource.id) continue
+    try {
+      const attachments = await getResourceAttachmentsOfChapter({
+        subjectId: input.subjectCode,
+        moduleId: input.programId,
+        phaseId: input.phaseId,
+        chapterIds: input.chapterIds ?? [],
+        resourceTypeTagIds: [resource.id],
+        isSubjectSpecific: input.isSubjectSpecific,
+      })
+      if (attachments.some((attachment) => attachment.url?.trim())) {
+        checked.push(resource)
       }
-    }),
-  )
-  return checked.filter((resource): resource is TaggableResourceItem => Boolean(resource))
+    } catch {
+      // Android returns empty/null for this resource on failure.
+    }
+  }
+  return checked
 }
 
 async function getChapterLessonAttachments(input: {
@@ -230,7 +242,9 @@ async function getChapterLessonAttachments(input: {
   phaseId?: string | null
   chapterId: string
   altChapterId?: string | null
+  language?: SmartNotesLanguage
 }): Promise<SmartNoteAttachment[]> {
+  const language = input.language ?? 'bn'
   try {
     const allLessons = await fetchAllLessonsForProgram(input.programId, input.phaseId)
     const chapterLessons = allLessons.filter(
@@ -240,22 +254,31 @@ async function getChapterLessonAttachments(input: {
     )
     const attachments: SmartNoteAttachment[] = []
     for (const lesson of chapterLessons) {
-      const slideUrl = lesson.slide_url || lesson.live_class?.slide_url
+      const slideUrl = lessonResolvedSlideUrl(lesson)
       if (slideUrl?.trim()) {
         attachments.push({
-          id: lesson.id || crypto.randomUUID(),
-          title: lesson.title || 'লেকচার স্লাইড ও নোট',
-          description: 'ক্লাস নোট ও লেকচার স্লাইড',
+          id: lesson.id?.trim() ? lesson.id : crypto.randomUUID(),
+          title:
+            lesson.title ??
+            trText(language, 'Lecture Slide & Notes', 'লেকচার স্লাইড ও নোট'),
+          description: trText(
+            language,
+            'Class notes & lecture slides',
+            'ক্লাস নোট ও লেকচার স্লাইড',
+          ),
           url: slideUrl,
         })
       }
-      for (const attachment of lesson.attachments ?? []) {
+      for (const attachment of lessonAllAttachments(lesson, language)) {
         const url = attachmentUrl(attachment)
-        if (url) {
+        if (url?.trim()) {
+          const displayTitle = attachmentDisplayTitle(attachment, language)
           attachments.push({
-            id: attachment.id || crypto.randomUUID(),
-            title: attachment.title || attachment.name || lesson.title || 'লেকচার শিট',
-            description: 'লেকচার রিসোর্স',
+            id: attachment.id ?? crypto.randomUUID(),
+            title: displayTitle.trim()
+              ? displayTitle
+              : (lesson.title ?? trText(language, 'Lecture Sheet', 'লেকচার শিট')),
+            description: trText(language, 'Lecture resource', 'লেকচার রিসোর্স'),
             url,
           })
         }
@@ -292,7 +315,9 @@ export async function loadChapterSmartNotes(input: {
   phaseId?: string | null
   subjectCode: string
   programId: string
+  language?: SmartNotesLanguage
 }): Promise<SmartNoteResource[]> {
+  const language = input.language ?? 'bn'
   const candidateIds = [input.chapterId, input.altChapterId].filter(
     (id): id is string => Boolean(id?.trim()),
   )
@@ -329,7 +354,7 @@ export async function loadChapterSmartNotes(input: {
       const id = attachment.id || crypto.randomUUID()
       return {
         id,
-        title: attachment.title || 'অধ্যায় ই-বুক / নোট',
+        title: attachment.title ?? trText(language, 'Chapter e-Book / Notes', 'অধ্যায় ই-বুক / নোট'),
         icon_url: 'https://cdn.shikho.com/resources/icons/ebook.svg',
         is_chapter_resource: true,
         is_subject_resource: false,
@@ -345,13 +370,14 @@ export async function loadChapterSmartNotes(input: {
       phaseId: input.phaseId,
       chapterId: input.chapterId,
       altChapterId: input.altChapterId,
+      language,
     })
   ).filter((attachment) => attachment.url?.trim())
   return lessonAttachments.map((attachment) => {
     const id = attachment.id || crypto.randomUUID()
     return {
       id,
-      title: attachment.title || 'লেকচার শিট ও স্লাইড',
+      title: attachment.title ?? trText(language, 'Lecture Sheet & Slides', 'লেকচার শিট ও স্লাইড'),
       icon_url: 'https://cdn.shikho.com/resources/icons/ebook.svg',
       is_chapter_resource: true,
       is_subject_resource: false,
@@ -369,7 +395,7 @@ export async function openSmartNoteAttachments(input: {
   altChapterId?: string | null
   isSubjectSpecific: boolean
 }): Promise<SmartNoteAttachment[]> {
-  if (input.resource.directAttachment?.url) return [input.resource.directAttachment]
+  if (input.resource.directAttachment?.url != null) return [input.resource.directAttachment]
   if (!input.resource.id) return []
   const chapterIds =
     input.isSubjectSpecific || !input.chapterId?.trim()

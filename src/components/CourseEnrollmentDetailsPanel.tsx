@@ -12,7 +12,7 @@ import {
   courseCommerceDetail,
   fetchCourseCommerceStatus,
   fetchEnrolledProgramsForEnrollmentDetails,
-  fetchProgramPhases,
+  fetchProgramPhasesForEnrollmentDetails,
   formatEnrollmentExpiryDate,
   formatNextDueDate,
   formatTakaBn,
@@ -52,6 +52,7 @@ interface CourseEnrollmentDetailsPanelProps {
   batchId?: string | null
   className?: string | null
   group?: string | null
+  vendor?: string | null
   phone?: string | null
   userId: string
   studentName: string
@@ -63,6 +64,7 @@ export default function CourseEnrollmentDetailsPanel({
   batchId,
   className,
   group,
+  vendor,
   phone,
   userId,
   studentName,
@@ -78,6 +80,7 @@ export default function CourseEnrollmentDetailsPanel({
       batchId,
       className,
       group,
+      vendor,
       phone,
       userId,
       language,
@@ -93,7 +96,7 @@ export default function CourseEnrollmentDetailsPanel({
         batchId,
         className,
         group,
-        vendor: 'BD',
+        vendor: vendor ?? 'BD',
       })
       const enrolled = rawEnrolled.filter((program) =>
         isCourseActivelyUnlocked(snapshot, program.id, program.title_bn),
@@ -102,10 +105,10 @@ export default function CourseEnrollmentDetailsPanel({
       for (const program of enrolled) {
         let phases: EnrollmentPhaseDisplay[]
         try {
-          const fetched = await fetchProgramPhases(program.id)
+          const fetched = await fetchProgramPhasesForEnrollmentDetails(program.id)
           phases = fetched.length
             ? fetched.map((phase) => ({
-                title: phase.title || tr(language, 'Quarter', 'কোয়ার্টার'),
+                title: phase.title ?? tr(language, 'Quarter', 'কোয়ার্টার'),
                 isEnrolled: phase.has_enrolment ?? true,
               }))
             : [
@@ -121,7 +124,7 @@ export default function CourseEnrollmentDetailsPanel({
         }
         programs.push({
           program,
-          title: program.title_bn || tr(language, 'Course', 'কোর্স'),
+          title: program.title_bn ?? tr(language, 'Course', 'কোর্স'),
           bannerUrl: program.banner_url,
           expiryDate: formatEnrollmentExpiryDate(
             program.enrollment_details?.expiry_date,
@@ -200,6 +203,7 @@ export default function CourseEnrollmentDetailsPanel({
           <CourseCommercePanel
             classCode={className}
             group={group}
+            isFreeCourse={payProgram.is_free === true}
             onChanged={() => {
               void detailsQuery.refetch()
               onChanged?.()
@@ -208,7 +212,7 @@ export default function CourseEnrollmentDetailsPanel({
             phone={phone}
             programId={payProgram.id}
             programTitle={
-              payProgram.title_bn || tr(language, 'Course', 'কোর্স')
+              payProgram.title_bn ?? tr(language, 'Course', 'কোর্স')
             }
             snapshot={snapshot}
             studentName={studentName}
@@ -231,7 +235,7 @@ function EnrollmentProgramCard({
 }) {
   const { language } = usePreferences()
   const [isExpanded, setIsExpanded] = useState(true)
-  const detail = courseCommerceDetail(snapshot, item.program.id, item.title)
+  const detail = courseCommerceDetail(snapshot, item.program.id, item.title, language)
   const isTrialActive = detail.isTrialCurrentlyActive
   // EnrolledCourseBannerCard: hasActiveInstallmentDue
   const hasActiveInstallmentDue = !isTrialActive && detail.dueAmount > 0
@@ -246,9 +250,10 @@ function EnrollmentProgramCard({
     detail.totalPrice > 0
       ? Math.min(1, Math.max(0.04, detail.paidAmount / detail.totalPrice))
       : 0.5
-  const badgeLabel =
-    item.title.split(' ').slice(0, 2).join(' ') ||
-    tr(language, 'Course', 'কোর্স')
+  const badgeJoined = item.title.split(' ').slice(0, 2).join(' ')
+  const badgeLabel = badgeJoined.trim()
+    ? badgeJoined
+    : tr(language, 'Course', 'কোর্স')
 
   return (
     <section className="surface rounded-[20px] p-[18px] shadow-sm">

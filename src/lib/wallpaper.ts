@@ -145,7 +145,14 @@ export function parseThemeCode(rawInput: string, language: 'bn' | 'en' = 'bn'): 
     let decodedCandidate = trimmed
     if (!/^MAXTHEME:/i.test(trimmed) && !trimmed.startsWith('{') && !trimmed.includes('#')) {
       try {
-        decodedCandidate = atob(trimmed.replace(/\s/g, '')).trim()
+        // Android decodes base64 bytes as UTF-8 (Bengali titles survive).
+        const normalized = trimmed
+          .replace(/\s/g, '')
+          .replace(/-/g, '+')
+          .replace(/_/g, '/')
+        const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=')
+        const bytes = Uint8Array.from(atob(padded), (char) => char.charCodeAt(0))
+        decodedCandidate = new TextDecoder('utf-8').decode(bytes).trim()
       } catch {
         decodedCandidate = trimmed
       }
@@ -175,16 +182,33 @@ export function parseThemeCode(rawInput: string, language: 'bn' | 'en' = 'bn'): 
     if (decodedCandidate.startsWith('{') && decodedCandidate.endsWith('}')) {
       const obj = JSON.parse(decodedCandidate) as Record<string, unknown>
       const text = (key: string) => (typeof obj[key] === 'string' ? (obj[key] as string) : '')
-      const colors = Array.isArray(obj.colors) ? obj.colors : []
+      const hasColorsArray = Array.isArray(obj.colors)
+      const colors = hasColorsArray ? (obj.colors as unknown[]) : []
       const colorAt = (index: number) => (typeof colors[index] === 'string' ? (colors[index] as string) : '')
-      const speedRaw = typeof obj.speed === 'number' ? obj.speed : 1
+      // JSONObject.optInt coerces numeric strings and truncates.
+      const speedParsed =
+        typeof obj.speed === 'number'
+          ? obj.speed
+          : typeof obj.speed === 'string'
+            ? Number.parseInt(obj.speed, 10)
+            : NaN
+      const speedRaw = Number.isFinite(speedParsed) ? speedParsed : 1
       const theme: ImportedWallpaperTheme = {
         id: `custom_${Math.abs(javaHashCode(decodedCandidate))}`,
-        titleBn: text('title') || text('name') || tr('Custom JSON Theme', 'কাস্টম JSON থিম'),
+        // optString("title", optString("name", default)): a present blank
+        // title is preserved, not replaced.
+        titleBn:
+          typeof obj.title === 'string'
+            ? obj.title
+            : typeof obj.name === 'string'
+              ? obj.name
+              : tr('Custom JSON Theme', 'কাস্টম JSON থিম'),
         effectStyle: validStyle((text('style') || text('effect') || 'AURORA').toUpperCase()),
-        primaryHex: ensureHex(colorAt(0) || text('primary'), '#090D16'),
-        secondaryHex: ensureHex(colorAt(1) || text('secondary'), '#1E1B4B'),
-        accentHex: ensureHex(colorAt(2) || text('accent'), '#38BDF8'),
+        // When a colors array exists, missing entries do not fall back to
+        // the object primary/secondary/accent fields (Android optString).
+        primaryHex: ensureHex(hasColorsArray ? colorAt(0) : text('primary'), '#090D16'),
+        secondaryHex: ensureHex(hasColorsArray ? colorAt(1) : text('secondary'), '#1E1B4B'),
+        accentHex: ensureHex(hasColorsArray ? colorAt(2) : text('accent'), '#38BDF8'),
         particleHex: ensureHex(text('particle') || '#FFFFFF', '#FFFFFF'),
         speedMultiplier: Math.min(3, Math.max(1, Math.trunc(speedRaw) || 1)),
         rawCode: '',

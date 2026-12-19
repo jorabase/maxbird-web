@@ -27,6 +27,12 @@ import {
   type QuestionAnswerPayload,
   type QuizResultSummaryPayload,
 } from '../lib/quiz'
+import {
+  indexToBengaliLetter,
+  isAnswerCorrect,
+  normalizeToOptionIndex,
+  resolveCorrectOptionIndex,
+} from '../lib/mcqAnswer'
 
 interface PracticeQuizPanelProps {
   subjectCode: string
@@ -91,6 +97,29 @@ function formatTimer(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
+// Android formatSecondsToBengaliTime: local elapsed in 1..maxReasonable
+// wins; then server seconds, with ms (>10000) and per-question division
+// guards. maxReasonable = max(totalQuestions,10)*90.
+function effectiveResultSeconds(
+  serverSeconds: number,
+  localElapsedSeconds: number,
+  totalQuestions: number,
+): number {
+  const maxReasonableSec = Math.max(totalQuestions, 10) * 90
+  if (localElapsedSeconds >= 1 && localElapsedSeconds <= maxReasonableSec) {
+    return localElapsedSeconds
+  }
+  if (serverSeconds <= 0) return Math.max(0, localElapsedSeconds)
+  if (serverSeconds > 10000) return Math.max(1, Math.floor(serverSeconds / 1000))
+  if (serverSeconds > maxReasonableSec) {
+    const divided = Math.floor(serverSeconds / Math.max(totalQuestions, 2))
+    return divided >= 5 && divided <= maxReasonableSec
+      ? divided
+      : Math.min(Math.floor(serverSeconds), maxReasonableSec)
+  }
+  return Math.floor(serverSeconds)
+}
+
 export default function PracticeQuizPanel({
   subjectCode,
   subjectTitle,
@@ -124,6 +153,8 @@ export default function PracticeQuizPanel({
   const timestampsRef = useRef<Record<string, { start: string; submit: string }>>({})
   const saveTimerRef = useRef<number | null>(null)
   const submittedRef = useRef(false)
+  const initialDurationRef = useRef(0)
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
 
   useEffect(() => {
     if (stage !== 'feedback') return
@@ -169,25 +200,43 @@ export default function PracticeQuizPanel({
     }
     setBookmarkedIds((current) => new Set(current).add(questionId))
     setBookmarkMessage(tr(language, 'Question saved', 'প্রশ্নটি সংরক্ষণ করা হয়েছে'))
-    const question =
-      feedback?.questions?.find((item) => item.id === questionId) ??
-      session?.questions?.find((item) => item.id === questionId)
+    const feedbackQuestion = feedback?.questions?.find((item) => item.id === questionId)
+    const originalQuestion = session?.questions?.find((item) => item.id === questionId)
     const answer = feedback?.question_answer?.find((item) => item.id === questionId)
-    const chapterName = question?.chapter?.name || targetChapterName || null
+    const chapterName =
+      feedbackQuestion?.chapter?.name || originalQuestion?.chapter?.name || targetChapterName || null
+    const userGivenAns =
+      answers[questionId] || answer?.given_ans || feedbackQuestion?.given_ans || originalQuestion?.given_ans || ''
+    const explanation =
+      (feedbackQuestion?.solution?.trim() ? feedbackQuestion.solution : feedbackQuestion?.description) ||
+      (originalQuestion?.solution?.trim() ? originalQuestion.solution : originalQuestion?.description) ||
+      ''
+    const bookmarkOptions = (feedbackQuestion?.mcq_options?.length
+      ? feedbackQuestion.mcq_options
+      : originalQuestion?.mcq_options) ?? []
+    const resolvedCorrectIndex = resolveCorrectOptionIndex({
+      directCorrectOption: feedbackQuestion?.correct_option || originalQuestion?.correct_option,
+      ansCorrectOption: answer?.correct_ans,
+      solutionText: explanation,
+      optionsDescriptions: bookmarkOptions.map((option) => option.description),
+      userSelectedOptionIndex: normalizeToOptionIndex(userGivenAns),
+      isUserMarkedCorrectByServer: answer?.is_correct,
+    })
     await db.savedItems
       .put({
         id: questionId,
         type: 'QUESTION',
-        title: question?.title?.trim() || tr(language, 'Question', 'প্রশ্ন'),
+        title: feedbackQuestion?.title?.trim() || originalQuestion?.title?.trim() || tr(language, 'Question', 'প্রশ্ন'),
         subtitle: [subjectTitle, chapterName].filter(Boolean).join(' • '),
         contentJson: JSON.stringify({
-          options: (question?.mcq_options ?? []).map((option) => ({
+          options: bookmarkOptions.map((option) => ({
             no: option.no ?? '',
             description: option.description ?? '',
           })),
-          correctOption: answer?.correct_ans || question?.correct_option || '',
-          userGivenAns: answers[questionId] || answer?.given_ans || question?.given_ans || '',
-          explanation: question?.solution || '',
+          correctOption:
+            resolvedCorrectIndex != null ? indexToBengaliLetter(resolvedCorrectIndex) : '',
+          userGivenAns,
+          explanation,
           chapterName,
         }),
         timestamp: Date.now(),
@@ -202,26 +251,50 @@ export default function PracticeQuizPanel({
 
   const matchedChapter = useMemo(() => {
     const chapters = hierarchyQuery.data?.chapters ?? []
-    if (!targetChapterId && !targetChapterName) return null
+    const cleanTargetId = targetChapterId?.trim() || null
+    const cleanTargetName = targetChapterName?.trim() || null
+    if (!cleanTargetId && !cleanTargetName) return null
+    // Android PracticeQuizViewModel.normalizeBengali (chapter-name variant).
+    const normalizeBengali = (value?: string | null): string => {
+      if (!value?.trim()) return ''
+      return value
+        .replaceAll('য়', 'y')
+        .replaceAll('য়', 'y')
+        .replaceAll('১ম', '1')
+        .replaceAll('২য়', '2')
+        .replaceAll('৩য়', '3')
+        .replaceAll('৪র্থ', '4')
+        .replaceAll('৫ম', '5')
+        .replaceAll('৬ষ্ঠ', '6')
+        .replaceAll('৭ম', '7')
+        .replaceAll('৮ম', '8')
+        .replaceAll('৯ম', '9')
+        .replaceAll('১০ম', '10')
+        .replaceAll('অধ্যায়', '')
+        .replaceAll('অধ্যায়', '')
+        .replace(/[^a-zA-Z0-9\p{L}]/gu, '')
+        .toLowerCase()
+        .trim()
+    }
+    const normTargetName = normalizeBengali(cleanTargetName)
     return (
-      chapters.find(
-        (chapter) =>
-          Boolean(targetChapterId) &&
-          (chapter.id === targetChapterId ||
-            chapter.id.includes(targetChapterId!) ||
-            targetChapterId!.includes(chapter.id)),
-      ) ??
-      chapters.find(
-        (chapter) =>
-          Boolean(targetChapterName) &&
-          Boolean(chapter.name) &&
-          (chapter.name!.includes(targetChapterName!) ||
-            targetChapterName!.includes(chapter.name!)),
-      ) ??
-      (targetChapterId
+      chapters.find((chapter) => {
+        const normChapterName = normalizeBengali(chapter.name)
+        return (
+          (cleanTargetId != null &&
+            (chapter.id === cleanTargetId ||
+              chapter.id.includes(cleanTargetId) ||
+              cleanTargetId.includes(chapter.id))) ||
+          (cleanTargetName != null &&
+            Boolean(normChapterName) &&
+            Boolean(normTargetName) &&
+            (normChapterName.includes(normTargetName) || normTargetName.includes(normChapterName)))
+        )
+      }) ??
+      (cleanTargetId
         ? {
-            id: targetChapterId,
-            name: targetChapterName || tr(language, 'Chapter', 'অধ্যায়'),
+            id: cleanTargetId,
+            name: cleanTargetName || tr(language, 'Chapter', 'অধ্যায়'),
             should_render: true,
             total_active_questions: null,
           }
@@ -266,6 +339,14 @@ export default function PracticeQuizPanel({
   const finishQuiz = async (isTimeout = false) => {
     if (!session || submittedRef.current) return
     submittedRef.current = true
+    // Android submitFinalQuiz elapsed: min(timer elapsed, clock elapsed),
+    // each coerced to at least 1s.
+    const elapsedByTimer = Math.max(1, initialDurationRef.current - remainingSeconds)
+    const elapsedByClock =
+      quizStartRef.current > 0
+        ? Math.max(1, Math.floor((Date.now() - quizStartRef.current) / 1000))
+        : elapsedByTimer
+    setElapsedSeconds(Math.max(1, Math.min(elapsedByTimer, elapsedByClock)))
     setSubmitting(true)
     setError('')
     try {
@@ -354,7 +435,8 @@ export default function PracticeQuizPanel({
         chapterIds: [...selectedChapterIds],
         totalCount: questionCount,
       })
-      const duration = (nextSession.questions?.length || questionCount) * 60
+      const duration = (nextSession.questions?.length ?? questionCount) * 60
+      initialDurationRef.current = duration
       quizStartRef.current = Date.now()
       questionStartRef.current = Date.now()
       timestampsRef.current = {}
@@ -413,42 +495,61 @@ export default function PracticeQuizPanel({
       const originalById = new Map(
         (session.questions ?? []).map((question) => [question.id, question]),
       )
-      const mergedQuestions = (raw.questions ?? []).map((question, index) => {
-        const original = originalById.get(question.id) ?? session.questions?.[index]
-        return {
-          ...question,
-          title: question.title?.trim() ? question.title : original?.title,
-          description: question.description?.trim()
-            ? question.description
-            : original?.description,
-          solution:
-            question.solution?.trim() ||
-            question.description?.trim() ||
-            original?.solution ||
-            original?.description,
-          question_no:
-            question.question_no?.trim() || original?.question_no || String(index + 1),
-          source: question.source?.trim() ? question.source : original?.source,
-          chapter: question.chapter ?? original?.chapter,
-          given_ans:
-            question.given_ans?.trim() || answers[question.id] || original?.given_ans,
-          mcq_options: question.mcq_options?.length
-            ? question.mcq_options
-            : original?.mcq_options,
+      // Android: empty feedback questions fall back to in-memory questions.
+      const mergedQuestions = raw.questions?.length
+        ? raw.questions.map((question, index) => {
+            const original = originalById.get(question.id) ?? session.questions?.[index]
+            return {
+              ...question,
+              title: question.title?.trim() ? question.title : original?.title,
+              description: question.description?.trim()
+                ? question.description
+                : original?.description,
+              solution:
+                question.solution?.trim() ||
+                question.description?.trim() ||
+                original?.solution ||
+                original?.description,
+              question_no:
+                question.question_no?.trim() || original?.question_no || String(index + 1),
+              source: question.source?.trim() ? question.source : original?.source,
+              chapter: question.chapter ?? original?.chapter,
+              given_ans:
+                question.given_ans?.trim() || answers[question.id] || original?.given_ans,
+              mcq_options: question.mcq_options?.length
+                ? question.mcq_options
+                : original?.mcq_options,
+            }
+          })
+        : (session.questions ?? [])
+      // Android: ensure question_answer entries for local answers.
+      const qaById = new Map((raw.question_answer ?? []).map((item) => [item.id ?? '', item]))
+      for (const [questionId, givenAns] of Object.entries(answers)) {
+        const existing = qaById.get(questionId)
+        if (!existing) {
+          qaById.set(questionId, { id: questionId, given_ans: givenAns, is_submitted: true })
+        } else if (!existing.given_ans?.trim() && givenAns.trim()) {
+          qaById.set(questionId, { ...existing, given_ans: givenAns })
         }
-      })
-      setFeedback({ ...raw, questions: mergedQuestions })
+      }
+      setFeedback({ ...raw, questions: mergedQuestions, question_answer: [...qaById.values()] })
       setStage('feedback')
     } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : tr(
-              language,
-              'Could not load feedback. Please try again.',
-              'ফিডব্যাক লোড করা যায়নি। পুনরায় চেষ্টা করুন।',
-            ),
-      )
+      // Android: fall back to the in-memory session when it has questions.
+      if (session.questions?.length) {
+        setFeedback(session)
+        setStage('feedback')
+      } else {
+        setError(
+          caught instanceof Error
+            ? caught.message
+            : tr(
+                language,
+                'Could not load feedback. Please try again.',
+                'ফিডব্যাক লোড করা যায়নি। পুনরায় চেষ্টা করুন।',
+              ),
+        )
+      }
     } finally {
       setSubmitting(false)
     }
@@ -469,7 +570,7 @@ export default function PracticeQuizPanel({
             </div>
             <div
               className={`inline-flex items-center gap-2 rounded-full px-4 py-2 font-display font-extrabold ${
-                remainingSeconds <= 60 ? 'bg-rose-500' : 'bg-white/15'
+                remainingSeconds >= 1 && remainingSeconds <= 60 ? 'bg-rose-500' : 'bg-white/15'
               }`}
             >
               <Clock3 size={18} />
@@ -606,7 +707,10 @@ export default function PracticeQuizPanel({
   }
 
   if (stage === 'result' && result) {
-    const total = result.total_questions ?? session?.questions?.length ?? 0
+    const total =
+      (result.total_questions ?? 0) > 0
+        ? (result.total_questions as number)
+        : (session?.questions?.length ?? questionCount)
     const correct = result.total_correct ?? 0
     const incorrect = result.total_incorrect ?? 0
     const badgeUrl = quizBadgeImageUrl(result)
@@ -639,7 +743,7 @@ export default function PracticeQuizPanel({
           <div className="rounded-3xl bg-sky-500/10 p-5">
             <Clock3 className="mx-auto text-[#0284C7]" />
             <p className="font-display mt-2 text-3xl font-extrabold">
-              {formatTimer(result.total_spent_time ?? 0)}
+              {formatTimer(effectiveResultSeconds(result.total_spent_time ?? 0, elapsedSeconds, total))}
             </p>
             <p className="muted text-sm font-bold">{tr(language, 'Time spent', 'সময় লেগেছে')}</p>
           </div>
@@ -680,14 +784,59 @@ export default function PracticeQuizPanel({
     const answerById = new Map(
       (feedback.question_answer ?? []).map((answer) => [answer.id, answer]),
     )
-    const questions = (feedback.questions ?? []).filter((question) => {
+    // Android PracticeQuizFeedbackScreen evaluated-question logic.
+    const originalById = new Map((session?.questions ?? []).map((item) => [item.id, item]))
+    const evaluated = (feedback.questions ?? []).map((question, index) => {
+      const original = originalById.get(question.id) ?? session?.questions?.[index]
       const answer = answerById.get(question.id)
-      const given = answer?.given_ans || question.given_ans || answers[question.id]
-      const correct = answer?.correct_ans || question.correct_option
-      const isCorrect = answer?.is_correct ?? (Boolean(given) && given === correct)
-      if (feedbackFilter === 'CORRECT') return isCorrect
-      if (feedbackFilter === 'INCORRECT') return Boolean(given) && !isCorrect
-      if (feedbackFilter === 'UNANSWERED') return !given
+      const options = question.mcq_options?.length ? question.mcq_options : (original?.mcq_options ?? [])
+      const given =
+        (answer?.given_ans?.trim() ? answer.given_ans : null) ||
+        (question.given_ans?.trim() ? question.given_ans : null) ||
+        (answers[question.id]?.trim() ? answers[question.id] : null) ||
+        (original?.given_ans?.trim() ? original.given_ans : null) ||
+        ''
+      const explanation =
+        (question.solution?.trim() ? question.solution : null) ||
+        (question.description?.trim() ? question.description : null) ||
+        (original?.solution?.trim() ? original.solution : null) ||
+        (original?.description?.trim() ? original.description : null) ||
+        undefined
+      const rawCorrect =
+        (question.correct_option?.trim() ? question.correct_option : null) ||
+        (answer?.correct_ans?.trim() ? answer.correct_ans : null) ||
+        (original?.correct_option?.trim() ? original.correct_option : null)
+      const userIndex = given.trim()
+        ? (normalizeToOptionIndex(given) ??
+          (() => {
+            const found = options.findIndex(
+              (option) => option.no?.toLowerCase() === given.toLowerCase(),
+            )
+            return found >= 0 ? found : null
+          })())
+        : null
+      const correctIndex = resolveCorrectOptionIndex({
+        directCorrectOption: rawCorrect,
+        ansCorrectOption: answer?.correct_ans,
+        solutionText: explanation,
+        optionsDescriptions: options.map((option) => option.description),
+        userSelectedOptionIndex: userIndex,
+        isUserMarkedCorrectByServer: answer?.is_correct,
+      })
+      const correctBengali = correctIndex != null ? indexToBengaliLetter(correctIndex) : ''
+      const isAnswered = Boolean(given.trim())
+      const isCorrect =
+        isAnswered &&
+        (answer?.is_correct === true ||
+          (answer?.is_correct !== false &&
+            ((userIndex != null && userIndex === correctIndex) ||
+              isAnswerCorrect(given, correctBengali))))
+      return { question, options, given, userIndex, correctIndex, correctBengali, isAnswered, isCorrect }
+    })
+    const questions = evaluated.filter((item) => {
+      if (feedbackFilter === 'CORRECT') return item.isCorrect
+      if (feedbackFilter === 'INCORRECT') return item.isAnswered && !item.isCorrect
+      if (feedbackFilter === 'UNANSWERED') return !item.isAnswered
       return true
     })
     return (
@@ -721,10 +870,7 @@ export default function PracticeQuizPanel({
             ))}
           </div>
         </div>
-        {questions.map((question, index) => {
-          const answer = answerById.get(question.id)
-          const given = answer?.given_ans || question.given_ans || answers[question.id]
-          const correct = answer?.correct_ans || question.correct_option
+        {questions.map(({ question, options, given, userIndex, correctIndex, correctBengali }, index) => {
           return (
             <article className="surface rounded-[1.75rem] p-5 shadow-sm sm:p-6" key={question.id}>
               <div className="flex items-center justify-between gap-3">
@@ -746,10 +892,13 @@ export default function PracticeQuizPanel({
                 <RichContent text={question.title || question.description} />
               </div>
               <div className="mt-4 grid gap-2">
-                {(question.mcq_options ?? []).map((option, optionIndex) => {
+                {options.map((option, optionIndex) => {
                   const optionNo = option.no || String.fromCharCode(65 + optionIndex)
-                  const isCorrect = optionNo === correct
-                  const isGiven = optionNo === given
+                  const isCorrect =
+                    correctIndex === optionIndex || isAnswerCorrect(correctBengali, option.no)
+                  const isGiven =
+                    Boolean(given.trim()) &&
+                    (userIndex === optionIndex || isAnswerCorrect(given, option.no))
                   return (
                     <div
                       className={`flex gap-3 rounded-2xl border-2 p-3 ${

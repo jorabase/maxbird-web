@@ -107,11 +107,13 @@ export async function searchSchools(input: {
   const response = await shikhoApi.graphql<{
     searchSchoolV1?: { data?: SchoolItem[] } | null
   }>('GetSchools', GET_SCHOOLS_QUERY, {
-    district: input.districtCode?.trim() || null,
-    division: input.divisionCode?.trim() || null,
+    // Android: takeIf { it.isNotBlank() } — blank becomes null, non-blank
+    // values are sent untrimmed.
+    district: input.districtCode?.trim() ? input.districtCode : null,
+    division: input.divisionCode?.trim() ? input.divisionCode : null,
     limit: 100,
     offset: 0,
-    name: input.name?.trim() || null,
+    name: input.name?.trim() ? input.name : null,
   })
   if (response.errors?.length) throw new Error(response.errors[0].message || 'School search failed')
   return response.data?.searchSchoolV1?.data ?? []
@@ -160,12 +162,19 @@ export function validateProfileForm(state: ProfileFormState): Record<string, str
   return errors
 }
 
-function serverMessage(message?: string): string {
+// Android transforms the 60-day message only for the name mutation's HTTP
+// error; GraphQL errors and other-fields errors are shown raw.
+function nameHttpMessage(message?: string): string {
   if (!message) return 'প্রোফাইল আপডেট করা যায়নি'
   if (/60 days|wait 60/i.test(message)) {
     return '৬০ দিনের মধ্যে নাম পরিবর্তন করা যাবে না। অনুগ্রহ করে পরে চেষ্টা করো।'
   }
   return message
+}
+
+// Kotlin ifBlank { null }: blank -> null, otherwise the original string.
+function ifBlankNull(value: string): string | null {
+  return value.trim() ? value : null
 }
 
 export async function saveProfile(input: {
@@ -189,9 +198,9 @@ export async function saveProfile(input: {
         }`,
         { first_name: form.firstName.trim(), type: 'student' },
       )
-      if (response.errors?.length) nameWarning = serverMessage(response.errors[0].message)
+      if (response.errors?.length) nameWarning = response.errors[0].message || 'প্রোফাইল আপডেট করা যায়নি'
     } catch (error) {
-      nameWarning = serverMessage(error instanceof Error ? error.message : undefined)
+      nameWarning = nameHttpMessage(error instanceof Error ? error.message : undefined)
     }
   }
 
@@ -235,22 +244,22 @@ export async function saveProfile(input: {
       }
     }`,
     {
-      avatar: form.avatarUrl.trim() || null,
-      dob: form.dobIso.trim() || null,
+      avatar: ifBlankNull(form.avatarUrl),
+      dob: ifBlankNull(form.dobIso),
       gender: form.gender,
-      shift: form.shift.trim() || 'NA',
-      ssc_board_name: form.sscBoardName.trim() || null,
-      hsc_board_name: form.hscBoardName.trim() || null,
-      board_roll_number: form.sscRollNumber.trim() || null,
-      hsc_board_roll_number: form.hscRollNumber.trim() || null,
-      board_reg_number: form.boardRegNumber.trim() || null,
+      shift: form.shift.trim() ? form.shift : 'NA',
+      ssc_board_name: ifBlankNull(form.sscBoardName),
+      hsc_board_name: ifBlankNull(form.hscBoardName),
+      board_roll_number: ifBlankNull(form.sscRollNumber),
+      hsc_board_roll_number: ifBlankNull(form.hscRollNumber),
+      board_reg_number: ifBlankNull(form.boardRegNumber),
       other_tutoring_source: form.otherTutoringSources.length ? form.otherTutoringSources : ['NA'],
-      guardian_name: form.guardianName.trim() || null,
-      guardian_mobile: form.guardianMobile.trim() || null,
+      guardian_name: ifBlankNull(form.guardianName),
+      guardian_mobile: ifBlankNull(form.guardianMobile),
     },
   )
   if (otherResponse.errors?.length) {
-    throw new Error(serverMessage(otherResponse.errors[0].message))
+    throw new Error(otherResponse.errors[0].message || 'প্রোফাইল আপডেট করা যায়নি')
   }
 
   if (isSchoolChanged) {

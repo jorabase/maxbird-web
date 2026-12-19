@@ -12,7 +12,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { db, type SavedItem } from '../lib/db'
-import { openSavedItem, parseQuestionContent, savedItemAction } from '../lib/savedItems'
+import { openSavedItem, parseQuestionContent, savedItemActions } from '../lib/savedItems'
 import { normalizeToOptionIndex } from '../lib/mcqAnswer'
 import LiveHeaderBackground from '../components/LiveHeaderBackground'
 import WallpaperSettingsPanel from '../components/WallpaperSettingsPanel'
@@ -83,7 +83,7 @@ export default function SettingsPage({
   canViewProfiles?: boolean
   onLogout: () => void
 }) {
-  const { language, setLanguage, theme, toggleTheme, headerWallpaper } = usePreferences()
+  const { language, setLanguage, theme, themeMode, setThemeMode, headerWallpaper } = usePreferences()
   const queryClient = useQueryClient()
   const [form, setForm] = useState<ProfileFormState>(emptyForm)
   const [originalFirstName, setOriginalFirstName] = useState('')
@@ -152,10 +152,7 @@ export default function SettingsPage({
   }, [profileQuery.data])
 
   useEffect(() => {
-    if (!schoolSearch.trim()) {
-      setSchoolResults([])
-      return
-    }
+    if (!profileQuery.data) return
     const timer = window.setTimeout(async () => {
       setSchoolSearching(true)
       try {
@@ -171,9 +168,9 @@ export default function SettingsPage({
       } finally {
         setSchoolSearching(false)
       }
-    }, 300)
+    }, 200)
     return () => window.clearTimeout(timer)
-  }, [schoolSearch, selectedDistrictCode, selectedDivisionCode])
+  }, [schoolSearch, selectedDistrictCode, selectedDivisionCode, profileQuery.data])
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -314,6 +311,17 @@ export default function SettingsPage({
               <select className="input" onChange={(event) => updateForm('gender', event.target.value)} value={form.gender}>
                 <option value="Male">{tr(language, 'Male', 'ছেলে')}</option>
                 <option value="Female">{tr(language, 'Female', 'মেয়ে')}</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-2 block font-extrabold">{tr(language, 'Shift', 'শিফট')}</span>
+              <select className="input" onChange={(event) => updateForm('shift', event.target.value)} value={form.shift}>
+                <option value="Morning">{tr(language, 'Morning', 'প্রভাতী')}</option>
+                <option value="Day">{tr(language, 'Day', 'দিবা')}</option>
+                <option value="NA">NA</option>
+                {!['Morning', 'Day', 'NA'].includes(form.shift) && (
+                  <option value={form.shift}>{form.shift}</option>
+                )}
               </select>
             </label>
             <label className="block">
@@ -519,48 +527,62 @@ export default function SettingsPage({
                     {item.type} • {new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-GB', { timeZone: 'Asia/Dhaka', dateStyle: 'medium' }).format(new Date(item.timestamp))}
                   </p>
                   {(() => {
-                    const action = savedItemAction(item)
-                    if (action === 'none') return null
+                    const actions = savedItemActions(item)
                     const expanded = expandedSavedId === item.id
-                    const question = action === 'expand-question' ? parseQuestionContent(item.contentJson) : null
+                    const question = parseQuestionContent(item.contentJson)
+                    const showToggle = actions.showQuestionOptions || actions.showExplanationToggle
+                    if (!showToggle && !actions.showOpenNote && !actions.showWatchClass) return null
                     return (
                       <>
-                        <button
-                          className="mt-3 rounded-full bg-[#0284C7] px-4 py-2 text-sm font-extrabold text-white transition hover:bg-[#0369A1]"
-                          onClick={() => {
-                            if (action === 'expand-question') {
-                              setExpandedSavedId(expanded ? null : item.id)
-                            } else {
-                              openSavedItem(item)
-                            }
-                          }}
-                          type="button"
-                        >
-                          {action === 'watch-class'
-                            ? tr(language, 'Watch Class', 'ক্লাসটি দেখুন')
-                            : action === 'open-note'
-                              ? tr(language, 'Open Note / PDF', 'নোট / পিডিএফ ওপেন করুন')
-                              : expanded
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {actions.showWatchClass && (
+                            <button
+                              className="rounded-full bg-[#0284C7] px-4 py-2 text-sm font-extrabold text-white transition hover:bg-[#0369A1]"
+                              onClick={() => openSavedItem(item, 'watch-class')}
+                              type="button"
+                            >
+                              {tr(language, 'Watch Class', 'ক্লাসটি দেখুন')}
+                            </button>
+                          )}
+                          {actions.showOpenNote && (
+                            <button
+                              className="rounded-full bg-[#0284C7] px-4 py-2 text-sm font-extrabold text-white transition hover:bg-[#0369A1]"
+                              onClick={() => openSavedItem(item, 'open-note')}
+                              type="button"
+                            >
+                              {tr(language, 'Open Note / PDF', 'নোট / পিডিএফ ওপেন করুন')}
+                            </button>
+                          )}
+                          {showToggle && (
+                            <button
+                              className="rounded-full bg-[#0284C7] px-4 py-2 text-sm font-extrabold text-white transition hover:bg-[#0369A1]"
+                              onClick={() => setExpandedSavedId(expanded ? null : item.id)}
+                              type="button"
+                            >
+                              {expanded
                                 ? tr(language, 'Hide Solution', 'সমাধান লুকান')
                                 : tr(language, 'View Explanation', 'ব্যাখ্যা ও সমাধান দেখুন')}
-                        </button>
-                        {expanded && question && (
+                            </button>
+                          )}
+                        </div>
+                        {expanded && showToggle && (
                           <div className="mt-3 space-y-2">
-                            {question.options.map((option) => {
-                              const optionIndex = normalizeToOptionIndex(option.no)
-                              const correct = optionIndex !== null && optionIndex === normalizeToOptionIndex(question.correctOption)
-                              const given = optionIndex !== null && optionIndex === normalizeToOptionIndex(question.userGivenAns)
-                              return (
-                                <p
-                                  className={`rounded-xl px-3 py-2 text-sm font-bold ${correct ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300' : given ? 'bg-rose-500/10 text-rose-500' : 'bg-sky-500/5'}`}
-                                  key={option.no}
-                                >
-                                  {option.no}. {option.description}
-                                  {correct ? ' ✓' : ''}
-                                </p>
-                              )
-                            })}
-                            {question.explanation && (
+                            {actions.showQuestionOptions &&
+                              question.options.map((option) => {
+                                const optionIndex = normalizeToOptionIndex(option.no)
+                                const correct = optionIndex !== null && optionIndex === normalizeToOptionIndex(question.correctOption)
+                                const given = optionIndex !== null && optionIndex === normalizeToOptionIndex(question.userGivenAns)
+                                return (
+                                  <p
+                                    className={`rounded-xl px-3 py-2 text-sm font-bold ${correct ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300' : given ? 'bg-rose-500/10 text-rose-500' : 'bg-sky-500/5'}`}
+                                    key={option.no}
+                                  >
+                                    {option.no}. {option.description}
+                                    {correct ? ' ✓' : ''}
+                                  </p>
+                                )
+                              })}
+                            {actions.showExplanationToggle && question.explanation && (
                               <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-sm font-semibold">
                                 {question.explanation}
                               </p>
@@ -600,9 +622,24 @@ export default function SettingsPage({
               {theme === 'dark' ? <Moon size={18} /> : <Sun size={18} />}
               {tr(language, 'Theme', 'থিম')}
             </span>
-            <button className="ghost-btn" onClick={toggleTheme} type="button">
-              {theme === 'dark' ? 'Light' : 'Dark'}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ['system', tr(language, 'System Default', 'সিস্টেম ডিফল্ট')],
+                  ['light', tr(language, 'Light Mode', 'লাইট মোড')],
+                  ['dark', tr(language, 'Dark Mode', 'ডার্ক মোড')],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  className={themeMode === mode ? 'primary-btn !w-auto !px-4 !py-2' : 'ghost-btn'}
+                  key={mode}
+                  onClick={() => setThemeMode(mode)}
+                  type="button"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="surface-2 flex items-center justify-between rounded-2xl p-4">
             <span className="font-bold">{tr(language, 'Language', 'ভাষা')}</span>

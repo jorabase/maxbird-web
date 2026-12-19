@@ -6,7 +6,9 @@ import { shikhoApi } from './api'
 
 export interface TopicItem {
   id?: string | null
+  title?: string | null
   name?: string | null
+  description?: string | null
 }
 
 export interface LessonAttachmentItem {
@@ -14,9 +16,12 @@ export interface LessonAttachmentItem {
   title?: string | null
   name?: string | null
   url?: string | null
+  link?: string | null
   file_url?: string | null
+  path?: string | null
   download_url?: string | null
   file_type?: string | null
+  is_solution_sheet?: boolean | null
 }
 
 export interface TeacherItem {
@@ -26,7 +31,11 @@ export interface TeacherItem {
   name?: string | null
   avatar?: string | null
   marketing_avatar?: string | null
-  university_degree?: string | null
+  image?: string | null
+  subject?: string | null
+  designation?: string | null
+  university_degree?: string[] | null
+  marketing_points?: string[] | null
   bio?: string | null
   subjects?: string[] | null
   subjects_taken?: Array<{
@@ -148,7 +157,7 @@ export interface TopicFullItem {
     data?: Array<{
       id?: string | null
       playback_url?: string | null
-      video_thumbnail_url?: string | null
+      video_thumbnail_url?: string[] | null
       category?: string | null
     }> | null
   } | null
@@ -156,6 +165,16 @@ export interface TopicFullItem {
     chapter_id?: string | null
     chapter_name?: string | null
   } | null
+}
+
+export interface MasterChapterItem {
+  id: string
+  name?: string | null
+  chapter_name?: string | null
+  no?: number | null
+  chapter_no?: number | null
+  all_topics_free?: boolean | null
+  topics?: { meta?: { count?: number | null } | null } | null
 }
 
 const RICH_FRAGMENT = `
@@ -218,8 +237,119 @@ function validUrl(value?: string | null): string | null {
   return clean && clean !== 'null' ? clean : null
 }
 
+// LessonAttachmentItem.downloadUrl: url ?: link ?: file_url ?: path
+// (null-only Elvis; empty string stops the chain, no trimming).
 export function attachmentUrl(attachment: LessonAttachmentItem): string | null {
-  return validUrl(attachment.url) ?? validUrl(attachment.file_url) ?? validUrl(attachment.download_url)
+  return attachment.url ?? attachment.link ?? attachment.file_url ?? attachment.path ?? null
+}
+
+// LessonAttachmentItem.displayTitle
+export function attachmentDisplayTitle(
+  attachment: LessonAttachmentItem,
+  language: 'bn' | 'en' = 'bn',
+): string {
+  return (
+    attachment.title ??
+    attachment.name ??
+    (attachment.is_solution_sheet === true
+      ? language === 'bn'
+        ? 'সমাধান শিট'
+        : 'Solution Sheet'
+      : language === 'bn'
+        ? 'লেকচার স্লাইড'
+        : 'Lecture Slide')
+  )
+}
+
+// TeacherItem.displayName / displayAvatar
+export function teacherDisplayName(
+  teacher: TeacherItem | null | undefined,
+  language: 'bn' | 'en' = 'bn',
+): string {
+  if (!teacher) return language === 'bn' ? 'শিক্ষক' : 'Teacher'
+  return (
+    teacher.name ??
+    ([teacher.first_name, teacher.last_name]
+      .filter((part): part is string => part != null)
+      .join(' ')
+      .trim()
+      ? [teacher.first_name, teacher.last_name]
+          .filter((part): part is string => part != null)
+          .join(' ')
+      : language === 'bn'
+        ? 'শিক্ষক'
+        : 'Teacher')
+  )
+}
+
+export function teacherDisplayAvatar(
+  teacher: TeacherItem | null | undefined,
+): string | null {
+  return teacher?.marketing_avatar ?? teacher?.avatar ?? teacher?.image ?? null
+}
+
+// LiveClassDetails.lectureSlideUrl
+export function liveClassLectureSlideUrl(
+  liveClass: LiveClassDetails | null | undefined,
+): string | null {
+  if (!liveClass) return null
+  const pdfLike = (attachment: LessonAttachmentItem) =>
+    attachment.file_type?.toLowerCase() === 'pdf' ||
+    attachmentUrl(attachment)?.toLowerCase().includes('.pdf') === true
+  if (liveClass.slide_url != null) return liveClass.slide_url
+  const pdfAttachment = liveClass.attachments?.find(pdfLike)
+  if (pdfAttachment) return attachmentUrl(pdfAttachment)
+  const pdfListed = liveClass.attachment_list?.find(pdfLike)
+  if (pdfListed) return attachmentUrl(pdfListed)
+  if (liveClass.attachments?.[0]) return attachmentUrl(liveClass.attachments[0])
+  if (liveClass.attachment_list?.[0]) {
+    return attachmentUrl(liveClass.attachment_list[0])
+  }
+  return null
+}
+
+// StudentLessonItem.resolvedSlideUrl
+export function lessonResolvedSlideUrl(lesson: StudentLessonItem): string | null {
+  const fromLive = liveClassLectureSlideUrl(lesson.live_class)
+  if (fromLive != null) return fromLive
+  if (lesson.slide_url != null) return lesson.slide_url
+  const pdfLike = (attachment: LessonAttachmentItem) =>
+    attachment.file_type?.toLowerCase() === 'pdf' ||
+    attachmentUrl(attachment)?.toLowerCase().includes('.pdf') === true
+  const pdfAttachment = lesson.attachments?.find(pdfLike)
+  if (pdfAttachment) return attachmentUrl(pdfAttachment)
+  if (lesson.attachments?.[0]) return attachmentUrl(lesson.attachments[0])
+  return null
+}
+
+// StudentLessonItem.allAttachments
+export function lessonAllAttachments(
+  lesson: StudentLessonItem,
+  language: 'bn' | 'en' = 'bn',
+): LessonAttachmentItem[] {
+  const list: LessonAttachmentItem[] = [
+    ...(lesson.live_class?.attachments ?? []),
+    ...(lesson.live_class?.attachment_list ?? []),
+    ...(lesson.attachments ?? []),
+  ]
+  const directSlide = lesson.live_class?.slide_url ?? lesson.slide_url
+  if (
+    directSlide?.trim() &&
+    !list.some((item) => attachmentUrl(item) === directSlide)
+  ) {
+    list.unshift({
+      title: language === 'bn' ? 'লেকচার স্লাইড (PDF)' : 'Lecture Slide (PDF)',
+      url: directSlide,
+      file_type: 'pdf',
+    })
+  }
+  const seen = new Set<string | null>()
+  return list.filter((item) => {
+    const key = attachmentUrl(item)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 export function lessonCandidateStreamUrls(lesson: StudentLessonItem): string[] {
@@ -443,12 +573,18 @@ export function filterLessonsForChapter(
   const seen = new Set<string>()
   return matched
     .filter((item) => {
-      const key = item.id || `${item.content_id}_${item.start_time}_${item.title}`
+      const key = item.id?.trim()
+        ? item.id
+        : `${item.content_id}_${item.start_time}_${item.title}`
       if (seen.has(key)) return false
       seen.add(key)
       return true
     })
-    .sort((first, second) => (first.start_time ?? '').localeCompare(second.start_time ?? ''))
+    .sort((first, second) => {
+      const a = first.start_time ?? ''
+      const b = second.start_time ?? ''
+      return a < b ? -1 : a > b ? 1 : 0
+    })
 }
 
 async function runStudentLessonsQuery(
@@ -476,14 +612,231 @@ async function runStudentLessonsQuery(
   }
 }
 
+function lessonDistinctKey(item: StudentLessonItem): string {
+  return item.id?.trim()
+    ? item.id
+    : `${item.content_id}_${item.start_time}_${item.title}`
+}
+
 function distinctLessons(lessons: StudentLessonItem[]): StudentLessonItem[] {
   const seen = new Set<string>()
   return lessons.filter((item) => {
-    const key = item.id || `${item.content_id}_${item.start_time}_${item.title}`
+    const key = lessonDistinctKey(item)
     if (seen.has(key)) return false
     seen.add(key)
     return true
   })
+}
+
+
+// ---------------------------------------------------------------------------
+// LessonCacheManager (in-memory) + CourseRepository companion caches.
+// ---------------------------------------------------------------------------
+const allLessonsCache = new Map<string, StudentLessonItem>()
+const lessonsCache = new Map<string, StudentLessonItem[]>()
+const chaptersBySubjectCache = new Map<string, MasterChapterItem[]>()
+const liveClassDetailsCache = new Map<string, AcademicProgramLiveClassItem>()
+const teacherCache = new Map<string, TeacherItem>()
+
+export function clearLessonCaches() {
+  allLessonsCache.clear()
+  lessonsCache.clear()
+  chaptersBySubjectCache.clear()
+  liveClassDetailsCache.clear()
+  teacherCache.clear()
+}
+
+export function markLessonCompletedInCache(lessonId: string) {
+  if (!lessonId.trim()) return
+  for (const [key, item] of allLessonsCache) {
+    if (
+      item.id === lessonId ||
+      item.content_id === lessonId ||
+      item.live_class?.id === lessonId
+    ) {
+      allLessonsCache.set(key, { ...item, user_activity_state: 'COMPLETED' })
+    }
+  }
+}
+
+export function enrichLessonsWithCompletedState(
+  lessons: StudentLessonItem[],
+  completedIds: Set<string>,
+): StudentLessonItem[] {
+  if (completedIds.size === 0) return lessons
+  return lessons.map((item) => {
+    const isComp =
+      completedIds.has(item.id) ||
+      (item.content_id != null && completedIds.has(item.content_id)) ||
+      (item.live_class?.id != null && completedIds.has(item.live_class.id)) ||
+      item.user_activity_state?.toLowerCase() === 'completed' ||
+      item.user_activity_state?.toLowerCase() === 'attended'
+    return isComp && item.user_activity_state !== 'COMPLETED'
+      ? { ...item, user_activity_state: 'COMPLETED' }
+      : item
+  })
+}
+
+function nonBlank<T extends string | null | undefined>(value: T): T | undefined {
+  return value?.trim() ? value : undefined
+}
+
+export function saveLessonsToCache(
+  lessons: StudentLessonItem[],
+  programId?: string | null,
+) {
+  if (!lessons.length) return
+  const cleanProg = programId?.trim() ? programId.trim() : null
+  for (const item of lessons) {
+    const updatedItem =
+      cleanProg && !item.program_id?.trim()
+        ? { ...item, program_id: cleanProg }
+        : item
+    const key = lessonDistinctKey(updatedItem)
+    if (!key.trim()) continue
+    const existing = allLessonsCache.get(key)
+    allLessonsCache.set(
+      key,
+      existing
+        ? {
+            ...updatedItem,
+            title: nonBlank(updatedItem.title) ?? existing.title,
+            content_id: nonBlank(updatedItem.content_id) ?? existing.content_id,
+            content_type:
+              nonBlank(updatedItem.content_type) ?? existing.content_type,
+            hw_type: nonBlank(updatedItem.hw_type) ?? existing.hw_type,
+            chapter_id: nonBlank(updatedItem.chapter_id) ?? existing.chapter_id,
+            subject_id: nonBlank(updatedItem.subject_id) ?? existing.subject_id,
+            subject_name:
+              nonBlank(updatedItem.subject_name) ?? existing.subject_name,
+            start_time: nonBlank(updatedItem.start_time) ?? existing.start_time,
+            end_time: nonBlank(updatedItem.end_time) ?? existing.end_time,
+            live_class: updatedItem.live_class ?? existing.live_class,
+            model_test: updatedItem.model_test ?? existing.model_test,
+            topics: updatedItem.topics?.length
+              ? updatedItem.topics
+              : existing.topics,
+            phase_id: nonBlank(updatedItem.phase_id) ?? existing.phase_id,
+            program_id: nonBlank(updatedItem.program_id) ?? existing.program_id,
+            user_activity_state:
+              existing.user_activity_state?.toLowerCase() === 'completed'
+                ? existing.user_activity_state
+                : (nonBlank(updatedItem.user_activity_state) ??
+                  existing.user_activity_state),
+          }
+        : updatedItem,
+    )
+  }
+}
+
+export function getCachedLessonById(id: string): StudentLessonItem | null {
+  const clean = id.trim()
+  if (!clean) return null
+  const direct = allLessonsCache.get(clean)
+  if (direct) return direct
+  for (const item of allLessonsCache.values()) {
+    if (
+      item.id === clean ||
+      item.content_id === clean ||
+      item.session_id === clean ||
+      item.live_class?.id === clean
+    ) {
+      return item
+    }
+  }
+  return null
+}
+
+export function getAllCachedLessons(): StudentLessonItem[] {
+  return [...allLessonsCache.values()]
+}
+
+export function findCachedLessonsForChapter(
+  candidateChapterIds: string[],
+  chapterName?: string | null,
+  subjectTitle?: string | null,
+  otherChapterIds: string[] = [],
+  otherChapterNames: string[] = [],
+  programId?: string | null,
+): StudentLessonItem[] {
+  return filterLessonsForChapter(
+    getAllCachedLessons(),
+    candidateChapterIds,
+    chapterName,
+    subjectTitle,
+    otherChapterIds,
+    otherChapterNames,
+    programId,
+  )
+}
+
+// Calendar.getInstance(Asia/Dhaka) +/- 1 year, formatted in UTC.
+function lessonDateRange(): { startDate: string; endDate: string } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date())
+  const get = (type: string) =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0)
+  const wall = {
+    year: get('year'),
+    month: get('month'),
+    day: get('day'),
+    hour: get('hour'),
+    minute: get('minute'),
+    second: get('second'),
+  }
+  const toUtcIso = (year: number) => {
+    // Calendar.add(YEAR): Feb 29 clamps to Feb 28 in non-leap years.
+    const day = Math.min(
+      wall.day,
+      new Date(Date.UTC(year, wall.month, 0)).getUTCDate(),
+    )
+    const asUtc = Date.UTC(
+      year,
+      wall.month - 1,
+      day,
+      wall.hour,
+      wall.minute,
+      wall.second,
+    )
+    // Offset of Asia/Dhaka at that wall time (via Intl round-trip).
+    const probe = new Date(asUtc)
+    const probeParts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(probe)
+    const pget = (type: string) =>
+      Number(probeParts.find((part) => part.type === type)?.value ?? 0)
+    const probeWallAsUtc = Date.UTC(
+      pget('year'),
+      pget('month') - 1,
+      pget('day'),
+      pget('hour'),
+      pget('minute'),
+      pget('second'),
+    )
+    const offsetMs = probeWallAsUtc - asUtc
+    return new Date(asUtc - offsetMs)
+      .toISOString()
+      .replace(/\.\d{3}Z$/, 'Z')
+  }
+  return {
+    startDate: toUtcIso(wall.year - 1),
+    endDate: toUtcIso(wall.year + 1),
+  }
 }
 
 export async function fetchAllLessonsForProgram(
@@ -491,19 +844,16 @@ export async function fetchAllLessonsForProgram(
   phaseId?: string | null,
   batchId?: string | null,
 ): Promise<StudentLessonItem[]> {
-  const now = new Date()
-  const start = new Date(now)
-  start.setFullYear(start.getFullYear() - 1)
-  const end = new Date(now)
-  end.setFullYear(end.getFullYear() + 1)
-  const startDate = start.toISOString().replace(/\.\d{3}Z$/, 'Z')
-  const endDate = end.toISOString().replace(/\.\d{3}Z$/, 'Z')
-
-  const withProgram = (lessons: StudentLessonItem[]) =>
-    lessons.map((lesson) => ({
-      ...lesson,
-      program_id: lesson.program_id?.trim() ? lesson.program_id : programId,
-    }))
+  const cacheKey = `${programId}_${phaseId ?? ''}_${batchId ?? ''}`
+  const cached = lessonsCache.get(cacheKey)
+  if (cached?.length) return cached
+  const { startDate, endDate } = lessonDateRange()
+  const remember = (lessons: StudentLessonItem[]) => {
+    lessonsCache.set(cacheKey, lessons)
+    lessonsCache.set(programId, lessons)
+    saveLessonsToCache(lessons, programId)
+    return lessons
+  }
 
   if (phaseId?.trim()) {
     const listPhase = await runStudentLessonsQuery(
@@ -531,7 +881,7 @@ export async function fetchAllLessonsForProgram(
       },
     )
     const mergedPhase = distinctLessons([...listPhaseDate, ...listPhase])
-    if (mergedPhase.length) return withProgram(mergedPhase)
+    if (mergedPhase.length) return remember(mergedPhase)
   }
 
   if (batchId?.trim()) {
@@ -545,7 +895,7 @@ export async function fetchAllLessonsForProgram(
         }`,
       { program_id: programId, batch_id: batchId },
     )
-    if (listBatch.length) return withProgram(listBatch)
+    if (listBatch.length) return remember(listBatch)
   }
 
   const listAll = await runStudentLessonsQuery(
@@ -557,7 +907,7 @@ export async function fetchAllLessonsForProgram(
     }`,
     { program_id: programId },
   )
-  if (listAll.length) return withProgram(listAll)
+  if (listAll.length) return remember(listAll)
 
   if (phaseId?.trim()) {
     const listPhaseDate = await runStudentLessonsQuery(
@@ -575,7 +925,7 @@ export async function fetchAllLessonsForProgram(
         end_date: endDate,
       },
     )
-    if (listPhaseDate.length) return withProgram(listPhaseDate)
+    if (listPhaseDate.length) return remember(listPhaseDate)
   }
 
   const listDateOnly = await runStudentLessonsQuery(
@@ -588,7 +938,57 @@ export async function fetchAllLessonsForProgram(
       }`,
     { program_id: programId, start_date: startDate, end_date: endDate },
   )
-  return withProgram(listDateOnly)
+  if (listDateOnly.length) return remember(listDateOnly)
+  return []
+}
+
+export async function fetchLessonsWithPhase(input: {
+  chapterId: string
+  programId: string
+  phaseId: string
+  chapterName?: string | null
+  batchId?: string | null
+  subjectTitle?: string | null
+}): Promise<StudentLessonItem[]> {
+  const allLessons = await fetchAllLessonsForProgram(
+    input.programId,
+    input.phaseId,
+    input.batchId,
+  )
+  if (!input.chapterId.trim() && !input.chapterName?.trim()) return allLessons
+  return filterLessonsForChapter(
+    allLessons,
+    [input.chapterId],
+    input.chapterName,
+    input.subjectTitle,
+    [],
+    [],
+    input.programId,
+  )
+}
+
+export async function fetchLessonsStandard(input: {
+  chapterId: string
+  programId: string
+  chapterName?: string | null
+  batchId?: string | null
+  subjectTitle?: string | null
+}): Promise<StudentLessonItem[]> {
+  const allLessons = await fetchAllLessonsForProgram(
+    input.programId,
+    null,
+    input.batchId,
+  )
+  if (!input.chapterId.trim() && !input.chapterName?.trim()) return allLessons
+  return filterLessonsForChapter(
+    allLessons,
+    [input.chapterId],
+    input.chapterName,
+    input.subjectTitle,
+    [],
+    [],
+    input.programId,
+  )
 }
 
 export async function fetchChapterLessons(input: {
@@ -599,32 +999,73 @@ export async function fetchChapterLessons(input: {
   programId: string
   phaseId?: string | null
   batchId?: string | null
+  // Accepted for caller compatibility; Android fetchChapterLessons does
+  // not pass other-chapter ids/names into filterLessons.
   otherChapterIds?: string[]
   otherChapterNames?: string[]
 }): Promise<StudentLessonItem[]> {
-  const chapterIdsToTry = [input.chapterId, input.altChapterId]
-    .map((id) => id?.trim())
-    .filter((id): id is string => Boolean(id))
+  // Android: listOfNotNull(chapterId.ifBlank { null },
+  // altChapterId?.ifBlank { null }).distinct() — no trimming.
+  const chapterIdsToTry = [
+    input.chapterId.trim() ? input.chapterId : null,
+    input.altChapterId?.trim() ? input.altChapterId : null,
+  ]
+    .filter((id): id is string => id != null)
     .filter((id, index, values) => values.indexOf(id) === index)
 
-  const allLessons = await fetchAllLessonsForProgram(
-    input.programId,
-    input.phaseId,
-    input.batchId,
-  )
-
-  for (const chapterId of chapterIdsToTry) {
-    const filtered = filterLessonsForChapter(
-      allLessons,
-      [chapterId],
-      input.chapterName,
-      input.subjectTitle,
-      input.otherChapterIds,
-      input.otherChapterNames,
-      input.programId,
-    )
-    if (filtered.length) return distinctLessons(filtered)
+  const collected: StudentLessonItem[] = []
+  if (input.programId.trim()) {
+    for (const chapterId of chapterIdsToTry) {
+      try {
+        const programLessons = input.phaseId?.trim()
+          ? await fetchLessonsWithPhase({
+              chapterId,
+              programId: input.programId,
+              phaseId: input.phaseId,
+              chapterName: input.chapterName,
+              batchId: input.batchId,
+              subjectTitle: input.subjectTitle,
+            })
+          : await fetchLessonsStandard({
+              chapterId,
+              programId: input.programId,
+              chapterName: input.chapterName,
+              batchId: input.batchId,
+              subjectTitle: input.subjectTitle,
+            })
+        if (programLessons.length) {
+          collected.push(...programLessons)
+          break
+        }
+      } catch {
+        /* Android logs and tries the next candidate id */
+      }
+    }
   }
+
+  const seen = new Set<string>()
+  const distinct = collected.filter((item) => {
+    const key = item.id?.trim() ? item.id : `${item.content_id}_${item.title}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  if (distinct.length) {
+    saveLessonsToCache(distinct, input.programId)
+    return distinct
+  }
+
+  const cached = findCachedLessonsForChapter(
+    [input.chapterId, input.altChapterId].filter(
+      (id): id is string => id != null,
+    ),
+    input.chapterName,
+    input.subjectTitle,
+    [],
+    [],
+    input.programId,
+  )
+  if (cached.length) return cached
   return []
 }
 
@@ -644,8 +1085,21 @@ async function fetchLiveClassDetailsOnce(
 
 export async function fetchLiveClassDetails(
   liveClassId: string,
+  forceRefresh = false,
 ): Promise<AcademicProgramLiveClassItem | null> {
   if (!liveClassId.trim()) return null
+  if (!forceRefresh) {
+    const cached = liveClassDetailsCache.get(liveClassId)
+    if (cached?.playback_url?.trim() && cached.playback_url !== 'null') {
+      return cached
+    }
+  }
+  const remember = (item: AcademicProgramLiveClassItem | null) => {
+    if (item?.playback_url?.trim() && item.playback_url !== 'null') {
+      liveClassDetailsCache.set(liveClassId, item)
+    }
+    return item
+  }
 
   const standard = await fetchLiveClassDetailsOnce(
     liveClassId,
@@ -668,7 +1122,7 @@ export async function fetchLiveClassDetails(
       }
     }`,
   )
-  if (standard) return standard
+  if (standard) return remember(standard)
 
   const minimal = await fetchLiveClassDetailsOnce(
     liveClassId,
@@ -682,7 +1136,7 @@ export async function fetchLiveClassDetails(
       }
     }`,
   )
-  if (minimal) return minimal
+  if (minimal) return remember(minimal)
 
   const ultraMinimal = await fetchLiveClassDetailsOnce(
     liveClassId,
@@ -693,7 +1147,7 @@ export async function fetchLiveClassDetails(
       }
     }`,
   )
-  if (ultraMinimal) return ultraMinimal
+  if (ultraMinimal) return remember(ultraMinimal)
 
   return fetchLiveClassDetailsOnce(
     liveClassId,
@@ -709,6 +1163,8 @@ export async function fetchLiveClassDetails(
 
 export async function fetchTeacherDetails(teacherId: string): Promise<TeacherItem | null> {
   if (!teacherId.trim()) return null
+  const cachedTeacher = teacherCache.get(teacherId)
+  if (cachedTeacher) return cachedTeacher
   const response = await shikhoApi.graphql<{ teacher?: TeacherItem }>(
     'GetTeacherDetails',
     `query GetTeacherDetails($teacher_id: String!) {
@@ -731,7 +1187,9 @@ export async function fetchTeacherDetails(teacherId: string): Promise<TeacherIte
     }`,
     { teacher_id: teacherId },
   )
-  return response.data?.teacher ?? null
+  const teacher = response.data?.teacher ?? null
+  if (teacher) teacherCache.set(teacherId, teacher)
+  return teacher
 }
 
 export async function fetchTopics(
@@ -781,6 +1239,83 @@ export async function fetchTopics(
   return response.data?.topics?.data ?? []
 }
 
+// CourseRepository.getChaptersBySubjectCode (GetChapters, limit 100)
+export async function fetchChaptersBySubjectCode(
+  subjectCode: string,
+): Promise<MasterChapterItem[]> {
+  const cached = chaptersBySubjectCache.get(subjectCode)
+  if (cached?.length) return cached
+  const response = await shikhoApi.graphql<{
+    chapters?: { data?: MasterChapterItem[] }
+  }>(
+    'GetChapters',
+    `query GetChapters($subject_code: String!) {
+      chapters(subject_code: $subject_code, filter: { limit: 100 }) {
+        data {
+          id
+          name
+          no
+          all_topics_free
+          topics { meta { count } }
+        }
+      }
+    }`,
+    { subject_code: subjectCode },
+  )
+  const list = response.data?.chapters?.data ?? []
+  if (list.length) chaptersBySubjectCache.set(subjectCode, list)
+  return list
+}
+
+export function topicHasValidVideo(topic: TopicFullItem): boolean {
+  return Boolean(
+    topic.videos?.data?.length &&
+      topic.videos.data.some((video) => video.playback_url?.trim()),
+  )
+}
+
+// CourseViewModel.getTopics: when no topic has a valid video and a chapter
+// name is known, retry with the master chapter id matched by subject code
+// + chapter name (exact or contains, either direction).
+export async function fetchTopicsWithMasterRetry(input: {
+  chapterId: string
+  topicIds?: string[] | null
+  chapterName?: string | null
+  subjectCode?: string | null
+  language?: 'bn' | 'en'
+}): Promise<TopicFullItem[]> {
+  try {
+    let list = await fetchTopics(input.chapterId, input.topicIds)
+    const valid = list.filter(topicHasValidVideo)
+    if (!valid.length && input.chapterName?.trim() && input.subjectCode?.trim()) {
+      const masterChapters = await fetchChaptersBySubjectCode(
+        input.subjectCode,
+      ).catch(() => [] as MasterChapterItem[])
+      const wanted = input.chapterName.trim().toLowerCase()
+      const matched = masterChapters.find((chapter) => {
+        const effectiveName = (
+          chapter.chapter_name ??
+          chapter.name ??
+          (input.language === 'en' ? 'Chapter' : 'অধ্যায়')
+        ).trim()
+        const lower = effectiveName.toLowerCase()
+        return lower === wanted || lower.includes(wanted) || wanted.includes(lower)
+      })
+      const masterId =
+        matched?.id?.trim() && matched.id !== input.chapterId
+          ? matched.id
+          : null
+      if (masterId) {
+        const retryList = await fetchTopics(masterId, input.topicIds)
+        if (retryList.some(topicHasValidVideo)) list = retryList
+      }
+    }
+    return list
+  } catch {
+    return []
+  }
+}
+
 export interface ResolvedLesson {
   lesson: StudentLessonItem
   videoUrl: string | null
@@ -792,15 +1327,40 @@ export interface ResolvedLesson {
 export async function resolveLesson(
   input: StudentLessonItem,
   fallbackChapterId?: string | null,
+  language: 'bn' | 'en' = 'bn',
+  forceRefresh = false,
 ): Promise<ResolvedLesson> {
+  // CourseViewModel.selectLesson enrichment from LessonCacheManager.
+  const cachedMatch =
+    getCachedLessonById(input.id) ??
+    (input.content_id ? getCachedLessonById(input.content_id) : null)
+  const enriched: StudentLessonItem =
+    cachedMatch && cachedMatch !== input
+      ? {
+          ...input,
+          content_id:
+            input.content_id?.trim() && input.content_id !== input.id
+              ? input.content_id
+              : (cachedMatch.content_id ?? input.content_id),
+          content_type: nonBlank(input.content_type) ?? cachedMatch.content_type,
+          chapter_id: nonBlank(input.chapter_id) ?? cachedMatch.chapter_id,
+          chapter_name: nonBlank(input.chapter_name) ?? cachedMatch.chapter_name,
+          subject_id: nonBlank(input.subject_id) ?? cachedMatch.subject_id,
+          subject_name: nonBlank(input.subject_name) ?? cachedMatch.subject_name,
+          start_time: nonBlank(input.start_time) ?? cachedMatch.start_time,
+          end_time: nonBlank(input.end_time) ?? cachedMatch.end_time,
+          live_class: input.live_class ?? cachedMatch.live_class,
+          topics: input.topics?.length ? input.topics : cachedMatch.topics,
+        }
+      : input
+
   const candidateIds = [
-    input.content_id,
-    input.live_class?.id,
-    input.id,
-    input.session_id,
+    enriched.content_id,
+    enriched.live_class?.id,
+    enriched.id,
+    enriched.session_id,
   ]
-    .map((id) => id?.trim())
-    .filter((id): id is string => Boolean(id))
+    .filter((id): id is string => Boolean(id?.trim()))
     .filter((id, index, values) => values.indexOf(id) === index)
 
   let liveClassData: AcademicProgramLiveClassItem | null = null
@@ -809,7 +1369,7 @@ export async function resolveLesson(
     const results = await Promise.all(
       candidateIds.map(async (candidateId) => ({
         candidateId,
-        details: await fetchLiveClassDetails(candidateId),
+        details: await fetchLiveClassDetails(candidateId, forceRefresh),
       })),
     )
     for (const { candidateId, details } of results) {
@@ -818,7 +1378,8 @@ export async function resolveLesson(
         liveClassData = details
         foundWorkingId = candidateId
       }
-      if (validUrl(details.playback_url)) {
+      // Android breaks on non-blank playback_url, even literal "null".
+      if (details.playback_url?.trim()) {
         liveClassData = details
         foundWorkingId = candidateId
         break
@@ -826,102 +1387,136 @@ export async function resolveLesson(
     }
   }
 
-  const playbackUrl =
-    validUrl(liveClassData?.playback_url) ??
-    validUrl(liveClassData?.recording_url) ??
-    validUrl(liveClassData?.stream_url) ??
-    validUrl(liveClassData?.video_url) ??
-    validUrl(liveClassData?.url) ??
-    validUrl(liveClassData?.hls_url) ??
-    lessonCandidateStreamUrls(input)[0] ??
-    null
+  const playable = (value?: string | null) =>
+    value?.trim() && value !== 'null' ? value : null
+  const pbUrl =
+    playable(liveClassData?.playback_url) ??
+    playable(liveClassData?.recording_url) ??
+    playable(liveClassData?.stream_url) ??
+    playable(liveClassData?.video_url) ??
+    playable(liveClassData?.url) ??
+    playable(liveClassData?.hls_url)
 
-  const attachments: LessonAttachmentItem[] = []
-  for (const material of liveClassData?.study_materials ?? []) {
-    if (validUrl(material.file_url)) {
-      attachments.push({
+  // Android only synthesizes an updated lesson when liveClassData exists;
+  // otherwise the enriched input stands (player uses its candidate URLs).
+  if (!liveClassData) {
+    return {
+      lesson: enriched,
+      videoUrl: lessonCandidateStreamUrls(enriched)[0] ?? null,
+      slideUrl: lessonResolvedSlideUrl(enriched),
+      attachments: lessonAllAttachments(enriched, language),
+      topicVideos: [],
+    }
+  }
+
+  const newAttachments: LessonAttachmentItem[] = []
+  for (const material of liveClassData.study_materials ?? []) {
+    if (material.file_url?.trim()) {
+      newAttachments.push({
         id: material.id,
-        title: material.name || 'Lecture Slide (PDF)',
+        title:
+          material.name ??
+          (language === 'bn' ? 'লেকচার স্লাইড (PDF)' : 'Lecture Slide (PDF)'),
         url: material.file_url,
         file_type: 'pdf',
       })
     }
   }
-  attachments.push(...(input.attachments ?? []))
-  const distinctAttachments = attachments.filter((attachment, index, values) => {
-    const url = attachmentUrl(attachment)
-    return !url || values.findIndex((item) => attachmentUrl(item) === url) === index
+  newAttachments.push(...(enriched.attachments ?? []))
+  const seenUrls = new Set<string | null>()
+  const distinctAttachments = newAttachments.filter((attachment) => {
+    const key = attachmentUrl(attachment)
+    if (seenUrls.has(key)) return false
+    seenUrls.add(key)
+    return true
   })
 
-  const slideUrl =
-    liveClassData?.study_materials
-      ?.map((material) => validUrl(material.file_url))
-      .find((url): url is string => Boolean(url)) ??
-    validUrl(input.slide_url) ??
-    validUrl(input.live_class?.slide_url) ??
-    distinctAttachments
+  const primarySlideUrl =
+    liveClassData.study_materials?.find((material) =>
+      material.file_url?.trim(),
+    )?.file_url ??
+    enriched.slide_url ??
+    enriched.live_class?.slide_url ??
+    newAttachments.find((attachment) =>
+      attachmentUrl(attachment)?.toLowerCase().includes('.pdf'),
+    )?.url ??
+    newAttachments
       .map((attachment) => attachmentUrl(attachment))
       .find((url) => url?.toLowerCase().includes('.pdf')) ??
     null
 
   const subjectName =
-    liveClassData?.subject?.display_bn ??
-    liveClassData?.subject?.display ??
-    input.subject_name ??
-    input.live_class?.subject_name
+    liveClassData.subject?.display_bn ??
+    liveClassData.subject?.display ??
+    enriched.subject_name ??
+    enriched.live_class?.subject_name
   const chapterId =
-    validUrl(input.chapter_id) ??
-    validUrl(liveClassData?.chapter?.id) ??
-    input.chapter_id
+    nonBlank(enriched.chapter_id) ?? nonBlank(liveClassData.chapter?.id) ?? null
   const chapterName =
-    liveClassData?.chapter?.name ?? input.chapter_name ?? input.live_class?.chapter_name
+    liveClassData.chapter?.name ??
+    enriched.chapter_name ??
+    enriched.live_class?.chapter_name
 
-  let teacher = liveClassData?.teacher ?? liveClassData?.instructor ?? input.live_class?.teacher
-  if (teacher?.id) {
-    try {
-      teacher = (await fetchTeacherDetails(teacher.id)) ?? teacher
-    } catch {
-      // Android keeps the teacher already returned by live-class details.
-    }
-  }
-
-  const lesson: StudentLessonItem = {
-    ...input,
-    title: liveClassData?.title ?? input.title,
-    slide_url: slideUrl,
+  let lesson: StudentLessonItem = {
+    ...enriched,
+    title: liveClassData.title ?? enriched.title,
+    slide_url: primarySlideUrl,
     subject_name: subjectName,
     chapter_name: chapterName,
     chapter_id: chapterId,
     attachments: distinctAttachments,
-    topics: liveClassData?.topics?.length ? liveClassData.topics : input.topics,
+    topics: liveClassData.topics?.length
+      ? liveClassData.topics
+      : enriched.topics,
     live_class: {
-      ...(input.live_class ?? {}),
-      id: liveClassData?.id ?? input.live_class?.id ?? foundWorkingId,
-      playback_url: playbackUrl ?? input.live_class?.playback_url,
-      recording_url: playbackUrl ?? input.live_class?.recording_url,
-      stream_url: playbackUrl ?? input.live_class?.stream_url,
-      video_url: playbackUrl ?? input.live_class?.video_url,
-      slide_url: slideUrl,
+      ...(enriched.live_class ?? {}),
+      id: liveClassData.id ?? enriched.live_class?.id ?? foundWorkingId,
+      playback_url: pbUrl ?? enriched.live_class?.playback_url,
+      recording_url: pbUrl ?? enriched.live_class?.recording_url,
+      stream_url: pbUrl ?? enriched.live_class?.stream_url,
+      video_url: pbUrl ?? enriched.live_class?.video_url,
+      slide_url: primarySlideUrl,
       attachments: distinctAttachments,
-      start_time: liveClassData?.start_time ?? input.live_class?.start_time,
-      end_time: liveClassData?.end_time ?? input.live_class?.end_time,
+      start_time: liveClassData.start_time ?? enriched.live_class?.start_time,
+      end_time: liveClassData.end_time ?? enriched.live_class?.end_time,
       chapter_id: chapterId,
       chapter_name: chapterName,
       subject_name: subjectName,
-      is_on_going: liveClassData?.on_going ?? input.live_class?.is_on_going,
-      teacher,
-      topics: liveClassData?.topics?.length
+      is_on_going: liveClassData.on_going ?? enriched.live_class?.is_on_going,
+      teacher:
+        liveClassData.teacher ??
+        liveClassData.instructor ??
+        enriched.live_class?.teacher,
+      topics: liveClassData.topics?.length
         ? liveClassData.topics
-        : input.live_class?.topics,
+        : enriched.live_class?.topics,
     },
+  }
+  saveLessonsToCache([lesson])
+
+  // Teacher details only for liveClassData.teacher.id.
+  const teacherId = liveClassData.teacher?.id
+  if (teacherId?.trim()) {
+    try {
+      const fullTeacher = await fetchTeacherDetails(teacherId)
+      if (fullTeacher) {
+        lesson = {
+          ...lesson,
+          live_class: { ...(lesson.live_class ?? {}), teacher: fullTeacher },
+        }
+        saveLessonsToCache([lesson])
+      }
+    } catch {
+      /* Android keeps the live-class teacher */
+    }
   }
 
   const topicIds = (lesson.topics ?? lesson.live_class?.topics ?? [])
-    .map((topic) => topic.id?.trim())
-    .filter((id): id is string => Boolean(id))
-  const topicChapterId = lesson.chapter_id?.trim() || fallbackChapterId?.trim() || ''
+    .map((topic) => topic.id)
+    .filter((id): id is string => Boolean(id?.trim()))
+  const topicChapterId = lesson.chapter_id ?? fallbackChapterId ?? ''
   let topicVideos: TopicFullItem[] = []
-  if (topicIds.length && topicChapterId) {
+  if (topicIds.length && topicChapterId.trim()) {
     try {
       topicVideos = await fetchTopics(topicChapterId, topicIds)
     } catch {
@@ -931,9 +1526,9 @@ export async function resolveLesson(
 
   return {
     lesson,
-    videoUrl: playbackUrl,
-    slideUrl,
-    attachments: distinctAttachments,
+    videoUrl: lessonCandidateStreamUrls(lesson)[0] ?? null,
+    slideUrl: lessonResolvedSlideUrl(lesson),
+    attachments: lessonAllAttachments(lesson, language),
     topicVideos,
   }
 }

@@ -4,6 +4,12 @@
 import { shikhoApi } from './api'
 import { cleanChapterTitle, isLessonExam, type StudentLessonItem } from './lessons'
 import {
+  indexToBengaliLetter,
+  isAnswerCorrect,
+  normalizeToOptionIndex,
+  resolveCorrectOptionIndex,
+} from './mcqAnswer'
+import {
   fetchMcqSessionFeedback,
   fetchSubjectChaptersWithQuestionCounts,
   getMcqSession,
@@ -83,12 +89,38 @@ function directCandidates(context: ChapterExamContext): string[] {
   ])
 }
 
+function isModelTestLesson(lesson: StudentLessonItem): boolean {
+  const contains = (value?: string | null) => value?.toLowerCase().includes('modeltest') === true
+  return (
+    lesson.content_type?.toLowerCase() === 'modeltest' ||
+    Boolean(lesson.model_test) ||
+    contains(lesson.class_type) ||
+    contains(lesson.type) ||
+    contains(lesson.tag) ||
+    lesson.title?.toLowerCase().includes('model test') === true ||
+    lesson.title?.includes('মডেল টেস্ট') === true
+  )
+}
+
+function isLiveExamLesson(lesson: StudentLessonItem): boolean {
+  return (
+    !isModelTestLesson(lesson) &&
+    (lesson.content_type?.toLowerCase() === 'liveexam' ||
+      lesson.content_type?.toLowerCase().includes('exam') === true ||
+      lesson.class_type?.toLowerCase().includes('liveexam') === true ||
+      lesson.type?.toLowerCase().includes('liveexam') === true ||
+      isLessonExam(lesson))
+  )
+}
+
 function siblingCandidates(context: ChapterExamContext): string[] {
   const lessons = [...(context.siblingLessons ?? [])]
     .filter((lesson) => isLessonExam(lesson) || lesson.content_type?.toLowerCase() === 'liveexam')
     .sort((first, second) => {
-      const firstLive = first.content_type?.toLowerCase() === 'liveexam' ? 1 : 0
-      const secondLive = second.content_type?.toLowerCase() === 'liveexam' ? 1 : 0
+      const firstLive =
+        isLiveExamLesson(first) || first.content_type?.toLowerCase() === 'liveexam' ? 1 : 0
+      const secondLive =
+        isLiveExamLesson(second) || second.content_type?.toLowerCase() === 'liveexam' ? 1 : 0
       return secondLive - firstLive
     })
   return distinct(
@@ -100,8 +132,10 @@ function mapPracticeQuestion(question: PracticeQuizQuestionItem): LiveExamQuesti
   return {
     id: question.id,
     title: question.title,
-    solution: question.solution,
-    markdown_version: question.markdown_version || '2',
+    // Android mapPracticeQuestionToLiveQuestion: effectiveExplanation
+    // (solution if non-blank else description), markdown_version ?: "2".
+    solution: question.solution?.trim() ? question.solution : question.description,
+    markdown_version: question.markdown_version ?? '2',
     mcq_options: question.mcq_options,
     correct_option: question.correct_option,
   }
@@ -231,13 +265,25 @@ async function startChapterPracticeMcqSession(
   context: ChapterExamContext,
   info: LiveExamSessionDetails,
 ): Promise<PracticeQuizSessionItem | null> {
-  const rawSubjectCode = context.subjectCode || context.lesson?.subject_id || ''
+  const rawSubjectCode =
+    context.subjectCode || context.lesson?.subject_id || context.lesson?.live_class?.subject_id || ''
   const rawSubjectTitle =
-    context.subjectTitle || context.lesson?.subject_name || info.subject?.display || ''
+    context.subjectTitle ||
+    context.lesson?.subject_name ||
+    context.lesson?.live_class?.subject_name ||
+    info.subject?.display ||
+    ''
   const rawChapterId =
-    context.chapterId || context.lesson?.chapter_id || info.chapters?.[0]?.id || ''
+    context.chapterId ||
+    context.lesson?.chapter_id ||
+    context.lesson?.live_class?.chapter_id ||
+    info.chapters?.[0]?.id ||
+    ''
   const rawChapterName =
-    context.chapterName || info.chapters?.[0]?.name || cleanChapterTitle(context.examTitle)
+    context.chapterName ||
+    context.lesson?.live_class?.chapter_name ||
+    info.chapters?.[0]?.name ||
+    cleanChapterTitle(context.examTitle)
   const cleanTargetChapterName = cleanChapterTitle(rawChapterName)
   const cleanExamTitleName = cleanChapterTitle(context.examTitle)
 
@@ -267,8 +313,9 @@ async function startChapterPracticeMcqSession(
   const allCandidateChapterIds = distinct([
     ...hierarchyChapterIds,
     rawChapterId,
-    context.altChapterId,
     context.lesson?.chapter_id,
+    context.lesson?.live_class?.chapter_id,
+    context.altChapterId,
   ])
   const resolvedSubjectIds = distinct([hierarchy.subject?.code, rawSubjectCode])
   const desiredCount = Math.min(50, Math.max(5, info.total_number_of_question ?? 25))
@@ -369,45 +416,56 @@ export async function startChapterExamQuestions(
   }
 }
 
-const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E']
-const BENGALI_OPTION_LETTERS = ['ক', 'খ', 'গ', 'ঘ', 'ঙ']
-
 export function normalizeOptionIndex(value?: string | null): number {
-  if (!value?.trim()) return -1
-  const clean = value.trim().toUpperCase()
-  const englishIndex = OPTION_LETTERS.indexOf(clean)
-  if (englishIndex >= 0) return englishIndex
-  const bengaliIndex = BENGALI_OPTION_LETTERS.indexOf(value.trim())
-  if (bengaliIndex >= 0) return bengaliIndex
-  const numeric = Number(clean)
-  if (Number.isInteger(numeric) && numeric >= 1 && numeric <= 5) return numeric - 1
-  if (Number.isInteger(numeric) && numeric >= 0 && numeric <= 4) return numeric
-  return -1
+  return normalizeToOptionIndex(value) ?? -1
 }
 
-export function deduceCorrectOption(question: LiveExamQuestionItem): string {
-  if (question.correct_option?.trim()) return question.correct_option.trim()
-  const solution = question.solution ?? ''
-  const patterns = [
-    /(?:correct answer|সঠিক উত্তর|উত্তর)\s*[:：-]?\s*([A-Eক-ঙ])/i,
-    /(?:option|অপশন)\s*([A-Eক-ঙ])/i,
-  ]
-  for (const pattern of patterns) {
-    const match = solution.match(pattern)
-    if (match?.[1]) return match[1].toUpperCase()
-  }
-  const matchedOption = question.mcq_options?.find((option) =>
-    option.description?.trim() && solution.includes(option.description.trim()),
-  )
-  return matchedOption?.no ?? ''
+/**
+ * Android ChapterExamViewModel.deduceCorrectOption: resolve via
+ * McqAnswerUtils, return matched option's `no` else the Bengali letter.
+ * When there is no evidence the web returns '' instead of Android's
+ * fabricated index-0 fallback.
+ */
+export function deduceCorrectOption(
+  question: LiveExamQuestionItem,
+  userGivenAns?: string | null,
+): string {
+  // Android callers use q.correct_option ?: deduce(...): a non-null (even
+  // blank) correct_option short-circuits deduction in performance/solutions.
+  if (question.correct_option != null) return question.correct_option
+  const resolvedIndex = resolveCorrectOptionIndex({
+    directCorrectOption: question.correct_option,
+    ansCorrectOption: null,
+    solutionText: question.solution ?? '',
+    optionsDescriptions: question.mcq_options?.map((option) => option.description),
+    userSelectedOptionIndex: normalizeToOptionIndex(userGivenAns),
+    isUserMarkedCorrectByServer: null,
+  })
+  if (resolvedIndex == null) return ''
+  return question.mcq_options?.[resolvedIndex]?.no ?? indexToBengaliLetter(resolvedIndex)
+}
+
+/**
+ * Android ChapterExamScreen solution view: resolveCorrectOptionBengali
+ * directly (blank correct_option still allows solution extraction).
+ */
+export function resolveChapterCorrectOption(
+  question: LiveExamQuestionItem,
+  userGivenAns?: string | null,
+): string {
+  const resolvedIndex = resolveCorrectOptionIndex({
+    directCorrectOption: question.correct_option,
+    ansCorrectOption: null,
+    solutionText: question.solution,
+    optionsDescriptions: question.mcq_options?.map((option) => option.description),
+    userSelectedOptionIndex: normalizeToOptionIndex(userGivenAns),
+    isUserMarkedCorrectByServer: null,
+  })
+  return resolvedIndex != null ? indexToBengaliLetter(resolvedIndex) : ''
 }
 
 export function isExamAnswerCorrect(given: string, correct: string): boolean {
-  if (!given.trim() || !correct.trim()) return false
-  if (given.trim().toLowerCase() === correct.trim().toLowerCase()) return true
-  const givenIndex = normalizeOptionIndex(given)
-  const correctIndex = normalizeOptionIndex(correct)
-  return givenIndex >= 0 && givenIndex === correctIndex
+  return isAnswerCorrect(given, correct)
 }
 
 export async function submitChapterExam(input: {
@@ -419,16 +477,10 @@ export async function submitChapterExam(input: {
 }): Promise<LiveExamQuestionItem[]> {
   const { context, loaded } = input
   if (loaded.isPracticeMcqBacking && loaded.activeMcqSessionId) {
+    // Android payload: {id, given_ans, is_submitted: true} — no timestamps.
     const answers = loaded.questions.flatMap((question) => {
       if (!question.id || !input.answers[question.id]?.trim()) return []
-      return [
-        {
-          id: question.id,
-          given_ans: input.answers[question.id],
-          start_time: new Date().toISOString(),
-          submit_time: new Date().toISOString(),
-        },
-      ]
+      return [{ id: question.id, given_ans: input.answers[question.id], is_submitted: true }]
     })
     await submitPracticeQuizSession({
       sessionId: loaded.activeMcqSessionId,
@@ -442,20 +494,40 @@ export async function submitChapterExam(input: {
     const feedbackAnswers = new Map(
       (feedback.question_answer ?? []).map((answer) => [answer.id ?? '', answer]),
     )
+    if (!feedbackQuestions.size && !feedbackAnswers.size) return loaded.questions
     return loaded.questions.map((question) => {
       const feedbackQuestion = question.id ? feedbackQuestions.get(question.id) : undefined
       const feedbackAnswer = question.id ? feedbackAnswers.get(question.id) : undefined
+      const mergedSolution =
+        (feedbackQuestion?.solution?.trim()
+          ? feedbackQuestion.solution
+          : feedbackQuestion?.description) || question.solution
+      const mergedOptions = feedbackQuestion?.mcq_options?.length
+        ? feedbackQuestion.mcq_options
+        : question.mcq_options
+      const userGiven =
+        (question.id ? input.answers[question.id] : undefined) ||
+        feedbackAnswer?.given_ans ||
+        feedbackQuestion?.given_ans
+      const resolvedIndex = resolveCorrectOptionIndex({
+        directCorrectOption: feedbackQuestion?.correct_option ?? question.correct_option,
+        ansCorrectOption: feedbackAnswer?.correct_ans,
+        solutionText: mergedSolution,
+        optionsDescriptions: mergedOptions?.map((option) => option.description),
+        userSelectedOptionIndex: normalizeToOptionIndex(userGiven),
+        isUserMarkedCorrectByServer: feedbackAnswer?.is_correct,
+      })
       return {
         ...question,
         title: feedbackQuestion?.title?.trim() || question.title,
-        solution: feedbackQuestion?.solution || question.solution,
+        solution: mergedSolution,
         correct_option:
-          feedbackQuestion?.correct_option ||
-          feedbackAnswer?.correct_ans ||
-          question.correct_option,
-        mcq_options: feedbackQuestion?.mcq_options?.length
-          ? feedbackQuestion.mcq_options
-          : question.mcq_options,
+          resolvedIndex != null
+            ? indexToBengaliLetter(resolvedIndex)
+            : feedbackQuestion?.correct_option ||
+              feedbackAnswer?.correct_ans ||
+              question.correct_option,
+        mcq_options: mergedOptions,
       }
     })
   }
@@ -562,7 +634,7 @@ export async function loadChapterExamPerformance(input: {
     for (const question of input.questions) {
       const given = question.id ? input.answers[question.id] ?? '' : ''
       if (!given.trim()) unanswered += 1
-      else if (isExamAnswerCorrect(given, deduceCorrectOption(question))) correct += 1
+      else if (isExamAnswerCorrect(given, deduceCorrectOption(question, given))) correct += 1
       else incorrect += 1
     }
     summary = {
@@ -631,24 +703,39 @@ export async function loadChapterExamSolutions(input: {
         item.given_ans?.trim() ||
         (original?.id ? input.answers[original.id] : '') ||
         ''
+      const mergedOptions = item.question?.mcq_options?.length
+        ? item.question.mcq_options
+        : original?.mcq_options
+      const solutionText =
+        (item.question?.solution?.trim() ? item.question.solution : null) ||
+        original?.solution ||
+        ''
+      // Android: directCorrect = item.correct_option ?: orig.correct_option
+      // (null-only), resolved = directCorrect ?: deduce(solution, options,
+      // directCorrect, given).
+      const directCorrect = item.question?.correct_option ?? original?.correct_option
+      const resolvedCorrect =
+        directCorrect ??
+        deduceCorrectOption(
+          { solution: solutionText, mcq_options: mergedOptions, correct_option: null },
+          given,
+        )
       const mergedQuestion: LiveExamQuestionItem = {
         ...(original ?? {}),
         ...(item.question ?? {}),
         title: item.question?.title?.trim() || original?.title,
-        solution: item.question?.solution?.trim() || original?.solution,
-        mcq_options: item.question?.mcq_options?.length
-          ? item.question.mcq_options
-          : original?.mcq_options,
-        correct_option:
-          item.question?.correct_option ||
-          original?.correct_option ||
-          (original ? deduceCorrectOption(original) : ''),
+        solution: solutionText,
+        mcq_options: mergedOptions,
+        correct_option: resolvedCorrect,
       }
       return { given_ans: given, question: mergedQuestion }
     })
   }
-  return input.questions.map((question) => ({
-    given_ans: question.id ? input.answers[question.id] ?? '' : '',
-    question: { ...question, correct_option: deduceCorrectOption(question) },
-  }))
+  return input.questions.map((question) => {
+    const given = question.id ? input.answers[question.id] ?? '' : ''
+    return {
+      given_ans: given,
+      question: { ...question, correct_option: deduceCorrectOption(question, given) },
+    }
+  })
 }

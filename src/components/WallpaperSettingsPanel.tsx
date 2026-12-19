@@ -123,7 +123,15 @@ export default function WallpaperSettingsPanel() {
             headerWallpaper.type === 'preset_auto_daily' ? 'border-[#0284C7]' : 'border-transparent'
           }`}
           onClick={() =>
-            setHeaderWallpaper({ ...headerWallpaper, type: 'preset_auto_daily', customThemeCode: null })
+            // Android: tapping while active switches to today's preset.
+            setHeaderWallpaper({
+              ...headerWallpaper,
+              type:
+                headerWallpaper.type === 'preset_auto_daily'
+                  ? todayPreset.id
+                  : 'preset_auto_daily',
+              customThemeCode: null,
+            })
           }
           type="button"
         >
@@ -166,7 +174,19 @@ export default function WallpaperSettingsPanel() {
             headerWallpaper.type === 'custom_image' ? 'border-[#0284C7]' : 'border-transparent'
           }`}
         >
-          <button className="block w-full text-left" onClick={() => fileRef.current?.click()} type="button">
+          <button
+            className="block w-full text-left"
+            onClick={() => {
+              // Android: a saved photo is applied as-is; picker only when
+              // there is no saved photo or it is already active.
+              if (headerWallpaper.customUri && headerWallpaper.type !== 'custom_image') {
+                setHeaderWallpaper({ ...headerWallpaper, type: 'custom_image' })
+              } else {
+                fileRef.current?.click()
+              }
+            }}
+            type="button"
+          >
             <span className="relative block h-28 overflow-hidden bg-gradient-to-br from-[#0C4A6E] to-[#10B981]">
               {headerWallpaper.customUri && (
                 <img alt="" className="absolute inset-0 h-full w-full object-cover" src={headerWallpaper.customUri} />
@@ -405,10 +425,10 @@ function ThemeCodeStudioDialog({
   const [builderTitle, setBuilderTitle] = useState(tr(language, 'My Live Theme', 'আমার লাইভ থিম'))
   const [builderStyle, setBuilderStyle] = useState('AURORA')
   const [builderColors, setBuilderColors] = useState({
-    primaryHex: '#090D16',
+    primaryHex: '#061329',
     secondaryHex: '#1E1B4B',
     accentHex: '#38BDF8',
-    particleHex: '#FFFFFF',
+    particleHex: '#FDE68A',
   })
 
   const parsedPreview = useMemo(() => {
@@ -419,8 +439,9 @@ function ThemeCodeStudioDialog({
 
   const builderTheme: ImportedWallpaperTheme = useMemo(
     () => ({
-      id: `custom_builder_${builderTitle.trim().toLowerCase().replace(/\s+/g, '_') || 'theme'}`,
-      titleBn: builderTitle.trim() || tr(language, 'Custom Theme', 'কাস্টম থিম'),
+      id: `custom_${crypto.randomUUID().slice(0, 8)}`,
+      // Android ifBlank fallback preserves a whitespace-only title.
+      titleBn: builderTitle.trim() ? builderTitle : tr(language, 'My Live Theme', 'আমার লাইভ থিম'),
       effectStyle: builderStyle,
       ...builderColors,
       speedMultiplier: 1,
@@ -433,10 +454,9 @@ function ThemeCodeStudioDialog({
 
   const apply = () => {
     if (tab === 1) {
-      // Round-trip through the Android parser so invalid hex falls back the
-      // same way it does in HeaderWallpaperCodeManager.ensureHex().
-      const result = parseThemeCode(themeToShareableCode(builderTheme), language)
-      if (result.ok) onApply(result.theme)
+      // Android applies the builder theme directly with
+      // rawCode = toShareableCode(), preserving entered hex values.
+      onApply({ ...builderTheme, rawCode: themeToShareableCode(builderTheme) })
       return
     }
     const result = parseThemeCode(codeInput, language)

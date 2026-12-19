@@ -33,21 +33,101 @@ const AUTH_ROUTES: Record<string, string> = {
   logout: '/auth/v2/logout',
 }
 
-const SUPABASE_RPCS = new Set([
-  'get_student_course_commerce_status',
-  'request_course_purchase_access',
-  'submit_course_payment_transaction',
-  'start_course_free_trial',
-  'is_global_kill_switch_active',
-  'get_onesignal_public_app_id',
-])
+// Exact Android RPC payload keys (CourseCommerceRepository,
+// AppNoticeRepository, OneSignalManager). The generic proxy forwards only
+// these key sets; dedicated access RPCs are never exposed here.
+const SUPABASE_RPC_KEYS: Record<string, string[]> = {
+  get_student_course_commerce_status: [
+    'p_device_id',
+    'p_shikho_account_key',
+    'p_shikho_user_id',
+    'p_user_phone',
+  ],
+  request_course_purchase_access: [
+    'p_device_id',
+    'p_shikho_account_key',
+    'p_student_name',
+    'p_student_phone',
+    'p_student_class',
+    'p_student_group',
+    'p_program_id',
+    'p_program_title',
+  ],
+  submit_course_payment_transaction: [
+    'p_device_id',
+    'p_shikho_account_key',
+    'p_student_name',
+    'p_program_id',
+    'p_program_title',
+    'p_plan_id',
+    'p_plan_title',
+    'p_total_installments',
+    'p_installment_interval_days',
+    'p_payment_method',
+    'p_sender_mobile',
+    'p_amount',
+    'p_transaction_id',
+  ],
+  start_course_free_trial: ['p_student_key', 'p_program_id', 'p_program_title'],
+  is_global_kill_switch_active: [],
+  get_onesignal_public_app_id: [],
+  sync_student_push_identity: [
+    'p_device_hash',
+    'p_display_device_id',
+    'p_student_phone',
+    'p_student_key',
+    'p_onesignal_player_id',
+    'p_fcm_token',
+    'p_app_version',
+  ],
+}
 
-const SUPABASE_TABLES = new Set([
-  'activation_support_links',
-  'app_notices',
-  'course_payment_settings',
-  'app_updates',
-])
+// Exact Android PostgREST table queries.
+const SUPABASE_TABLE_QUERIES: Record<string, string> = {
+  activation_support_links: '?is_active=eq.true&order=priority.desc,created_at.desc',
+  app_notices: '?is_active=eq.true&order=priority.desc,created_at.desc',
+  course_payment_settings: '?select=*&limit=1',
+  app_updates: '?select=*&is_active=eq.true&order=updated_at.desc,created_at.desc&limit=1',
+}
+
+function stripSurroundingQuotes(value: string): string {
+  // Android removeSurrounding("\"").removeSurrounding("'") sequence.
+  let result = value.trim()
+  if (result.length >= 2 && result.startsWith('"') && result.endsWith('"')) {
+    result = result.slice(1, -1)
+  }
+  if (result.length >= 2 && result.startsWith("'") && result.endsWith("'")) {
+    result = result.slice(1, -1)
+  }
+  return result.trim()
+}
+
+/** Android SupabaseConfig URL normalization. */
+function supabaseBase(env: Env): string {
+  const raw = stripSurroundingQuotes(env.SUPABASE_URL ?? '')
+  if (!raw) return ''
+  let normalized: string
+  if (/^https:\/\//i.test(raw)) normalized = raw
+  else if (/^http:\/\//i.test(raw)) normalized = `https://${raw.slice(raw.indexOf('://') + 3)}`
+  else if (/^[a-z0-9-]+$/i.test(raw)) normalized = `https://${raw}.supabase.co`
+  else normalized = `https://${raw}`
+  return normalized.replace(/\/+$/, '')
+}
+
+/** Android SupabaseConfig anon-key normalization. */
+function supabaseAnonKey(env: Env): string {
+  return stripSurroundingQuotes(env.SUPABASE_ANON_KEY ?? '').replace(/\s+/g, '')
+}
+
+function supabaseHeaders(env: Env): Record<string, string> {
+  const anonKey = supabaseAnonKey(env)
+  return {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    apikey: anonKey,
+    Authorization: `Bearer ${anonKey}`,
+  }
+}
 
 function json(data: unknown, status = 200, headers: HeadersInit = {}): Response {
   return new Response(JSON.stringify(data), {
@@ -242,41 +322,44 @@ async function handleSupabase(
   request: Request,
   env: Env,
 ): Promise<Response> {
-  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+  const base = supabaseBase(env)
+  if (!base || !supabaseAnonKey(env)) {
     return json({ error: 'Supabase is not configured on the server' }, 503)
   }
 
-  const base = env.SUPABASE_URL.replace(/\/$/, '')
   let url: string
   let init: RequestInit
 
   if (kind === 'rpc') {
-    if (!SUPABASE_RPCS.has(name)) return json({ error: 'RPC not allowed' }, 403)
-    url = `${base}/rest/v1/rpc/${encodeURIComponent(name)}`
-    init = {
-      method: 'POST',
-      body: JSON.stringify(await readJson(request)),
+    const allowedKeys = SUPABASE_RPC_KEYS[name]
+    if (!allowedKeys) return json({ error: 'RPC not allowed' }, 403)
+    if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
+    const body = await readJson(request)
+    const keys = Object.keys(body)
+    if (
+      keys.length !== allowedKeys.length ||
+      !allowedKeys.every((key) => Object.prototype.hasOwnProperty.call(body, key))
+    ) {
+      return json({ error: 'Invalid RPC payload' }, 400)
     }
+    url = `${base}/rest/v1/rpc/${encodeURIComponent(name)}`
+    init = { method: 'POST', body: JSON.stringify(body) }
   } else if (kind === 'table') {
-    if (!SUPABASE_TABLES.has(name)) return json({ error: 'Table not allowed' }, 403)
+    const query = SUPABASE_TABLE_QUERIES[name]
+    if (query === undefined) return json({ error: 'Table not allowed' }, 403)
+    if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405)
     const incoming = new URL(request.url)
-    url = `${base}/rest/v1/${encodeURIComponent(name)}${incoming.search}`
+    if (incoming.search !== query) {
+      return json({ error: 'Invalid table query' }, 400)
+    }
+    url = `${base}/rest/v1/${encodeURIComponent(name)}${query}`
     init = { method: 'GET' }
   } else {
     return json({ error: 'Not found' }, 404)
   }
 
-  return fetch(url, {
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      apikey: env.SUPABASE_ANON_KEY,
-      Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
-    },
-  })
+  return fetch(url, { ...init, headers: supabaseHeaders(env) })
 }
-
 
 
 // Device access gate (Android DeviceActivationRepository.kt /
@@ -364,18 +447,13 @@ async function callSupabaseRpc(
   name: string,
   payload: Record<string, unknown>,
 ): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null }> {
-  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+  const base = supabaseBase(env)
+  if (!base || !supabaseAnonKey(env)) {
     return { ok: false, status: 503, data: null }
   }
-  const base = env.SUPABASE_URL.replace(/\/$/, '')
   const response = await fetch(`${base}/rest/v1/rpc/${encodeURIComponent(name)}`, {
     method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      apikey: env.SUPABASE_ANON_KEY,
-      Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
-    },
+    headers: supabaseHeaders(env),
     body: JSON.stringify(payload),
   })
   const parsed = (await response.json().catch(() => null)) as unknown
@@ -395,45 +473,97 @@ function accessString(data: Record<string, unknown> | null, keys: string[]): str
   return ''
 }
 
+function accessBool(value: unknown, fallback = false): boolean {
+  // org.json optBoolean also accepts "true"/"false" strings.
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'string') {
+    if (value.toLowerCase() === 'true') return true
+    if (value.toLowerCase() === 'false') return false
+  }
+  return fallback
+}
+
+function accessCanViewProfiles(
+  data: Record<string, unknown> | null,
+): boolean | null {
+  // Android: if (json.has("can_view_profiles")) optBoolean else null.
+  return data && 'can_view_profiles' in data
+    ? accessBool(data.can_view_profiles, false)
+    : null
+}
+
 function normalizeAccessResult(
   data: Record<string, unknown> | null,
-  fallbackStatus: AccessStatus = 'error',
+  mode: 'check' | 'request',
+  submittedStudentName = '',
 ): AccessResult & { token: string } {
-  const rawStatus = accessString(data, ['status']).toLowerCase()
-  const isBanned = data?.is_banned === true || data?.banned === true
-  const isBlocked = data?.is_blocked === true || data?.blocked === true
-  const reason = accessString(data, ['ban_reason', 'rejection_reason', 'reason', 'message'])
-  const studentName = accessString(data, ['student_name', 'student_note'])
-  const token = accessString(data, ['session_token', 'token'])
-  const canViewProfiles =
-    typeof data?.can_view_profiles === 'boolean' ? data.can_view_profiles : null
+  const rawStatus =
+    mode === 'request'
+      ? (accessString(data, ['status']) || 'pending').toLowerCase()
+      : accessString(data, ['status']).toLowerCase()
+  const isBanned = accessBool(data?.is_banned) || accessBool(data?.banned)
+  const isBlocked = accessBool(data?.is_blocked) || accessBool(data?.blocked)
+  // Android reason keys differ by route: check uses reason, request uses
+  // message; neither route reads the other route's key.
+  const reason =
+    mode === 'check'
+      ? accessString(data, ['ban_reason', 'rejection_reason', 'reason'])
+      : accessString(data, ['ban_reason', 'rejection_reason', 'message'])
+  const studentName =
+    mode === 'check'
+      ? accessString(data, ['student_note', 'student_name'])
+      : submittedStudentName
+  const token =
+    mode === 'check'
+      ? accessString(data, ['session_token', 'token'])
+      : accessString(data, ['session_token'])
+  const canViewProfiles = accessCanViewProfiles(data)
 
   let status: AccessStatus
   if (isBanned || isBlocked || ACCESS_BLOCKED_STATUSES.has(rawStatus)) {
     status = 'blocked'
-  } else if (rawStatus === 'active' || rawStatus === 'approved' || data?.is_approved === true) {
+  } else if (
+    mode === 'request' &&
+    (rawStatus === 'error' ||
+      (data !== null && 'success' in data && !accessBool(data.success, true)))
+  ) {
+    status = 'error'
+  } else if (
+    rawStatus === 'active' ||
+    rawStatus === 'approved' ||
+    (mode === 'check' && accessBool(data?.is_approved))
+  ) {
     status = 'approved'
+  } else if (mode === 'request') {
+    // Android request: every other status (pending/requested/unverified/
+    // none/blank/unknown) is Pending; is_approved alone does not approve.
+    status = 'pending'
   } else if (rawStatus === 'pending' || rawStatus === 'requested') {
     status = 'pending'
   } else if (rawStatus === 'unverified' || rawStatus === 'none' || rawStatus === '') {
-    status = fallbackStatus === 'error' && !data ? 'error' : 'not_requested'
-  } else if (rawStatus === 'error' || data?.success === false) {
-    status = 'error'
+    status = 'not_requested'
   } else {
-    status = fallbackStatus
+    // Unknown check status: Android falls back to local pending/not-requested
+    // state. Web has no trusted local state, so this stays fail-closed.
+    status = 'error'
   }
 
   return {
     status,
     is_approved: status === 'approved',
-    can_view_profiles: status === 'approved' ? canViewProfiles === true : false,
+    // Approved preserves a missing can_view_profiles as null (unknown);
+    // non-approved states never grant profile viewing.
+    can_view_profiles: status === 'approved' ? canViewProfiles : false,
     reason:
       status === 'blocked'
         ? reason || 'Access on this device has been suspended.'
         : status === 'error'
-          ? reason || 'Could not verify this device. Please try again.'
+          ? mode === 'request'
+            ? accessString(data, ['message']) ||
+              'Could not submit request. Please try again.'
+            : reason || 'Could not verify this device. Please try again.'
           : '',
-    student_name: studentName,
+    student_name: mode === 'request' && status !== 'pending' ? '' : studentName,
     token,
   }
 }
@@ -494,7 +624,7 @@ async function handleAccessCheckOrRequest(
   env: Env,
   cookies: Record<string, string>,
 ): Promise<Response> {
-  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+  if (!supabaseBase(env) || !supabaseAnonKey(env)) {
     return json(
       {
         status: 'error',
@@ -541,7 +671,7 @@ async function handleAccessCheckOrRequest(
         502,
       )
     }
-    return accessResponse(normalizeAccessResult(upstream.data))
+    return accessResponse(normalizeAccessResult(upstream.data, 'check'))
   }
 
   const studentName = sanitizeAccessText(body.student_name, 100)
@@ -570,11 +700,8 @@ async function handleAccessCheckOrRequest(
       502,
     )
   }
-  const result = normalizeAccessResult(upstream.data, 'pending')
-  return accessResponse(
-    { ...result, student_name: result.student_name || studentName },
-    result.status === 'error' ? 502 : 200,
-  )
+  const result = normalizeAccessResult(upstream.data, 'request', studentName)
+  return accessResponse(result, result.status === 'error' ? 502 : 200)
 }
 
 async function handleAccessHeartbeat(
@@ -623,30 +750,42 @@ async function handleAccessHeartbeat(
   const data = upstream.data
   const rawStatus = accessString(data, ['status']).toLowerCase()
   const blocked =
-    data.is_banned === true ||
-    data.banned === true ||
-    data.is_blocked === true ||
-    data.blocked === true ||
+    accessBool(data.is_banned) ||
+    accessBool(data.banned) ||
+    accessBool(data.is_blocked) ||
+    accessBool(data.blocked) ||
     ACCESS_BLOCKED_STATUSES.has(rawStatus)
-  if (data.valid === true && !blocked) {
+  const reason = accessString(data, ['reason'])
+  if (accessBool(data.valid) && !blocked) {
     return json({
       status: 'approved',
       is_approved: true,
-      can_view_profiles:
-        typeof data.can_view_profiles === 'boolean' ? data.can_view_profiles : null,
+      can_view_profiles: accessCanViewProfiles(data),
       reason: '',
-      student_name: accessString(data, ['student_name', 'student_note']),
+      student_name: accessString(data, ['student_note', 'student_name']),
     })
+  }
+  if (rawStatus === 'update_required') {
+    // Android HeartbeatResult.NetworkError: activation is not cleared.
+    return json(
+      {
+        status: 'error',
+        is_approved: false,
+        can_view_profiles: null,
+        reason: reason || 'Update required',
+        student_name: '',
+      },
+      502,
+    )
   }
 
   return accessResponse({
     status: blocked ? 'blocked' : 'not_requested',
     is_approved: false,
     can_view_profiles: false,
-    reason:
-      accessString(data, ['ban_reason', 'rejection_reason', 'reason', 'message']) ||
-      'Access on this device has been suspended.',
-    student_name: accessString(data, ['student_name', 'student_note']),
+    // Android Revoked(reason) reads only the reason field.
+    reason,
+    student_name: accessString(data, ['student_note', 'student_name']),
   })
 }
 
@@ -670,24 +809,18 @@ function extractPublicOrigin(rawUrl: string): string {
 }
 
 async function resolveLibraryBaseUrl(env: Env): Promise<string> {
-  const configured = env.LIBRARY_R2_BASE_URL?.trim().replace(/\/$/, '') ?? ''
-  if (configured.startsWith('https://') || configured.startsWith('http://')) {
-    return configured
+  const configured = stripSurroundingQuotes(env.LIBRARY_R2_BASE_URL ?? '')
+  if (/^https?:\/\//i.test(configured)) {
+    return configured.replace(/\/+$/, '')
   }
 
   // LibraryRepository.resolveR2BaseUrl(): discover the R2 origin from the
   // active app_updates.download_url when no explicit R2 base is configured.
-  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return ''
-  const base = env.SUPABASE_URL.replace(/\/$/, '')
+  const base = supabaseBase(env)
+  if (!base || !supabaseAnonKey(env)) return ''
   const response = await fetch(
-    `${base}/rest/v1/app_updates?select=download_url&is_active=eq.true&order=updated_at.desc,created_at.desc&limit=1`,
-    {
-      headers: {
-        Accept: 'application/json',
-        apikey: env.SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
-      },
-    },
+    `${base}/rest/v1/app_updates${SUPABASE_TABLE_QUERIES.app_updates}`,
+    { headers: supabaseHeaders(env) },
   )
   if (!response.ok) return ''
   const rows = (await response.json().catch(() => [])) as Array<{
@@ -722,31 +855,45 @@ async function handleLibrary(
       `${baseUrl}/library/library_index.json${cacheBuster}`,
       `${baseUrl}/library_index.json${cacheBuster}`,
     ]
-    let lastStatus = 404
+    let lastError = ''
+    let lastStatus = 502
     for (const candidate of candidates) {
-      const upstream = await fetch(candidate, {
-        headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
-      })
-      lastStatus = upstream.status
-      if (!upstream.ok) continue
-      const text = await upstream.text()
-      if (!text.trim().startsWith('{')) continue
-      return new Response(text, {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
-          'X-Library-R2-Base-Url': baseUrl,
-        },
-      })
+      try {
+        const upstream = await fetch(candidate, {
+          headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+        })
+        if (upstream.ok) {
+          const text = await upstream.text()
+          if (text.trim().startsWith('{')) {
+            // Android parses the JSON object; a parse failure is caught by
+            // the same handler as a network failure and tries the next URL.
+            JSON.parse(text)
+            return new Response(text, {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Cache-Control': 'no-store',
+                'X-Library-R2-Base-Url': baseUrl,
+              },
+            })
+          }
+          // Successful non-object body: Android keeps any prior error.
+        } else if (upstream.status === 404) {
+          lastError =
+            'No books have been uploaded to the library yet (library_index.json not found).'
+          lastStatus = 404
+        } else {
+          lastError = `Could not load library from server (HTTP ${upstream.status}).`
+          lastStatus = 502
+        }
+      } catch {
+        lastError =
+          'No internet connection. You can still read your downloaded books offline.'
+        lastStatus = 502
+      }
     }
     return json(
-      {
-        error:
-          lastStatus === 404
-            ? 'No books have been uploaded to the library yet (library_index.json not found).'
-            : `Could not load library from server (HTTP ${lastStatus}).`,
-      },
+      { error: lastError || 'Could not load library.' },
       lastStatus === 404 ? 404 : 502,
     )
   }
@@ -764,11 +911,27 @@ async function handleLibrary(
     if (target.origin !== new URL(baseUrl).origin) {
       return json({ error: 'Book link is outside the library storage.' }, 403)
     }
-    const upstream = await fetch(target.toString(), {
-      headers: { Accept: 'text/html,application/xhtml+xml,application/pdf,*/*' },
-    })
+    let upstream: Response
+    try {
+      upstream = await fetch(target.toString(), {
+        headers: { Accept: 'text/html,application/xhtml+xml,*/*' },
+      })
+    } catch (error) {
+      return json(
+        {
+          error: `Internet connection failed: ${
+            error instanceof Error ? error.message : 'Please try again'
+          }`,
+        },
+        502,
+      )
+    }
     if (!upstream.ok) {
       return json({ error: `Failed to load book (HTTP ${upstream.status}).` }, 502)
+    }
+    const bodyText = await upstream.clone().text().catch(() => '')
+    if (!bodyText.trim()) {
+      return json({ error: 'The HTML file is empty.' }, 502)
     }
     const headers = new Headers()
     headers.set(
@@ -812,13 +975,74 @@ async function handleAnalytics(
     parts[2]
   ) {
     const incoming = new URL(request.url)
-    const metric = incoming.searchParams.get('metric') || 'class_completion'
-    const compare = incoming.searchParams.get('compare_phase_id') || 'no_compare'
+    const metric = incoming.searchParams.has('metric')
+      ? (incoming.searchParams.get('metric') ?? '')
+      : 'class_completion'
+    const compare = incoming.searchParams.has('compare_phase_id')
+      ? (incoming.searchParams.get('compare_phase_id') ?? '')
+      : 'no_compare'
     upstreamPath = `/api/v1/results/quarterly/performance/trend/${encodeURIComponent(parts[2])}?metric=${encodeURIComponent(metric)}&compare_phase_id=${encodeURIComponent(compare)}`
   } else if (request.method === 'POST' && route === 'analytics/rankings') {
     upstreamPath = '/api/v1/results/rankings'
     method = 'POST'
-    body = await readJson(request)
+    const rawBody = await readJson(request)
+    // Android LeaderboardRankingRequest exact fields/defaults; unknown keys
+    // are not forwarded and null search fields are omitted (Moshi).
+    const allowedKeys = new Set([
+      'program_id',
+      'result_type',
+      'identifier',
+      'scope',
+      'subject_id',
+      'metric',
+      'pagination',
+      'search',
+      'query',
+      'search_query',
+    ])
+    const pagination =
+      rawBody.pagination && typeof rawBody.pagination === 'object' && !Array.isArray(rawBody.pagination)
+        ? (rawBody.pagination as Record<string, unknown>)
+        : null
+    const stringField = (value: unknown): value is string => typeof value === 'string'
+    const optionalString = (value: unknown): value is string | null | undefined =>
+      value === undefined || value === null || typeof value === 'string'
+    if (
+      Object.keys(rawBody).some((key) => !allowedKeys.has(key)) ||
+      !stringField(rawBody.program_id) ||
+      !stringField(rawBody.identifier) ||
+      !stringField(rawBody.subject_id) ||
+      !optionalString(rawBody.result_type) ||
+      !optionalString(rawBody.scope) ||
+      !optionalString(rawBody.metric) ||
+      !optionalString(rawBody.search) ||
+      !optionalString(rawBody.query) ||
+      !optionalString(rawBody.search_query) ||
+      (rawBody.pagination !== undefined &&
+        (!pagination ||
+          Object.keys(pagination).some((key) => key !== 'limit' && key !== 'offset') ||
+          (pagination.limit !== undefined && !Number.isInteger(pagination.limit)) ||
+          (pagination.offset !== undefined && !Number.isInteger(pagination.offset))))
+    ) {
+      return json({ error: 'Invalid rankings payload' }, 400)
+    }
+    body = {
+      program_id: rawBody.program_id,
+      result_type: rawBody.result_type ?? 'phase',
+      identifier: rawBody.identifier,
+      scope: rawBody.scope ?? 'national',
+      subject_id: rawBody.subject_id,
+      metric: rawBody.metric ?? 'total_score',
+      pagination: {
+        limit: pagination?.limit ?? 50,
+        offset: pagination?.offset ?? 0,
+      },
+      ...(typeof rawBody.search === 'string' ? { search: rawBody.search } : {}),
+      ...(typeof rawBody.query === 'string' ? { query: rawBody.query } : {}),
+      ...(typeof rawBody.search_query === 'string'
+        ? { search_query: rawBody.search_query }
+        : {}),
+    }
   } else {
     return json({ error: 'Not found' }, 404)
   }
@@ -906,7 +1130,6 @@ async function executeJoinLiveClassMutation(
   const upstream = await proxyShikho(
     '/graphql',
     {
-      operationName: 'JoinLiveClass',
       query:
         'mutation JoinLiveClass($joinLiveCLassId: String!, $lesson_id: String!) { joinLiveCLass(id: $joinLiveCLassId, lesson_id: $lesson_id) { join_link provider hms_room_id } }',
       variables: { joinLiveCLassId: primaryId, lesson_id: secondaryId },
@@ -944,7 +1167,10 @@ async function executeJoinLiveClassMutation(
       : extractRoomIdFromJoinLink(joinLink.toLowerCase() === 'null' ? '' : joinLink)
   return {
     roomId,
-    error: payload?.errors?.[0]?.message?.trim() ?? '',
+    error:
+      payload?.errors?.[0]?.message && payload.errors[0].message.trim()
+        ? payload.errors[0].message
+        : '',
     errorBn: '',
     cookies: setCookies,
   }
@@ -1052,20 +1278,22 @@ async function handleLiveHmsToken(
   if (plainAttempt.token) {
     return withCookies(json({ token: plainAttempt.token }), extraCookies)
   }
-  const status = plainAttempt.status || webAttempt.status
+  // Android returns the primary attempt's error when both attempts fail:
+  // its HTTP code, or token-not-found when it succeeded without a token.
+  const primaryStatus = webAttempt.status
   return withCookies(
     json(
       {
         error:
-          status && status !== 200
-            ? `Failed to fetch live class token (Code ${status})`
-            : 'Failed to fetch live class token',
+          primaryStatus && primaryStatus !== 200
+            ? `Failed to fetch live class token (Code ${primaryStatus})`
+            : '100ms token not found in response',
         error_bn:
-          status && status !== 200
-            ? `লাইভ ক্লাস টোকেন সংগ্রহে ত্রুটি হয়েছে (কোড ${status})`
-            : 'লাইভ ক্লাস টোকেন সংগ্রহে ত্রুটি হয়েছে',
+          primaryStatus && primaryStatus !== 200
+            ? `লাইভ ক্লাস টোকেন সংগ্রহে ত্রুটি হয়েছে (কোড ${primaryStatus})`
+            : 'রেসপন্সে 100ms টোকেন পাওয়া যায়নি',
       },
-      status && status !== 200 ? status : 502,
+      primaryStatus && primaryStatus !== 200 ? primaryStatus : 502,
     ),
     extraCookies,
   )

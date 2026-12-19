@@ -58,22 +58,27 @@ export function extractClassReminders(
   leadTimeMinutes: number,
   language: 'bn' | 'en' = 'bn',
   now = Date.now(),
+  includeRecentStarts = false,
 ): ScheduledClassReminder[] {
   const leadMs = leadTimeMinutes * 60_000
   const result: ScheduledClassReminder[] = []
   lessons.forEach((lesson, index) => {
     const startMs = resolveLessonStartMillis(lesson)
-    if (startMs === null || startMs <= now) return
+    // Display list is future-only; firing candidates also include classes
+    // live now / started within the last 15 minutes (Android scheduler).
+    const earliest = includeRecentStarts ? now - 15 * 60_000 : now
+    if (startMs === null || startMs <= earliest) return
     const preTriggerMs = startMs - leadMs
     result.push({
-      lessonId: lesson.id?.trim() || lesson.live_class?.id || `lesson_${index}`,
+      lessonId:
+        lesson.id?.trim() ? lesson.id : lesson.live_class?.id || `lesson_${index}`,
       title:
-        lesson.title ||
-        lesson.live_class?.chapter_name ||
+        lesson.title ??
+        lesson.live_class?.chapter_name ??
         (language === 'bn' ? 'লাইভ ক্লাস' : 'Live Class'),
       subjectName:
-        lesson.subject_name ||
-        lesson.live_class?.subject_name ||
+        lesson.subject_name ??
+        lesson.live_class?.subject_name ??
         (language === 'bn' ? 'কোর্স' : 'Course'),
       startTimeMs: startMs,
       triggerMs: preTriggerMs > now ? preTriggerMs : startMs,
@@ -141,7 +146,7 @@ export async function fireDueClassReminders(
     if (
       preTriggerMs <= now &&
       now < reminder.startTimeMs &&
-      !notifiedPre.has(reminder.lessonId)
+      !notifiedPre.has(`${reminder.lessonId}_pre_${leadTimeMinutes}`)
     ) {
       const shown = await showReminderNotification(
         language === 'bn'
@@ -151,7 +156,7 @@ export async function fireDueClassReminders(
         `maxbird-pre-${reminder.lessonId}`,
       )
       if (shown) {
-        markNotified(NOTIFIED_PRE_KEY, reminder.lessonId)
+        markNotified(NOTIFIED_PRE_KEY, `${reminder.lessonId}_pre_${leadTimeMinutes}`)
         logs.push(`pre-class reminder fired: ${reminder.lessonId}`)
       }
     }
@@ -173,6 +178,68 @@ export async function fireDueClassReminders(
         markNotified(NOTIFIED_START_KEY, `${reminder.lessonId}_start`)
         logs.push(`class-start reminder fired: ${reminder.lessonId}`)
       }
+    }
+  }
+  return logs
+}
+
+// ---------------------------------------------------------------------------
+// Custom alarms (CustomAlarmScheduler.kt): storage key custom_alarms_list,
+// item {id,title,message,triggerTimeMs,isEnabled}. Legacy test_* alarms are
+// cleaned when Notification Settings opens. Web limit: fires only while a
+// MaxBird tab is open (no exact-alarm API in browsers).
+// ---------------------------------------------------------------------------
+export interface CustomAlarm {
+  id: string
+  title: string
+  message: string
+  triggerTimeMs: number
+  isEnabled: boolean
+}
+
+const CUSTOM_ALARMS_KEY = 'custom_alarms_list'
+const NOTIFIED_CUSTOM_KEY = 'notified_custom_alarm_ids'
+
+export function getCustomAlarms(): CustomAlarm[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CUSTOM_ALARMS_KEY) ?? '[]') as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (item): item is CustomAlarm =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as CustomAlarm).id === 'string' &&
+        typeof (item as CustomAlarm).triggerTimeMs === 'number',
+    )
+  } catch {
+    return []
+  }
+}
+
+export function saveCustomAlarms(alarms: CustomAlarm[]): void {
+  localStorage.setItem(CUSTOM_ALARMS_KEY, JSON.stringify(alarms))
+}
+
+export function cleanupLegacyCustomAlarms(): CustomAlarm[] {
+  const alarms = getCustomAlarms()
+  const cleaned = alarms.filter((alarm) => !alarm.id.startsWith('test_'))
+  if (cleaned.length !== alarms.length) saveCustomAlarms(cleaned)
+  return cleaned
+}
+
+export async function fireDueCustomAlarms(now = Date.now()): Promise<string[]> {
+  const logs: string[] = []
+  const notified = readNotified(NOTIFIED_CUSTOM_KEY)
+  for (const alarm of getCustomAlarms()) {
+    if (!alarm.isEnabled || alarm.triggerTimeMs > now || notified.has(alarm.id)) continue
+    const shown = await showReminderNotification(
+      alarm.title,
+      alarm.message,
+      `maxbird-custom-${alarm.id}`,
+    )
+    if (shown) {
+      markNotified(NOTIFIED_CUSTOM_KEY, alarm.id)
+      logs.push(`custom alarm fired: ${alarm.id}`)
     }
   }
   return logs

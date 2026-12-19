@@ -253,9 +253,22 @@ export default function CoursesPage({
       ),
   })
 
+  const chapterExamLesson = [...(lessonsQuery.data ?? [])]
+    .filter((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson))
+    .sort((first, second) => {
+      const live = (lesson: StudentLessonItem) =>
+        lesson.content_type?.toLowerCase() === 'liveexam' ||
+        lesson.content_type?.toLowerCase().includes('exam') === true ||
+        lesson.class_type?.toLowerCase().includes('liveexam') === true ||
+        lesson.type?.toLowerCase().includes('liveexam') === true ||
+        isLessonExam(lesson)
+          ? 1
+          : 0
+      return live(second) - live(first)
+    })[0]
   const dashboardClassQuery = useQuery({
     queryKey: ['dashboard-class-lesson', dashboardClassLesson?.id, dashboardClassLesson?.content_id],
-    enabled: Boolean(dashboardClassLesson && !isLessonLiveNow(dashboardClassLesson)),
+    enabled: Boolean(dashboardClassLesson && !isModelTestLesson(dashboardClassLesson) && !isLessonExamExact(dashboardClassLesson) && !isLessonLiveNow(dashboardClassLesson)),
     queryFn: () => resolveLesson(dashboardClassLesson!, null),
   })
 
@@ -343,6 +356,7 @@ export default function CoursesPage({
       <CourseCommercePanel
         classCode={profile?.class?.code}
         group={profile?.study_group}
+        isFreeCourse={commerceProgram.is_free === true}
         onChanged={() => {
           void commerceQuery.refetch()
           void programsQuery.refetch()
@@ -447,6 +461,7 @@ export default function CoursesPage({
                   commerceQuery.data,
                   selectedProgram.id,
                   selectedProgram.title_bn,
+                  language,
                 )
                 if (detail.isTrialCurrentlyActive && detail.totalPrice > 0) {
                   return (
@@ -619,7 +634,17 @@ export default function CoursesPage({
           </Suspense>
         )}
 
-        {dashboardClassLesson && isLessonLiveNow(dashboardClassLesson) && (
+        {dashboardClassLesson && isModelTestLesson(dashboardClassLesson) && (
+          <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}</div>}>
+            <ModelTestPanel detail={modelTestContextFromLesson(dashboardClassLesson, { programId: selectedProgram.id, phaseId: effectivePhaseId, subjectCode: selectedSubjectCode, subjectTitle: selectedSubject?.display_bn || selectedSubjectCode, subjectColor: selectedSubject?.color_code })} onClose={() => setDashboardClassLesson(null)} />
+          </Suspense>
+        )}
+        {dashboardClassLesson && !isModelTestLesson(dashboardClassLesson) && isLessonExamExact(dashboardClassLesson) && (
+          <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading chapter exam…', 'অধ্যায় পরীক্ষা লোড হচ্ছে…')}</div>}>
+            <ChapterExamPanel context={{ sessionId: dashboardClassLesson.session_id || dashboardClassLesson.content_id || '', lessonId: dashboardClassLesson.id, chapterId: dashboardClassLesson.chapter_id || dashboardClassLesson.live_class?.chapter_id || '', altChapterId: dashboardClassLesson.live_class?.chapter_id || dashboardClassLesson.chapter_id || '', chapterName: dashboardClassLesson.chapter_name || dashboardClassLesson.live_class?.chapter_name || '', subjectCode: dashboardClassLesson.subject_id || dashboardClassLesson.live_class?.subject_id || selectedSubjectCode, subjectTitle: dashboardClassLesson.subject_name || dashboardClassLesson.live_class?.subject_name || selectedSubject?.display_bn || selectedSubjectCode, examTitle: dashboardClassLesson.title || tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'), classCode: profile?.class?.code, group: profile?.study_group, lesson: dashboardClassLesson, siblingLessons: lessonsQuery.data ?? [] }} programId={selectedProgram.id} />
+          </Suspense>
+        )}
+        {dashboardClassLesson && !isModelTestLesson(dashboardClassLesson) && !isLessonExamExact(dashboardClassLesson) && isLessonLiveNow(dashboardClassLesson) && (
           <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading live class...', 'লাইভ ক্লাসের তথ্য লোড হচ্ছে...')}</div>}>
             <LiveClassPanel
               canViewProfiles={canViewProfiles}
@@ -630,15 +655,15 @@ export default function CoursesPage({
             />
           </Suspense>
         )}
-        {dashboardClassLesson && !isLessonLiveNow(dashboardClassLesson) && dashboardClassQuery.isLoading && (
+        {dashboardClassLesson && !isModelTestLesson(dashboardClassLesson) && !isLessonExamExact(dashboardClassLesson) && !isLessonLiveNow(dashboardClassLesson) && dashboardClassQuery.isLoading && (
           <div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Preparing lesson…', 'লেসন প্রস্তুত হচ্ছে…')}</div>
         )}
-        {dashboardClassLesson && !isLessonLiveNow(dashboardClassLesson) && dashboardClassQuery.isError && (
+        {dashboardClassLesson && !isModelTestLesson(dashboardClassLesson) && !isLessonExamExact(dashboardClassLesson) && !isLessonLiveNow(dashboardClassLesson) && dashboardClassQuery.isError && (
           <div className="surface rounded-[2rem] p-8 text-center font-bold text-rose-500">
             {dashboardClassQuery.error instanceof Error ? dashboardClassQuery.error.message : tr(language, 'Could not prepare this lesson', 'এই লেসন প্রস্তুত করা যায়নি')}
           </div>
         )}
-        {dashboardClassLesson && dashboardClassQuery.data && (
+        {dashboardClassLesson && !isModelTestLesson(dashboardClassLesson) && !isLessonExamExact(dashboardClassLesson) && !isLessonLiveNow(dashboardClassLesson) && dashboardClassQuery.data && (
           <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading player…', 'প্লেয়ার লোড হচ্ছে…')}</div>}>
             <LessonPlayer
               attachments={dashboardClassQuery.data.attachments}
@@ -819,24 +844,24 @@ export default function CoursesPage({
                 <ChapterExamPanel
                   context={{
                     sessionId:
-                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson))?.session_id ||
-                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson))?.content_id ||
+                      chapterExamLesson?.session_id ||
+                      chapterExamLesson?.content_id ||
                       '',
                     lessonId:
-                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson))?.id || '',
+                      chapterExamLesson?.id || '',
                     chapterId: selectedChapter.chapter_id || selectedChapter.id,
                     altChapterId: selectedChapter.id,
                     chapterName: selectedChapter.chapter_name || selectedChapter.name || '',
                     subjectCode: selectedSubjectCode,
                     subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
                     examTitle:
-                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson))?.title ||
+                      chapterExamLesson?.title ||
                       selectedChapter.chapter_name ||
                       selectedChapter.name ||
                       tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'),
                     classCode: profile?.class?.code,
                     group: profile?.study_group,
-                    lesson: (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson)) ?? null,
+                    lesson: chapterExamLesson ?? null,
                     siblingLessons: lessonsQuery.data ?? [],
                   }}
                   programId={selectedProgram.id}
@@ -1175,6 +1200,7 @@ export default function CoursesPage({
             commerceQuery.data,
             program.id,
             program.title_bn,
+            language,
           )
           const nextAmount =
             detail.nextInstallmentAmount > 0
@@ -1362,6 +1388,7 @@ export default function CoursesPage({
             batchId={batchId}
             className={className}
             group={profile?.study_group}
+            vendor="BD"
             onChanged={() => {
               void commerceQuery.refetch()
               void programsQuery.refetch()

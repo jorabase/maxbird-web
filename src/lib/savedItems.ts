@@ -105,7 +105,7 @@ function textField(record: JsonRecord | null, ...keys: string[]): string | null 
   if (!record) return null
   for (const key of keys) {
     const value = record[key]
-    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'string' && value.trim()) return value
   }
   return null
 }
@@ -252,15 +252,36 @@ export function consumeSavedOpenIntent(): SavedOpenIntent | null {
 
 export type SavedItemAction = 'watch-class' | 'open-note' | 'expand-question' | 'none'
 
-/** SavedItemCard button rules from SavedItemsScreen.kt. */
-export function savedItemAction(item: SavedItem): SavedItemAction {
+/**
+ * SavedItemCard rules from SavedItemsScreen.kt: each affordance is
+ * independent, so one item can show several at once.
+ */
+export interface SavedItemActions {
+  showQuestionOptions: boolean
+  showExplanationToggle: boolean
+  showOpenNote: boolean
+  showWatchClass: boolean
+}
+
+export function savedItemActions(item: SavedItem): SavedItemActions {
   const url = extractSavedUrl(item.contentJson)
   const lessonId = extractSavedLessonId(item.contentJson)
-  if (item.type === SAVED_TYPE_CLASS || (lessonId && item.type !== SAVED_TYPE_QUESTION)) {
-    return 'watch-class'
+  const question = parseQuestionContent(item.contentJson)
+  return {
+    showQuestionOptions: item.type === SAVED_TYPE_QUESTION && question.options.length > 0,
+    showExplanationToggle: Boolean(question.explanation?.trim()),
+    showOpenNote: Boolean(url) && item.type !== SAVED_TYPE_CLASS,
+    showWatchClass:
+      item.type === SAVED_TYPE_CLASS || (Boolean(lessonId) && item.type !== SAVED_TYPE_QUESTION),
   }
-  if (url && item.type !== SAVED_TYPE_CLASS) return 'open-note'
-  if (item.type === SAVED_TYPE_QUESTION) return 'expand-question'
+}
+
+/** Single-action convenience kept for existing callers. */
+export function savedItemAction(item: SavedItem): SavedItemAction {
+  const actions = savedItemActions(item)
+  if (actions.showWatchClass) return 'watch-class'
+  if (actions.showOpenNote) return 'open-note'
+  if (actions.showQuestionOptions || actions.showExplanationToggle) return 'expand-question'
   return 'none'
 }
 
@@ -268,8 +289,11 @@ export function savedItemAction(item: SavedItem): SavedItemAction {
  * Navigate for watch-class / open-note items. Returns false when the item
  * has no navigation target (QUESTION items expand inline, like Android).
  */
-export function openSavedItem(item: SavedItem): boolean {
-  const action = savedItemAction(item)
+export function openSavedItem(
+  item: SavedItem,
+  requestedAction?: 'watch-class' | 'open-note',
+): boolean {
+  const action = requestedAction ?? savedItemAction(item)
   if (action === 'watch-class') {
     const lessonId = extractSavedLessonId(item.contentJson) ?? item.id
     // Web animated-lesson saves used id `class_<topicId>` with no lesson_id;

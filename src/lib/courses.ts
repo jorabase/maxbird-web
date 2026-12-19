@@ -261,12 +261,25 @@ export function normalizeStudyGroupEnum(
   }
 }
 
+// SessionManager.normalizePhone, branch for branch: blank or any letter
+// (hex device ids / alphanumeric ids) is never a phone; Bengali digits are
+// converted; only the exact BD shapes below survive, else "".
 export function normalizePhone(raw?: string | null): string {
-  const digits = (raw ?? '').replace(/\D/g, '')
-  if (digits.startsWith('8801') && digits.length === 13) return digits.slice(2)
-  if (digits.startsWith('01') && digits.length === 11) return digits
-  if (digits.startsWith('1') && digits.length === 10) return `0${digits}`
-  return digits
+  if (!raw?.trim()) return ''
+  const trimmed = raw.trim()
+  if (/\p{L}/u.test(trimmed)) return ''
+  const ascii = trimmed.replace(/[০-৯]/g, (digit) =>
+    String('০১২৩৪৫৬৭৮৯'.indexOf(digit)),
+  )
+  const digits = ascii.replace(/\D/g, '')
+  if (digits.length === 13 && digits.startsWith('8801')) return digits.slice(2)
+  if (digits.length === 14 && digits.startsWith('008801')) return digits.slice(4)
+  if (digits.length === 11 && digits.startsWith('01')) return digits
+  if (digits.length === 10 && digits.startsWith('1')) return `0${digits}`
+  if (digits.length > 11 && digits.slice(-11).startsWith('01')) {
+    return digits.slice(-11)
+  }
+  return ''
 }
 
 const GET_ACADEMIC_PROGRAM_QUERY = `
@@ -379,6 +392,7 @@ const COMMERCE_DEBOUNCE_MS = 45_000
 
 interface CommerceAccount {
   normPhone: string
+  rawPhone: string
   userId: string
   accountKey: string
   cacheKey: string
@@ -395,6 +409,7 @@ function resolveCommerceAccount(input: {
   const userId = (input.userId ?? '').trim()
   return {
     normPhone,
+    rawPhone: (input.phone ?? '').trim(),
     userId,
     accountKey: normPhone || userId,
     cacheKey: `${normPhone}_${userId}`,
@@ -404,7 +419,7 @@ function resolveCommerceAccount(input: {
 
 let lastCommerceSnapshot: CommerceSnapshot | null = null
 let lastCommerceCacheKey = ''
-let lastCommerceFetchedAtMs = 0
+let lastCommerceFetchedElapsedMs = 0
 let inMemoryPaymentSettingsJson: string | null = null
 let inMemoryPaymentSettingsFetchedAtMs = 0
 
@@ -437,7 +452,7 @@ function storageRemove(key: string) {
 export function clearCourseCommerceCache() {
   lastCommerceSnapshot = null
   lastCommerceCacheKey = ''
-  lastCommerceFetchedAtMs = 0
+  lastCommerceFetchedElapsedMs = 0
   storageRemove(COMMERCE_SNAPSHOT_KEY)
   storageRemove(COMMERCE_SNAPSHOT_UID_KEY)
 }
@@ -522,9 +537,16 @@ export function getCachedCourseCommerceSnapshot(input: {
   }
 }
 
+// JSONObject.optString(key, "").trim(): numbers/booleans coerce to their
+// string form, JSON null/missing is "", objects/arrays serialize.
+function optStringText(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'object') return JSON.stringify(value)
+  return String(value)
+}
+
 function rowText(row: Record<string, unknown>, key: string): string {
-  const value = row[key]
-  return typeof value === 'string' ? value.trim() : ''
+  return optStringText(row[key]).trim()
 }
 
 // Android doesRowBelongToStudent(): strict phone / Shikho userId match,
@@ -598,7 +620,7 @@ function needsStatusResetToRequested(
   ) {
     return false
   }
-  const paidAmount = commerceNumber(enrollment.paid_amount)
+  const paidAmount = commerceNumber(enrollment.paid_amount) || 0
   if (paidAmount > 0) return false
   const requestedMs = parseTime(cleanIso(enrollment.requested_at))
   const approvedMs = parseTime(cleanIso(enrollment.approved_at))
@@ -667,7 +689,21 @@ function markOptimisticCourseRequested(
 
 // Android getOrFetchPaymentSettings(): 12h cache first; on a failed REST
 // fetch the expired cache is still allowed (settings only, never unlocks).
-async function getOrFetchPaymentSettings(): Promise<Record<
+let paymentSettingsQueue: Promise<unknown> = Promise.resolve()
+let commerceFetchQueue: Promise<unknown> = Promise.resolve()
+
+// Android paymentSettingsMutex: concurrent callers serialize, then re-check
+// the 12h cache inside the lock.
+function getOrFetchPaymentSettings(): Promise<Record<string, unknown> | null> {
+  const run = paymentSettingsQueue.then(
+    () => getOrFetchPaymentSettingsLocked(),
+    () => getOrFetchPaymentSettingsLocked(),
+  )
+  paymentSettingsQueue = run.catch(() => undefined)
+  return run
+}
+
+async function getOrFetchPaymentSettingsLocked(): Promise<Record<
   string,
   unknown
 > | null> {
@@ -688,7 +724,24 @@ async function getOrFetchPaymentSettings(): Promise<Record<
   return getCachedPaymentSettings(true)
 }
 
-export async function fetchCourseCommerceStatus(
+// Android commerceFetchMutex: calls serialize; a queued non-force call then
+// hits the 45s elapsed-realtime debounce instead of refetching.
+export function fetchCourseCommerceStatus(
+  input: {
+    phone?: string | null
+    userId: string
+  },
+  options?: { forceRefresh?: boolean },
+): Promise<CommerceSnapshot> {
+  const run = commerceFetchQueue.then(
+    () => fetchCourseCommerceStatusLocked(input, options),
+    () => fetchCourseCommerceStatusLocked(input, options),
+  )
+  commerceFetchQueue = run.catch(() => undefined)
+  return run
+}
+
+async function fetchCourseCommerceStatusLocked(
   input: {
     phone?: string | null
     userId: string
@@ -698,12 +751,12 @@ export async function fetchCourseCommerceStatus(
   const account = resolveCommerceAccount(input)
   if (!account.isLoggedIn) return { enrollments: [], transactions: [] }
 
-  const nowMs = Date.now()
+  const nowElapsed = performance.now()
   if (
     !options?.forceRefresh &&
     lastCommerceSnapshot &&
     lastCommerceCacheKey === account.cacheKey &&
-    nowMs - lastCommerceFetchedAtMs < COMMERCE_DEBOUNCE_MS
+    nowElapsed - lastCommerceFetchedElapsedMs < COMMERCE_DEBOUNCE_MS
   ) {
     return lastCommerceSnapshot
   }
@@ -732,9 +785,9 @@ export async function fetchCourseCommerceStatus(
       root.payment_settings = rpc.payment_settings
       saveCachedPaymentSettings(rpc.payment_settings)
     }
-    if (Array.isArray(rpc.payment_methods)) {
-      root.payment_methods = rpc.payment_methods
-    }
+    // Android copies only payment_settings/enrollments/transactions from
+    // the RPC into the snapshot root; rpc.payment_methods is not copied
+    // (parseSnapshotJson's separate array is therefore empty on this path).
 
     // Android sanitizeAndAddEnrollmentRow(): keep only this student's rows,
     // dedupe by row id, and reset hijacked/stale rows to REQUESTED before
@@ -788,7 +841,7 @@ export async function fetchCourseCommerceStatus(
     saveCachedCommerceSnapshot(root, account.cacheKey)
     lastCommerceSnapshot = root
     lastCommerceCacheKey = account.cacheKey
-    lastCommerceFetchedAtMs = Date.now()
+    lastCommerceFetchedElapsedMs = performance.now()
     return root
   } catch {
     // Android fetchCourseCommerceStatus(): any failure (RPC error, missing
@@ -798,10 +851,73 @@ export async function fetchCourseCommerceStatus(
   }
 }
 
+// CourseCommerceRepository.parseIsoTimestampMillis: only the five listed
+// patterns, all interpreted in UTC (naive timestamps are UTC, not browser
+// local), then the strip-fraction/offset fallback. SimpleDateFormat is
+// lenient, so out-of-range fields roll over like Date.UTC does.
 function parseTime(value?: string | null): number | null {
-  if (!value) return null
-  const parsed = Date.parse(value)
-  return Number.isNaN(parsed) ? null : parsed
+  if (!value || !value.trim() || value.trim().toLowerCase() === 'null') {
+    return null
+  }
+  const clean = value.trim()
+  const withOffset =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:?\d{2})$/.exec(
+      clean,
+    )
+  if (withOffset) {
+    const [, y, mo, d, h, mi, sec, frac, zone] = withOffset
+    // Patterns are SSSXXX / XXX: a fractional part is only in the first.
+    if (!frac || frac.length === 3) {
+      let ms = Date.UTC(
+        Number(y),
+        Number(mo) - 1,
+        Number(d),
+        Number(h),
+        Number(mi),
+        Number(sec),
+        frac ? Number(frac) : 0,
+      )
+      if (zone !== 'Z') {
+        const sign = zone.startsWith('-') ? -1 : 1
+        const digits = zone.slice(1).replace(':', '')
+        ms -=
+          sign *
+          (Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2, 4))) *
+          60_000
+      }
+      return ms
+    }
+  }
+  const naive =
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})$/.exec(clean)
+  if (naive) {
+    const [, y, mo, d, h, mi, sec] = naive
+    return Date.UTC(
+      Number(y),
+      Number(mo) - 1,
+      Number(d),
+      Number(h),
+      Number(mi),
+      Number(sec),
+    )
+  }
+  // Fallback: substringBefore(".").substringBefore("+").replace("Z", "")
+  // parsed as yyyy-MM-dd'T'HH:mm:ss in UTC (prefix parse).
+  const base = clean.split('.')[0].split('+')[0].replaceAll('Z', '')
+  const fallback =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(base)
+  if (fallback) {
+    const [, y, mo, d, h, mi, sec] = fallback
+    return Date.UTC(
+      Number(y),
+      Number(mo) - 1,
+      Number(d),
+      Number(h),
+      Number(mi),
+      Number(sec),
+    )
+  }
+  return null
 }
 
 function enrollmentProgramId(enrollment: CommerceEnrollment): string {
@@ -829,7 +945,7 @@ function mappedCourseAccessState(
   const effectiveRawStatus = needsStatusResetToRequested(enrollment, nowMs)
     ? 'REQUESTED'
     : rawStatus
-  const paidAmount = commerceNumber(enrollment.paid_amount)
+  const paidAmount = commerceNumber(enrollment.paid_amount) || 0
   const totalPrice = commerceNumber(
     enrollment.total_price,
     commerceNumber(enrollment.total_fee),
@@ -903,11 +1019,11 @@ function trialEnabledFor(
     cleanIso(enrollment.trial_ends_at) || cleanIso(enrollment.trial_expires_at),
   )
   return (
-    enrollment.trial_enabled === true ||
+    commerceBool(enrollment.trial_enabled) ||
     rawStatus === 'TRIAL_ACTIVE' ||
     (trialEndsMs !== null && nowMs < trialEndsMs) ||
-    commerceNumber(enrollment.trial_days, commerceNumber(enrollment.trial_days_granted)) > 0 ||
-    commerceNumber(enrollment.trial_hours) > 0
+    commerceInt(enrollment.trial_days, commerceInt(enrollment.trial_days_granted)) > 0 ||
+    commerceInt(enrollment.trial_hours) > 0
   )
 }
 
@@ -935,8 +1051,8 @@ function isTrialExpiredFor(
     cleanIso(enrollment.trial_ends_at) || cleanIso(enrollment.trial_expires_at),
   )
   const isTrialUsed =
-    enrollment.is_trial_used === true ||
-    enrollment.trial_used === true ||
+    commerceBool(enrollment.is_trial_used) ||
+    commerceBool(enrollment.trial_used) ||
     Boolean(cleanIso(enrollment.trial_started_at)) ||
     (commerceText(enrollment.status) || commerceText(enrollment.access_status))
       .toUpperCase() === 'TRIAL_EXPIRED' ||
@@ -953,7 +1069,7 @@ function isTrialExpiredFor(
 function isOverdueNowFor(enrollment: CommerceEnrollment, nowMs: number): boolean {
   const mapped = mappedCourseAccessState(enrollment, nowMs)
   if (mapped === 'INSTALLMENT_OVERDUE') return true
-  const paidAmount = commerceNumber(enrollment.paid_amount)
+  const paidAmount = commerceNumber(enrollment.paid_amount) || 0
   const totalPrice = commerceNumber(
     enrollment.total_price,
     commerceNumber(enrollment.total_fee),
@@ -1019,29 +1135,34 @@ export function commerceEnrollmentFor(
   programId: string,
   titleBn?: string | null,
 ): CommerceEnrollment | undefined {
-  const enrollments = (snapshot?.enrollments ?? []).filter(
-    (item) => item && enrollmentProgramId(item),
-  )
+  // Android parseSnapshotJson builds enrollmentsByProgramId: one row per
+  // programId (blank programId rows dropped by parseEnrollmentItem), the
+  // highest effective-state priority wins and ties go to the later row
+  // (>=), map order is first-insertion order of each programId. Lookup is
+  // direct id first, else the FIRST map value whose title matches.
   const nowMs = Date.now()
-  const pickBest = (rows: CommerceEnrollment[]) =>
-    rows.reduce<CommerceEnrollment | undefined>((best, row) => {
-      if (!best) return row
-      return statePriority(effectiveCourseAccessState(row, nowMs)) >=
-        statePriority(effectiveCourseAccessState(best, nowMs))
-        ? row
-        : best
-    }, undefined)
-  return (
-    pickBest(enrollments.filter((item) => enrollmentProgramId(item) === programId)) ??
-    pickBest(
-      enrollments.filter(
-        (item) =>
-          Boolean(titleBn?.trim()) &&
-          enrollmentProgramTitle(item).toLowerCase() ===
-            titleBn?.trim().toLowerCase(),
-      ),
-    )
-  )
+  const byProgramId = new Map<string, CommerceEnrollment>()
+  for (const item of snapshot?.enrollments ?? []) {
+    if (!item || typeof item !== 'object') continue
+    const progId = enrollmentProgramId(item)
+    if (!progId) continue
+    const existing = byProgramId.get(progId)
+    if (
+      !existing ||
+      statePriority(effectiveCourseAccessState(item, nowMs)) >=
+        statePriority(effectiveCourseAccessState(existing, nowMs))
+    ) {
+      byProgramId.set(progId, item)
+    }
+  }
+  const direct = byProgramId.get(programId)
+  if (direct) return direct
+  if (!titleBn?.trim()) return undefined
+  const wanted = titleBn.trim().toLowerCase()
+  for (const item of byProgramId.values()) {
+    if (enrollmentProgramTitle(item).toLowerCase() === wanted) return item
+  }
+  return undefined
 }
 
 // Android CourseCommerceSnapshot.isCourseActivelyUnlocked() +
@@ -1065,7 +1186,7 @@ export function isCourseActivelyUnlocked(
   ) {
     return false
   }
-  const paidAmount = commerceNumber(enrollment.paid_amount)
+  const paidAmount = commerceNumber(enrollment.paid_amount) || 0
   const totalPrice = commerceNumber(
     enrollment.total_price,
     commerceNumber(enrollment.total_fee),
@@ -1161,6 +1282,37 @@ export async function fetchProgramPhases(programId: string): Promise<PhaseItem[]
   return response.data?.programPhasesByStudent?.data ?? []
 }
 
+// CourseEnrollmentDetailsScreen's own ProgramPhasesByStudent query (fewer
+// fields than the shared fetchProgramPhases).
+export async function fetchProgramPhasesForEnrollmentDetails(
+  programId: string,
+): Promise<PhaseItem[]> {
+  const response = await shikhoApi.graphql<{
+    programPhasesByStudent?: { data?: PhaseItem[] }
+  }>(
+    'ProgramPhasesByStudent',
+    `query ProgramPhasesByStudent($program_id: String!) {
+      programPhasesByStudent(program_id: $program_id) {
+        data {
+          id
+          academic_program_id
+          title
+          has_enrolment
+          status
+          is_current
+          start_date
+          end_date
+        }
+      }
+    }`,
+    { program_id: programId },
+  )
+  if (response.errors?.length) {
+    throw new Error(response.errors.map((error) => error.message).filter(Boolean).join(', '))
+  }
+  return response.data?.programPhasesByStudent?.data ?? []
+}
+
 export async function fetchAcademicSubjects(programId: string, phaseId?: string | null) {
   const hasPhase = Boolean(phaseId?.trim())
   const response = await shikhoApi.graphql<{
@@ -1228,15 +1380,47 @@ export async function fetchPhaseWiseChapters(
   return response.data?.listAcademicProgramChapters?.data ?? []
 }
 
+// JSONObject.optDouble(key, fallback): numbers pass through, numeric
+// strings parse, everything else (null, boolean, object, blank/garbage
+// string) yields the fallback. Callers apply Android's NaN -> 0 where it
+// does; plan-candidate selection keeps NaN as its sentinel.
 function commerceNumber(value: unknown, fallback = 0): number {
-  const parsed = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
+  if (typeof value === 'number') return value
+  if (typeof value === 'string') {
+    const clean = value.trim()
+    if (!clean) return fallback
+    const parsed = Number(clean)
+    return Number.isNaN(parsed) ? fallback : parsed
+  }
+  return fallback
 }
 
+// JSONObject.optInt(key, fallback): truncates toward zero.
+function commerceInt(value: unknown, fallback = 0): number {
+  const parsed = commerceNumber(value, Number.NaN)
+  return Number.isNaN(parsed) ? fallback : Math.trunc(parsed)
+}
+
+// JSONObject.optBoolean(key, fallback): booleans pass through, the strings
+// "true"/"false" (any case) parse, everything else yields the fallback.
+function commerceBool(value: unknown, fallback = false): boolean {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'string') {
+    if (value.toLowerCase() === 'true') return true
+    if (value.toLowerCase() === 'false') return false
+  }
+  return fallback
+}
+
+function hasField(row: Record<string, unknown> | undefined, key: string): boolean {
+  return Boolean(row) && key in (row as Record<string, unknown>)
+}
+
+// JSONObject.optCleanString(key): optString coercion, trimmed, blank or
+// literal "null" becomes "".
 function commerceText(value: unknown): string {
-  return typeof value === 'string' && value.trim() && value.trim().toLowerCase() !== 'null'
-    ? value.trim()
-    : ''
+  const clean = optStringText(value).trim()
+  return clean && clean.toLowerCase() !== 'null' ? clean : ''
 }
 
 const DUMMY_PAYMENT_NUMBERS = new Set([
@@ -1262,18 +1446,40 @@ export function isRealPaymentNumber(raw?: string | null): boolean {
   return true
 }
 
-export function formatTaka(amount: number): string {
-  return `৳${Math.round(amount).toLocaleString('en-US')}`
+export function formatTaka(amount: number, language: 'bn' | 'en' = 'bn'): string {
+  return formatTakaBn(amount, language)
+}
+
+type CommerceLanguage = 'bn' | 'en'
+
+function commerceTr(language: CommerceLanguage, en: string, bn: string): string {
+  return language === 'bn' ? bn : en
+}
+
+// JSONObject.optString(key, fallback): fallback only when missing/JSON null.
+function optStringOr(
+  row: Record<string, unknown>,
+  key: string,
+  fallback: string,
+): string {
+  return key in row && row[key] !== null && row[key] !== undefined
+    ? optStringText(row[key])
+    : fallback
 }
 
 function defaultInstallmentPlans(
   totalPrice: number,
   allowInstallments: boolean,
+  language: CommerceLanguage = 'bn',
 ): InstallmentPlanOption[] {
   const price = totalPrice > 0 ? totalPrice : 1000
   const full: InstallmentPlanOption = {
     planId: 'full',
-    titleBn: `এককালীন সম্পূর্ণ পেমেন্ট (${formatTaka(price)})`,
+    titleBn: commerceTr(
+      language,
+      `One-Time Full Payment (${formatTakaBn(price, language)})`,
+      `এককালীন সম্পূর্ণ পেমেন্ট (${formatTakaBn(price, language)})`,
+    ),
     installmentsCount: 1,
     intervalDays: 0,
     firstAmount: price,
@@ -1287,7 +1493,11 @@ function defaultInstallmentPlans(
     full,
     {
       planId: 'inst_2_weekly',
-      titleBn: `২ কিস্তিতে পরিশোধ (প্রথমে ${formatTaka(part2)} + পরে ${formatTaka(price - part2)})`,
+      titleBn: commerceTr(
+        language,
+        `2 Installments (${formatTakaBn(part2, language)} now + ${formatTakaBn(price - part2, language)} later)`,
+        `২ কিস্তিতে পরিশোধ (প্রথমে ${formatTakaBn(part2, language)} + পরে ${formatTakaBn(price - part2, language)})`,
+      ),
       installmentsCount: 2,
       intervalDays: 15,
       firstAmount: part2,
@@ -1295,7 +1505,11 @@ function defaultInstallmentPlans(
     },
     {
       planId: 'inst_5_weekly',
-      titleBn: `৫ কিস্তিতে পরিশোধ (প্রতি সপ্তাহে ${formatTaka(part5)} করে)`,
+      titleBn: commerceTr(
+        language,
+        `5 Installments (${formatTakaBn(part5, language)} / week)`,
+        `৫ কিস্তিতে পরিশোধ (প্রতি সপ্তাহে ${formatTakaBn(part5, language)} করে)`,
+      ),
       installmentsCount: 5,
       intervalDays: 7,
       firstAmount: part5,
@@ -1303,7 +1517,11 @@ function defaultInstallmentPlans(
     },
     {
       planId: 'inst_3_ten_days',
-      titleBn: `৩ কিস্তিতে পরিশোধ (প্রতি ১০ দিন পরপর ${formatTaka(part3)} করে)`,
+      titleBn: commerceTr(
+        language,
+        `3 Installments (${formatTakaBn(part3, language)} every 10 days)`,
+        `৩ কিস্তিতে পরিশোধ (প্রতি ১০ দিন পরপর ${formatTakaBn(part3, language)} করে)`,
+      ),
       installmentsCount: 3,
       intervalDays: 10,
       firstAmount: part3,
@@ -1316,163 +1534,229 @@ function parseInstallmentPlans(
   raw: unknown,
   totalPrice: number,
   allowInstallments: boolean,
+  language: CommerceLanguage = 'bn',
 ): InstallmentPlanOption[] {
-  let values: unknown[] = []
+  let values: unknown[] | null = null
   if (Array.isArray(raw)) values = raw
   else if (typeof raw === 'string' && raw.trim().startsWith('[')) {
     try {
-      const parsed = JSON.parse(raw) as unknown
+      const parsed = JSON.parse(raw.trim()) as unknown
       if (Array.isArray(parsed)) values = parsed
     } catch {
-      values = []
+      values = null
     }
   }
-  const plans: InstallmentPlanOption[] = []
-  values.forEach((value, index) => {
-    if (!value || typeof value !== 'object') return
-    const item = value as Record<string, unknown>
-    if (item.is_enabled === false || item.enabled === false) return
-    const count = Math.max(
-      1,
-      commerceNumber(
-        item.installments_count,
-        commerceNumber(item.installment_count, commerceNumber(item.count, 1)),
-      ),
-    )
-    const interval = commerceNumber(item.interval_days, count > 1 ? 7 : 0)
-    const defaultPart = totalPrice > 0 ? Math.round(totalPrice / count) : 0
-    const firstAmount =
-      [
-        item.first_amount,
-        item.first_payment,
-        item.amount_per_installment,
-        item.per_installment_amount,
-        item.installment_amount,
-        item.amount,
-      ]
-        .map((candidate) => commerceNumber(candidate, Number.NaN))
-        .find((candidate) => Number.isFinite(candidate) && candidate > 0) ?? defaultPart
-    const perInstallmentAmount =
-      [
-        item.per_installment_amount,
-        item.amount_per_installment,
-        item.installment_amount,
-        item.amount,
-      ]
-        .map((candidate) => commerceNumber(candidate, Number.NaN))
-        .find((candidate) => Number.isFinite(candidate) && candidate > 0) ?? firstAmount
-    plans.push({
-      planId: commerceText(item.plan_id) || commerceText(item.id) || `plan_${index}`,
-      titleBn:
-        commerceText(item.title_bn) ||
-        commerceText(item.title) ||
-        commerceText(item.name) ||
-        (count === 1
-          ? `এককালীন সম্পূর্ণ পেমেন্ট (${formatTaka(totalPrice)})`
-          : `${count} কিস্তিতে পরিশোধ (${formatTaka(firstAmount)} করে)`),
-      installmentsCount: count,
-      intervalDays: interval,
-      firstAmount,
-      perInstallmentAmount,
+  if (values && values.length > 0) {
+    const plans: InstallmentPlanOption[] = []
+    values.forEach((value, index) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return
+      const item = value as Record<string, unknown>
+      // Android: has(is_enabled) && !optBoolean(is_enabled, true) skips,
+      // same for enabled; other flags do not disable a plan.
+      if (hasField(item, 'is_enabled') && !commerceBool(item.is_enabled, true)) return
+      if (hasField(item, 'enabled') && !commerceBool(item.enabled, true)) return
+      const count = Math.max(
+        1,
+        commerceInt(
+          item.installments_count,
+          commerceInt(item.installment_count, commerceInt(item.count, 1)),
+        ),
+      )
+      const interval = commerceInt(item.interval_days, count > 1 ? 7 : 0)
+      const defaultPart = totalPrice > 0 ? Math.round(totalPrice / count) : 0
+      const firstAmount =
+        [
+          item.first_amount,
+          item.first_payment,
+          item.amount_per_installment,
+          item.per_installment_amount,
+          item.installment_amount,
+          item.amount,
+        ]
+          .map((candidate) => commerceNumber(candidate, Number.NaN))
+          .find((candidate) => !Number.isNaN(candidate) && candidate > 0) ??
+        defaultPart
+      const perInstallmentAmount =
+        [
+          item.per_installment_amount,
+          item.amount_per_installment,
+          item.installment_amount,
+          item.amount,
+        ]
+          .map((candidate) => commerceNumber(candidate, Number.NaN))
+          .find((candidate) => !Number.isNaN(candidate) && candidate > 0) ??
+        firstAmount
+      const rawTitle =
+        [optStringOr(item, 'title_bn', ''), optStringOr(item, 'title', ''), optStringOr(item, 'name', '')].find(
+          (candidate) => candidate.trim(),
+        ) ?? ''
+      plans.push({
+        planId: optStringOr(item, 'plan_id', optStringOr(item, 'id', `plan_${index}`)),
+        titleBn:
+          rawTitle.trim()
+            ? rawTitle
+            : count === 1
+              ? commerceTr(
+                  language,
+                  `One-Time Full Payment (${formatTakaBn(totalPrice, language)})`,
+                  `এককালীন সম্পূর্ণ পেমেন্ট (${formatTakaBn(totalPrice, language)})`,
+                )
+              : commerceTr(
+                  language,
+                  `${count} Installments (${formatTakaBn(firstAmount, language)} each)`,
+                  `${toLocalizedDigits(count, language)} কিস্তিতে পরিশোধ (${formatTakaBn(firstAmount, language)} করে)`,
+                ),
+        installmentsCount: count,
+        intervalDays: interval,
+        firstAmount,
+        perInstallmentAmount,
+      })
     })
-  })
-  return plans.length ? plans : defaultInstallmentPlans(totalPrice, allowInstallments)
+    if (plans.length) return plans
+  }
+  return defaultInstallmentPlans(totalPrice, allowInstallments, language)
 }
 
-function parsePaymentMethods(snapshot?: CommerceSnapshot): PaymentMethodOption[] {
+function parsePaymentMethods(
+  snapshot?: CommerceSnapshot,
+  language: CommerceLanguage = 'bn',
+): PaymentMethodOption[] {
   const settings = snapshot?.payment_settings ?? {}
   const result: PaymentMethodOption[] = []
   const disabled = new Set<string>()
   const added = new Set<string>()
 
-  const parseArray = (raw: unknown) => {
-    let values: unknown[] = []
-    if (Array.isArray(raw)) values = raw
-    else if (typeof raw === 'string' && raw.trim().startsWith('[')) {
-      try {
-        const parsed = JSON.parse(raw) as unknown
-        if (Array.isArray(parsed)) values = parsed
-      } catch {
-        values = []
-      }
-    }
+  const parseArray = (values: unknown[] | null) => {
+    if (!values) return
     for (const value of values) {
-      if (!value || typeof value !== 'object') continue
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue
       const item = value as Record<string, unknown>
-      const rawCode =
-        commerceText(item.code) || commerceText(item.method_code) || commerceText(item.id)
-      const rawName =
-        commerceText(item.name_bn) ||
-        commerceText(item.name) ||
-        commerceText(item.title_bn) ||
-        commerceText(item.title) ||
-        rawCode
+      const rawCode = optStringOr(
+        item,
+        'code',
+        optStringOr(item, 'method_code', optStringOr(item, 'id', '')),
+      ).trim()
+      const rawName = optStringOr(
+        item,
+        'name_bn',
+        optStringOr(
+          item,
+          'name',
+          optStringOr(item, 'title_bn', optStringOr(item, 'title', rawCode)),
+        ),
+      ).trim()
       const codeKey = (rawCode || rawName).toLowerCase()
-      const enabled =
-        item.is_enabled !== false &&
-        item.enabled !== false &&
-        item.is_active !== false &&
-        item.active !== false
+      // Android: first present flag wins, in this order.
+      const enabled = hasField(item, 'is_enabled')
+        ? commerceBool(item.is_enabled, true)
+        : hasField(item, 'enabled')
+          ? commerceBool(item.enabled, true)
+          : hasField(item, 'is_active')
+            ? commerceBool(item.is_active, true)
+            : hasField(item, 'active')
+              ? commerceBool(item.active, true)
+              : true
       if (!enabled) {
         if (codeKey) disabled.add(codeKey)
         continue
       }
       const accountNumber = [
-        item.account_number,
-        item.number,
-        item.wallet_number,
-        item.phone,
-        item.account_no,
+        optStringOr(item, 'account_number', ''),
+        optStringOr(item, 'number', ''),
+        optStringOr(item, 'wallet_number', ''),
+        optStringOr(item, 'phone', ''),
+        optStringOr(item, 'account_no', ''),
       ]
-        .map((candidate) => commerceText(candidate))
         .find((candidate) => isRealPaymentNumber(candidate))
+        ?.trim()
       if (!accountNumber) continue
       const code = rawCode || rawName
+      const nameBn = rawName || code
+      const accountTypeRaw = optStringOr(
+        item,
+        'account_type',
+        optStringOr(
+          item,
+          'type',
+          optStringOr(
+            item,
+            'mode',
+            commerceTr(language, 'Send Money', 'Send Money করুন'),
+          ),
+        ),
+      ).trim()
+      const instructionRaw = optStringOr(
+        item,
+        'instruction_bn',
+        optStringOr(item, 'instruction', optStringOr(item, 'note', '')),
+      ).trim()
+      const colorRaw = optStringOr(
+        item,
+        'color_hex',
+        optStringOr(item, 'color', ''),
+      ).trim()
       if (codeKey) added.add(codeKey)
       result.push({
-        id: commerceText(item.id) || code.toLowerCase(),
+        id: optStringOr(item, 'id', code.toLowerCase()),
         code,
-        nameBn: rawName || code,
+        nameBn,
         accountNumber,
         accountType:
-          commerceText(item.account_type) ||
-          commerceText(item.type) ||
-          commerceText(item.mode) ||
-          'Send Money করুন',
+          accountTypeRaw || commerceTr(language, 'Send Money', 'Send Money করুন'),
         instructionBn:
-          commerceText(item.instruction_bn) ||
-          commerceText(item.instruction) ||
-          commerceText(item.note),
-        colorHex: commerceText(item.color_hex) || commerceText(item.color),
+          instructionRaw.toLowerCase() === 'null' ? '' : instructionRaw,
+        colorHex: colorRaw.toLowerCase() === 'null' ? '' : colorRaw,
       })
     }
   }
 
-  parseArray(snapshot?.payment_methods)
-  const rawMethods =
-    settings.payment_methods_json ?? settings.payment_methods ?? settings.methods_json
-  parseArray(rawMethods)
-  const hasExplicitList =
-    (Array.isArray(rawMethods) && rawMethods.length > 0) ||
-    (typeof rawMethods === 'string' && rawMethods.trim().startsWith('['))
+  parseArray(
+    Array.isArray(snapshot?.payment_methods) ? snapshot.payment_methods : null,
+  )
+  // Android settingsObj.opt("payment_methods_json") ?: opt("payment_methods")
+  // ?: opt("methods_json"): JSONObject.NULL is not null, so an explicit
+  // JSON null does NOT fall through to the next key.
+  const rawMethods = hasField(settings, 'payment_methods_json')
+    ? settings.payment_methods_json
+    : hasField(settings, 'payment_methods')
+      ? settings.payment_methods
+      : hasField(settings, 'methods_json')
+        ? settings.methods_json
+        : undefined
+  let jsonArr: unknown[] | null = null
+  if (Array.isArray(rawMethods)) jsonArr = rawMethods
+  else if (typeof rawMethods === 'string' && rawMethods.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(rawMethods.trim()) as unknown
+      if (Array.isArray(parsed)) jsonArr = parsed
+    } catch {
+      jsonArr = null
+    }
+  }
+  parseArray(jsonArr)
+  const hasExplicitList = jsonArr !== null && jsonArr.length > 0
   if (!hasExplicitList) {
     const columns = [
-      ['bkash', 'bKash', 'বিকাশ', 'bkash_number', 'bkash_enabled'],
-      ['nagad', 'Nagad', 'নগদ', 'nagad_number', 'nagad_enabled'],
-      ['rocket', 'Rocket', 'রকেট', 'rocket_number', 'rocket_enabled'],
-      ['upay', 'Upay', 'উপায়', 'upay_number', 'upay_enabled'],
-      ['cellfin', 'CellFin', 'সেলফিন', 'cellfin_number', 'cellfin_enabled'],
+      ['bkash', 'bKash', 'bKash', 'বিকাশ', 'bkash_number', 'bkash_enabled'],
+      ['nagad', 'Nagad', 'Nagad', 'নগদ', 'nagad_number', 'nagad_enabled'],
+      ['rocket', 'Rocket', 'Rocket', 'রকেট', 'rocket_number', 'rocket_enabled'],
+      ['upay', 'Upay', 'Upay', 'উপায়', 'upay_number', 'upay_enabled'],
+      ['cellfin', 'CellFin', 'CellFin', 'সেলফিন', 'cellfin_number', 'cellfin_enabled'],
     ] as const
-    for (const [id, code, nameBn, numberColumn, enabledColumn] of columns) {
+    for (const [id, code, nameEn, nameBn, numberColumn, enabledColumn] of columns) {
       if (added.has(id) || disabled.has(id)) continue
-      const accountNumber = commerceText(settings[numberColumn])
-      if (settings[enabledColumn] !== false && isRealPaymentNumber(accountNumber)) {
+      const colEnabled = hasField(settings, enabledColumn)
+        ? commerceBool(settings[enabledColumn], true)
+        : true
+      const accountNumber = optStringOr(settings, numberColumn, '').trim()
+      if (colEnabled && isRealPaymentNumber(accountNumber)) {
+        added.add(id)
         result.push({
           id,
           code,
-          nameBn,
+          nameBn: commerceTr(language, nameEn, nameBn),
           accountNumber,
-          accountType: 'Send Money করুন',
+          accountType: commerceTr(language, 'Send Money', 'Send Money করুন'),
           instructionBn: '',
           colorHex: '',
         })
@@ -1486,13 +1770,14 @@ export function courseCommerceDetail(
   snapshot: CommerceSnapshot | undefined,
   programId: string,
   titleBn?: string | null,
+  language: CommerceLanguage = 'bn',
 ): CourseCommerceDetail {
   const enrollment = commerceEnrollmentFor(snapshot, programId, titleBn)
   const totalPrice = commerceNumber(
     enrollment?.total_price,
     commerceNumber(enrollment?.total_fee),
   )
-  const paidAmount = commerceNumber(enrollment?.paid_amount)
+  const paidAmount = commerceNumber(enrollment?.paid_amount) || 0
   const dueAmount = commerceNumber(
     enrollment?.due_amount,
     Math.max(0, totalPrice - paidAmount),
@@ -1514,23 +1799,23 @@ export function courseCommerceDetail(
   hasMultiPlan = planValues.some((value) => {
     if (!value || typeof value !== 'object') return false
     const item = value as Record<string, unknown>
-    return commerceNumber(item.installments_count, commerceNumber(item.installment_count, 1)) > 1
+    return commerceInt(item.installments_count, commerceInt(item.installment_count, 1)) > 1
   })
   const allowInstallments = hasMultiPlan
     ? true
-    : enrollment?.installment_enabled === true
+    : commerceBool(enrollment?.installment_enabled)
       ? true
       : enrollment &&
           'installment_enabled' in enrollment &&
-          enrollment.installment_enabled !== true &&
-          enrollment.allow_installments !== true
+          !commerceBool(enrollment.installment_enabled) &&
+          !commerceBool(enrollment.allow_installments)
         ? false
-        : enrollment?.allow_installments === true
+        : commerceBool(enrollment?.allow_installments)
   const trialDaysRaw = Math.max(
     0,
-    commerceNumber(enrollment?.trial_days, commerceNumber(enrollment?.trial_days_granted)),
+    commerceInt(enrollment?.trial_days, commerceInt(enrollment?.trial_days_granted)),
   )
-  const trialHours = Math.max(0, commerceNumber(enrollment?.trial_hours))
+  const trialHours = Math.max(0, commerceInt(enrollment?.trial_hours))
   const trialEndsAt =
     commerceText(enrollment?.trial_ends_at) ||
     commerceText(enrollment?.trial_expires_at) ||
@@ -1538,15 +1823,15 @@ export function courseCommerceDetail(
   const trialEndsMillis = parseTime(trialEndsAt)
   const rawStatus = (enrollment?.status || enrollment?.access_status || '').toUpperCase()
   const trialEnabled =
-    enrollment?.trial_enabled === true ||
+    commerceBool(enrollment?.trial_enabled) ||
     rawStatus === 'TRIAL_ACTIVE' ||
     (trialEndsMillis !== null && Date.now() < trialEndsMillis) ||
     trialDaysRaw > 0 ||
     trialHours > 0
   const trialDays = trialEnabled && trialDaysRaw === 0 && trialHours === 0 ? 1 : trialDaysRaw
   const isTrialUsed =
-    enrollment?.is_trial_used === true ||
-    enrollment?.trial_used === true ||
+    commerceBool(enrollment?.is_trial_used) ||
+    commerceBool(enrollment?.trial_used) ||
     Boolean(commerceText(enrollment?.trial_started_at)) ||
     rawStatus === 'TRIAL_EXPIRED' ||
     (trialEndsMillis !== null && Date.now() >= trialEndsMillis)
@@ -1561,31 +1846,42 @@ export function courseCommerceDetail(
     ((trialEndsMillis !== null && Date.now() >= trialEndsMillis) ||
       (isTrialUsed && !trialCurrentlyActive && trialEndsMillis !== null))
   const settings = snapshot?.payment_settings ?? {}
-  const totalInstallments = Math.max(1, commerceNumber(enrollment?.total_installments, 1))
+  const totalInstallments = Math.max(1, commerceInt(enrollment?.total_installments, 1))
   const completedInstallments = Math.max(
     0,
-    commerceNumber(enrollment?.completed_installments),
+    commerceInt(enrollment?.completed_installments),
   )
   const remainingInstallments = Math.max(1, totalInstallments - completedInstallments)
   const nextInstallmentAmountRaw = commerceNumber(enrollment?.next_installment_amount)
-  // Android parseSnapshotJson(): a PENDING transaction fills the pending
-  // installment fields when the enrollment row itself does not carry them.
-  const pendingTx = (snapshot?.transactions ?? []).find((tx) => {
-    if (!tx || typeof tx !== 'object') return false
+  // Android parseSnapshotJson(): first PENDING transaction by enrollment
+  // id and first by program id are indexed separately; enrollment-id match
+  // wins over program-id match, and both pending fields are filled from
+  // that transaction only when the enrollment's pending tx id is blank.
+  const txByEnrollmentId = new Map<string, Record<string, unknown>>()
+  const txByProgramId = new Map<string, Record<string, unknown>>()
+  for (const tx of snapshot?.transactions ?? []) {
+    if (!tx || typeof tx !== 'object') continue
     const row = tx as Record<string, unknown>
-    if (rowText(row, 'status').toUpperCase() !== 'PENDING') return false
-    const enrollmentId = commerceText(enrollment?.id)
-    return (
-      (enrollmentId && rowText(row, 'enrollment_id') === enrollmentId) ||
-      rowText(row, 'program_id') === programId
-    )
-  }) as Record<string, unknown> | undefined
+    if (optStringOr(row, 'status', '').toUpperCase() !== 'PENDING') continue
+    const enrId = optStringOr(row, 'enrollment_id', '').trim()
+    const progId = optStringOr(row, 'program_id', '').trim()
+    if (enrId && !txByEnrollmentId.has(enrId)) txByEnrollmentId.set(enrId, row)
+    if (progId && !txByProgramId.has(progId)) txByProgramId.set(progId, row)
+  }
+  const enrollmentId = commerceText(enrollment?.id)
+  const pendingTx = enrollment
+    ? (txByEnrollmentId.get(enrollmentId) ??
+      txByProgramId.get(enrollmentProgramId(enrollment)))
+    : undefined
+  const enrollmentPendingTxId = commerceText(enrollment?.pending_installment_tx_id)
   const pendingInstallmentTxId =
-    commerceText(enrollment?.pending_installment_tx_id) ||
-    (pendingTx ? rowText(pendingTx, 'transaction_id') : '')
+    pendingTx && !enrollmentPendingTxId
+      ? optStringOr(pendingTx, 'transaction_id', '')
+      : enrollmentPendingTxId
   const pendingInstallmentAmount =
-    commerceNumber(enrollment?.pending_installment_amount) ||
-    (pendingTx ? commerceNumber(pendingTx.amount) : 0)
+    pendingTx && !enrollmentPendingTxId
+      ? commerceNumber(pendingTx.amount) || 0
+      : commerceNumber(enrollment?.pending_installment_amount) || 0
   return {
     enrollment,
     state: resolveCourseAccessState(snapshot, programId, titleBn),
@@ -1593,12 +1889,16 @@ export function courseCommerceDetail(
     paidAmount,
     dueAmount,
     allowInstallments,
-    plans: parseInstallmentPlans(rawPlans, totalPrice, allowInstallments),
-    paymentMethods: parsePaymentMethods(snapshot),
+    plans: parseInstallmentPlans(rawPlans, totalPrice, allowInstallments, language),
+    paymentMethods: parsePaymentMethods(snapshot, language),
     instructionBn:
       commerceText(settings.payment_instruction_bn) ||
       commerceText(settings.payment_instructions_bn) ||
-      'উপরের নম্বরে টাকা পাঠিয়ে নিচের ফর্মে আপনার মোবাইল নম্বর, পাঠানো টাকার পরিমাণ এবং Transaction ID (TrxID) সঠিকভাবে প্রদান করুন।',
+      commerceTr(
+        language,
+        'Send money to the number above, then enter your sender number, amount, and Transaction ID (TrxID) below.',
+        'উপরের নম্বরে টাকা পাঠিয়ে নিচের ফর্মে আপনার মোবাইল নম্বর, পাঠানো টাকার পরিমাণ এবং Transaction ID (TrxID) সঠিকভাবে প্রদান করুন।',
+      ),
     rejectionReason: commerceText(enrollment?.rejection_reason),
     adminNote: commerceText(enrollment?.admin_note),
     trialEnabled,
@@ -1659,9 +1959,45 @@ export function toLocalizedDigits(
   )
 }
 
+// CourseCommerceItemState.formatTakaBn: no thousands separators; integer
+// amounts print as the long value, others as %.0f (half-up); digits are
+// localized (Bengali in Bangla mode, ASCII in English mode).
 export function formatTakaBn(amount: number, language: 'bn' | 'en'): string {
-  const rounded = Math.round(amount)
-  return `৳${toLocalizedDigits(rounded, language)}`
+  const longVal = Math.trunc(amount)
+  const formatted =
+    amount === longVal
+      ? String(longVal)
+      : String(Math.sign(amount) * Math.round(Math.abs(amount)))
+  return `৳${toLocalizedDigits(formatted, language)}`
+}
+
+// CourseCommerceItemState.getTrialDurationLabelBn()
+export function trialDurationLabel(
+  trialDays: number,
+  trialHours: number,
+  language: 'bn' | 'en',
+): string {
+  const bn = language === 'bn'
+  if (trialDays > 0 && trialHours > 0) {
+    return bn
+      ? `${toLocalizedDigits(trialDays, language)} দিন ${toLocalizedDigits(trialHours, language)} ঘণ্টা`
+      : `${trialDays}d ${trialHours}h`
+  }
+  if (trialDays > 0) {
+    return bn
+      ? `${toLocalizedDigits(trialDays, language)} দিন`
+      : trialDays === 1
+        ? '1 Day'
+        : `${trialDays} Days`
+  }
+  if (trialHours > 0) {
+    return bn
+      ? `${toLocalizedDigits(trialHours, language)} ঘণ্টা`
+      : trialHours === 1
+        ? '1 Hour'
+        : `${trialHours} Hours`
+  }
+  return bn ? '১ দিন' : '1 Day'
 }
 
 // CourseEnrollmentDetailsScreen.formatToLocalizedDate()
@@ -1785,6 +2121,160 @@ interface CommerceActionResponse {
   message?: string
 }
 
+// Shikho free-program / free-trial enrolment mutations (CourseRepository
+// .generateFreeTrialEnrolment / .enrollInFreeProgram), used by
+// CourseViewModel.ensureCourseJoinedOnShikhoServer after an admin trial
+// starts and by the separate join-on-main-server action.
+export async function generateFreeTrialEnrolment(
+  programId: string,
+  userId: string,
+  language: CommerceLanguage = 'bn',
+): Promise<string> {
+  const response = await shikhoApi.graphql<{
+    generateFreeTrialEnrolment?: { message?: string }
+  }>(
+    'AvailTrial',
+    `mutation AvailTrial($program_id: String = "" , $user_id: String = "" ) {
+      generateFreeTrialEnrolment(program_id: $program_id, user_id: $user_id) {
+        message
+      }
+    }`,
+    { program_id: programId, user_id: userId },
+  )
+  if (response.errors?.length) {
+    const errMsg = response.errors
+      .map((error) => error.message)
+      .filter(Boolean)
+      .join(', ')
+    throw new Error(
+      errMsg ||
+        commerceTr(language, 'Server error occurred', 'সার্ভার থেকে ত্রুটি এসেছে'),
+    )
+  }
+  return response.data?.generateFreeTrialEnrolment?.message || 'success'
+}
+
+export async function enrollInFreeProgram(
+  programId: string,
+  language: CommerceLanguage = 'bn',
+): Promise<string> {
+  const response = await shikhoApi.graphql<{
+    enrollInFreeProgram?: { message?: string }
+  }>(
+    'EnrollInFreeProgram',
+    `mutation EnrollInFreeProgram($academic_program_id: String!) {
+      enrollInFreeProgram(academic_program_id: $academic_program_id) {
+        message
+      }
+    }`,
+    { academic_program_id: programId },
+  )
+  if (response.errors?.length) {
+    const errMsg = response.errors
+      .map((error) => error.message)
+      .filter(Boolean)
+      .join(', ')
+    // Android HttpException branch: "already enrolled" counts as success.
+    if (errMsg.toLowerCase().includes('already enrolled')) {
+      return 'user already enrolled in this academic program'
+    }
+    throw new Error(
+      errMsg ||
+        commerceTr(language, 'Server error occurred', 'সার্ভার থেকে ত্রুটি এসেছে'),
+    )
+  }
+  return response.data?.enrollInFreeProgram?.message || 'success'
+}
+
+function markCourseJoinedOnShikhoServer(phone: string | null | undefined, programId: string) {
+  if (!programId.trim()) return
+  try {
+    const phoneKey = normalizePhone(phone) || 'default'
+    const key = `joined_ids_${phoneKey}`
+    const current = new Set<string>(JSON.parse(storageGet(key) ?? '[]') as string[])
+    current.add(programId)
+    storageSet(key, JSON.stringify([...current]))
+  } catch {
+    /* ignore */
+  }
+}
+
+// CourseViewModel.ensureCourseJoinedOnShikhoServer: free course tries
+// EnrollInFreeProgram then AvailTrial; paid course tries AvailTrial then
+// EnrollInFreeProgram, returning the first result on double failure
+// (free: the trial fallback result; paid: the trial result).
+export async function ensureCourseJoinedOnShikhoServer(input: {
+  programId: string
+  isFreeCourse: boolean
+  userId: string
+  phone?: string | null
+  language?: CommerceLanguage
+}): Promise<string> {
+  const language = input.language ?? 'bn'
+  if (!input.programId.trim()) {
+    throw new Error(
+      commerceTr(language, 'Course ID not found', 'কোর্স আইডি পাওয়া যায়নি'),
+    )
+  }
+  if (input.isFreeCourse) {
+    try {
+      const message = await enrollInFreeProgram(input.programId, language)
+      markCourseJoinedOnShikhoServer(input.phone, input.programId)
+      return message
+    } catch {
+      const message = await generateFreeTrialEnrolment(
+        input.programId,
+        input.userId,
+        language,
+      )
+      markCourseJoinedOnShikhoServer(input.phone, input.programId)
+      return message
+    }
+  }
+  try {
+    const message = await generateFreeTrialEnrolment(
+      input.programId,
+      input.userId,
+      language,
+    )
+    markCourseJoinedOnShikhoServer(input.phone, input.programId)
+    return message
+  } catch (trialError) {
+    try {
+      const message = await enrollInFreeProgram(input.programId, language)
+      markCourseJoinedOnShikhoServer(input.phone, input.programId)
+      return message
+    } catch {
+      throw trialError
+    }
+  }
+}
+
+function commerceActionAccount(input: {
+  phone?: string | null
+  userId: string
+  studentName?: string | null
+  language?: CommerceLanguage
+}) {
+  const account = resolveCommerceAccount(input)
+  const language = input.language ?? 'bn'
+  if (!account.isLoggedIn) {
+    throw new Error(
+      commerceTr(language, 'Please sign in first.', 'অনুগ্রহ করে আগে লগইন করুন।'),
+    )
+  }
+  return {
+    account,
+    language,
+    accountKey: account.accountKey,
+    // Android normPhone.ifBlank { rawPhone } for RPC phone fields.
+    rpcPhone: account.normPhone || account.rawPhone,
+    studentName:
+      input.studentName ??
+      commerceTr(language, 'Student', 'শিক্ষার্থী'),
+  }
+}
+
 export async function requestCoursePurchaseAccess(input: {
   phone?: string | null
   userId: string
@@ -1793,38 +2283,42 @@ export async function requestCoursePurchaseAccess(input: {
   group?: string | null
   programId: string
   programTitle: string
+  language?: CommerceLanguage
 }): Promise<string> {
-  const normPhone = normalizePhone(input.phone)
-  const accountKey = normPhone || input.userId
+  const { account, language, accountKey, rpcPhone, studentName } =
+    commerceActionAccount(input)
   const response = await shikhoApi.supabaseRpc<CommerceActionResponse>(
     'request_course_purchase_access',
     {
       p_device_id: getWebDeviceId(),
       p_shikho_account_key: accountKey,
-      p_student_name: input.studentName,
-      p_student_phone: normPhone,
+      p_student_name: studentName,
+      p_student_phone: rpcPhone,
       p_student_class: input.classCode ?? '',
       p_student_group: input.group ?? '',
       p_program_id: input.programId,
       p_program_title: input.programTitle,
     },
   )
-  const explicitFailure = 'success' in response && response.success !== true
-  if (!explicitFailure && (response.success === true || Boolean(response.status?.trim()))) {
-    // Android: markOptimisticCourseRequested() then a forced commerce
-    // refresh, so the cached snapshot matches the new REQUESTED state.
-    markOptimisticCourseRequested(
-      resolveCommerceAccount(input),
-      input.programId,
-      input.programTitle,
-    )
+  const explicitFailure = 'success' in response && !commerceBool(response.success, true)
+  if (
+    !explicitFailure &&
+    (commerceBool(response.success) || Boolean(optStringText(response.status).trim()))
+  ) {
+    markOptimisticCourseRequested(account, input.programId, input.programTitle)
     await fetchCourseCommerceStatus(input, { forceRefresh: true })
-    return (
-      response.message ||
-      'অ্যাডমিনের কাছে এক্সেস রিকোয়েস্ট পাঠানো হয়েছে! অনুমোদন হলে এখানে দেখতে পাবেন।'
-    )
+    return 'message' in response && response.message != null
+      ? optStringText(response.message)
+      : commerceTr(
+          language,
+          'Access request sent to Admin. Once approved, pricing and trial options will appear here.',
+          'অ্যাডমিনের কাছে এক্সেস রিকোয়েস্ট পাঠানো হয়েছে! অনুমোদন হলে এখানে দেখতে পাবেন।',
+        )
   }
-  throw new Error(response.message || 'রিকোয়েস্ট পাঠানো যায়নি।')
+  throw new Error(
+    optStringOr(response as Record<string, unknown>, 'message', '') ||
+      commerceTr(language, 'Could not send request.', 'রিকোয়েস্ট পাঠানো যায়নি।'),
+  )
 }
 
 export async function submitCoursePaymentTransaction(input: {
@@ -1838,26 +2332,43 @@ export async function submitCoursePaymentTransaction(input: {
   amount: number
   transactionId: string
   selectedPlan: InstallmentPlanOption
+  language?: CommerceLanguage
 }): Promise<string> {
+  const { language, accountKey, studentName } = commerceActionAccount(input)
   const cleanMobile = input.senderMobile
     .replace(/[০-৯]/g, (digit) => String('০১২৩৪৫৬৭৮৯'.indexOf(digit)))
     .trim()
   const cleanTrx = input.transactionId.trim().toUpperCase()
   const amountInt = Math.max(1, Math.trunc(input.amount))
   if (cleanMobile.length < 10) {
-    throw new Error('সঠিক ১১ ডিজিটের মোবাইল নম্বর লিখুন।')
+    throw new Error(
+      commerceTr(
+        language,
+        'Enter a valid 11-digit sender mobile number.',
+        'সঠিক ১১ ডিজিটের মোবাইল নম্বর লিখুন।',
+      ),
+    )
   }
-  if (input.amount <= 0) throw new Error('পাঠানো টাকার সঠিক পরিমাণ লিখুন।')
-  if (cleanTrx.length < 4) throw new Error('সঠিক ট্রানজেকশন আইডি (TrxID) লিখুন।')
-
-  const normPhone = normalizePhone(input.phone)
-  const accountKey = normPhone || input.userId
+  if (!(input.amount > 0)) {
+    throw new Error(
+      commerceTr(language, 'Enter a valid amount.', 'পাঠানো টাকার সঠিক পরিমাণ লিখুন।'),
+    )
+  }
+  if (cleanTrx.length < 4) {
+    throw new Error(
+      commerceTr(
+        language,
+        'Enter a valid Transaction ID (TrxID).',
+        'সঠিক ট্রানজেকশন আইডি (TrxID) লিখুন।',
+      ),
+    )
+  }
   const response = await shikhoApi.supabaseRpc<CommerceActionResponse>(
     'submit_course_payment_transaction',
     {
       p_device_id: getWebDeviceId(),
       p_shikho_account_key: accountKey,
-      p_student_name: input.studentName,
+      p_student_name: studentName,
       p_program_id: input.programId,
       p_program_title: input.programTitle,
       p_plan_id: input.selectedPlan.planId,
@@ -1870,16 +2381,20 @@ export async function submitCoursePaymentTransaction(input: {
       p_transaction_id: cleanTrx,
     },
   )
-  if (response.success === true) {
-    // Android submitCoursePaymentTransaction(): forced commerce refresh
-    // after success so pending/paid state and the cache are current.
+  if (commerceBool(response.success)) {
     await fetchCourseCommerceStatus(input, { forceRefresh: true })
-    return (
-      response.message ||
-      'পেমেন্ট তথ্য সফলভাবে জমা হয়েছে! অ্যাডমিন যাচাই করলেই কোর্স আনলক হয়ে যাবে।'
-    )
+    return 'message' in response && response.message != null
+      ? optStringText(response.message)
+      : commerceTr(
+          language,
+          'Payment submitted! Course will unlock once verified by Admin.',
+          'পেমেন্ট তথ্য সফলভাবে জমা হয়েছে! অ্যাডমিন যাচাই করলেই কোর্স আনলক হয়ে যাবে।',
+        )
   }
-  throw new Error(response.message || 'পেমেন্ট জমা দিতে সমস্যা হয়েছে।')
+  throw new Error(
+    optStringOr(response as Record<string, unknown>, 'message', '') ||
+      commerceTr(language, 'Failed to submit payment.', 'পেমেন্ট জমা দিতে সমস্যা হয়েছে।'),
+  )
 }
 
 export async function startCourseFreeTrial(input: {
@@ -1887,8 +2402,44 @@ export async function startCourseFreeTrial(input: {
   userId: string
   programId: string
   programTitle: string
+  isFreeCourse?: boolean
+  language?: CommerceLanguage
 }): Promise<string> {
-  const studentKey = normalizePhone(input.phone) || input.userId || getWebDeviceId()
+  const { account, language } = commerceActionAccount({
+    ...input,
+    studentName: null,
+  })
+  // Android reads trial days/hours from the cached snapshot item for the
+  // duration label (defaults 1 day / 0 hours when absent).
+  const cached = getCachedCourseCommerceSnapshot(input)
+  const cachedDetail = courseCommerceDetail(
+    cached,
+    input.programId,
+    input.programTitle,
+    language,
+  )
+  const trialDays = cachedDetail.enrollment
+    ? Math.max(0, cachedDetail.trialDays)
+    : 1
+  const trialHours = cachedDetail.enrollment
+    ? Math.max(0, cachedDetail.trialHours)
+    : 0
+  const durationLabel =
+    trialDays > 0
+      ? commerceTr(
+          language,
+          `${trialDays}-day`,
+          `${toLocalizedDigits(trialDays, language)} দিনের`,
+        )
+      : trialHours > 0
+        ? commerceTr(
+            language,
+            `${trialHours}-hour`,
+            `${toLocalizedDigits(trialHours, language)} ঘণ্টার`,
+          )
+        : commerceTr(language, '1-day', '১ দিনের')
+  const studentKey =
+    account.normPhone || account.accountKey || getWebDeviceId()
   const response = await shikhoApi.supabaseRpc<CommerceActionResponse>(
     'start_course_free_trial',
     {
@@ -1897,10 +2448,42 @@ export async function startCourseFreeTrial(input: {
       p_program_title: input.programTitle,
     },
   )
-  if (response.success === true) {
-    // Android startCourseFreeTrial(): forced commerce refresh after success.
+  if (commerceBool(response.success)) {
+    // CourseViewModel.startCourseFreeTrial: after the admin trial starts,
+    // join the course on the main Shikho server (failure ignored), then
+    // refresh commerce status.
+    try {
+      await ensureCourseJoinedOnShikhoServer({
+        programId: input.programId,
+        isFreeCourse: input.isFreeCourse === true,
+        userId: input.userId,
+        phone: input.phone,
+        language,
+      })
+    } catch {
+      /* Android ignores Shikho-join failure here */
+    }
     await fetchCourseCommerceStatus(input, { forceRefresh: true })
-    return response.message || 'অভিনন্দন! আপনার ফ্রি ট্রায়াল চালু হয়েছে। এখন ক্লাসগুলো ফ্রিতে দেখতে পারবেন।'
+    return (
+      optStringOr(response as Record<string, unknown>, 'message', '') ||
+      commerceTr(
+        language,
+        `Your ${durationLabel} free trial is active! You can start exploring classes now.`,
+        `অভিনন্দন! আপনার ${durationLabel} ফ্রি ট্রায়াল চালু হয়েছে। এখন ক্লাসগুলো ফ্রিতে দেখতে পারবেন।`,
+      )
+    )
   }
-  throw new Error(response.message || 'ফ্রি ট্রায়াল চালু করতে সমস্যা হয়েছে। পরে আবার চেষ্টা করুন।')
+  const serverMessage = optStringOr(
+    response as Record<string, unknown>,
+    'message',
+    '',
+  )
+  throw new Error(
+    serverMessage ||
+      commerceTr(
+        language,
+        'Failed to start free trial. Please try again later.',
+        'ফ্রি ট্রায়াল চালু করতে সমস্যা হয়েছে। পরে আবার চেষ্টা করুন।',
+      ),
+  )
 }

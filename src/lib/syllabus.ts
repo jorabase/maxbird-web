@@ -1,7 +1,7 @@
 // Ported from MaxBirdN ChangeSyllabusViewModel.kt, SyllabusUtils.kt and ApiModels.kt.
 // Class filtering, group matching, batch default, mutation order and strings match Android.
 // Fresh ChangeSyllabus tokens are stored by the Pages Function in HttpOnly cookies.
-import { shikhoApi } from './api'
+import { ApiError, shikhoApi } from './api'
 import { extractPassingYear, formatSyllabusBatchId } from './courses'
 
 export interface StudyGroupItem {
@@ -49,7 +49,7 @@ export function isGroupRequired(item?: ClassItem | null): boolean {
 }
 
 export function classDisplayName(item: ClassItem, language: 'bn' | 'en'): string {
-  switch (item.code.toUpperCase()) {
+  switch (item.code.trim().toUpperCase()) {
     case 'C5':
     case 'C05':
       return language === 'bn' ? 'পঞ্চম শ্রেণি' : 'Class 5'
@@ -72,9 +72,10 @@ export function classDisplayName(item: ClassItem, language: 'bn' | 'en'): string
     case 'C12':
       return language === 'bn' ? 'দ্বাদশ শ্রেণি' : 'Class 12'
     default:
+      // SyllabusUtils.bengaliClassName fallback order (no title_en).
       return language === 'bn'
-        ? item.name_bn || item.title_bn || item.name_en || item.title_en || item.code
-        : item.name_en || item.title_en || item.name_bn || item.title_bn || item.code
+        ? item.name_bn || item.title_bn || item.name_en || item.code
+        : item.name_en || item.name_bn || item.title_bn || item.code
   }
 }
 
@@ -168,6 +169,15 @@ export async function fetchSyllabusClasses(): Promise<ClassItem[]> {
 }
 
 export async function fetchBatchOptions(classCode: string): Promise<BatchOptionItem[]> {
+  // Android catches batch-fetch failures and leaves options empty.
+  try {
+    return await fetchBatchOptionsOrThrow(classCode)
+  } catch {
+    return []
+  }
+}
+
+async function fetchBatchOptionsOrThrow(classCode: string): Promise<BatchOptionItem[]> {
   const response = await shikhoApi.graphql<{
     batchOptions?: { options?: BatchOptionItem[] | null } | null
   }>(
@@ -272,7 +282,8 @@ export async function applySyllabusChange(input: {
       // Android retries the next enum candidate only for HTTP 400. The web
       // proxy does not expose upstream status separately, so a GraphQL enum
       // validation message is the only safe retry signal here.
-      if (!/400|enum|study_group|invalid/i.test(lastError.message)) throw lastError
+      const isHttp400 = error instanceof ApiError && error.status === 400
+      if (!isHttp400 && !/400|enum|study_group|invalid/i.test(lastError.message)) throw lastError
     }
   }
   if (!succeeded && lastError) throw lastError

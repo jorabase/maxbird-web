@@ -47,10 +47,31 @@ export interface LibraryClassGroup {
   subjects: LibrarySubject[]
 }
 
+export interface LibraryTtsModel {
+  lang: string
+  name: string
+  url: string
+  version: number
+  sizeMb: number
+}
+
 export interface LibraryIndex {
   updatedAt: string
   r2BaseUrl: string
   classes: LibraryClassGroup[]
+  ttsModels: LibraryTtsModel[]
+}
+
+export type LibraryLanguage = 'bn' | 'en'
+const trText = (language: LibraryLanguage, en: string, bn: string) =>
+  language === 'en' ? en : bn
+
+function javaHashCode(value: string): number {
+  let hash = 0
+  for (let i = 0; i < value.length; i += 1) {
+    hash = (Math.imul(31, hash) + value.charCodeAt(i)) | 0
+  }
+  return hash
 }
 
 type JsonRecord = Record<string, unknown>
@@ -65,16 +86,38 @@ function array(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
 }
 
+// JSONObject optString/optInt/optLong/optBoolean semantics.
+function optString(value: unknown, fallback = ''): string {
+  if (value === null || value === undefined) return fallback
+  if (typeof value === 'object') return JSON.stringify(value)
+  return String(value)
+}
+
 function text(value: unknown, fallback = ''): string {
-  return typeof value === 'string' && value.trim() ? value.trim() : fallback
+  const raw = optString(value, '')
+  return raw.trim() ? raw.trim() : fallback
 }
 
 function number(value: unknown, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+  if (typeof value === 'number') return Math.trunc(value)
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value.trim())
+    if (!Number.isNaN(parsed)) return Math.trunc(parsed)
+  }
+  return fallback
+}
+
+function optBoolean(value: unknown, fallback: boolean): boolean {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'string') {
+    if (value.toLowerCase() === 'true') return true
+    if (value.toLowerCase() === 'false') return false
+  }
+  return fallback
 }
 
 function inactive(value: JsonRecord): boolean {
-  return 'is_active' in value && value.is_active !== true
+  return 'is_active' in value && !optBoolean(value.is_active, true)
 }
 
 function resolveFullUrl(raw: string, baseUrl: string): string {
@@ -82,7 +125,7 @@ function resolveFullUrl(raw: string, baseUrl: string): string {
   if (!trimmed) return ''
   if (/^https?:\/\//i.test(trimmed)) return trimmed
   if (!baseUrl) return trimmed
-  return `${baseUrl.replace(/\/$/, '')}/${trimmed.replace(/^\//, '')}`
+  return `${baseUrl.replace(/\/+$/, '')}/${trimmed.replace(/^\/+/, '')}`
 }
 
 function parseSubjects(
@@ -90,13 +133,14 @@ function parseSubjects(
   classId: string,
   classTitle: string,
   baseUrl: string,
+  language: LibraryLanguage = 'bn',
 ): LibrarySubject[] {
   const subjects: LibrarySubject[] = []
   array(subjectsValue).forEach((subjectValue, subjectIndex) => {
     const subject = record(subjectValue)
     if (!subject || inactive(subject)) return
     const subjectId = text(subject.id, `${classId}_sub_${subjectIndex}`)
-    const subjectTitle = text(subject.title) || text(subject.name, `Subject ${subjectIndex + 1}`)
+    const subjectTitle = text(subject.title) || text(subject.name, trText(language, `Subject ${subjectIndex + 1}`, `সাবজেক্ট ${subjectIndex + 1}`))
     const chapters: LibraryChapter[] = []
 
     array(subject.chapters).forEach((chapterValue, chapterIndex) => {
@@ -108,7 +152,7 @@ function parseSubjects(
         number(chapter.chapter_no, chapterIndex + 1),
       )
       const chapterTitle =
-        text(chapter.title) || text(chapter.name, `Chapter ${chapterNumber}`)
+        text(chapter.title) || text(chapter.name, trText(language, `Chapter ${chapterNumber}`, `অধ্যায় ${chapterNumber}`))
       const files: LibraryHtmlFile[] = []
       const filesValue = chapter.files ?? chapter.lessons
 
@@ -124,7 +168,7 @@ function parseSubjects(
           classTitle,
           subjectTitle,
           chapterTitle,
-          title: text(file.title) || text(file.name, `Lesson ${fileIndex + 1}`),
+          title: text(file.title) || text(file.name, trText(language, `Lesson ${fileIndex + 1}`, `পাঠ ${fileIndex + 1}`)),
           description: text(file.description) || text(file.subtitle),
           fileUrl,
           fileSizeBytes: number(
@@ -164,13 +208,14 @@ function parseSubjects(
 export function parseLibraryIndex(
   rootValue: unknown,
   fallbackBaseUrl: string,
+  language: LibraryLanguage = 'bn',
 ): LibraryIndex {
   const root = record(rootValue) ?? {}
   const baseUrl = (
-    text(root.r2_base_url) ||
-    text(root.base_url) ||
+    optString(root.r2_base_url, '').trim() ||
+    optString(root.base_url, '').trim() ||
     fallbackBaseUrl
-  ).replace(/\/$/, '')
+  ).replace(/\/+$/, '')
   const classes: LibraryClassGroup[] = []
   const classesValue = root.classes ?? root.categories
 
@@ -180,7 +225,7 @@ export function parseLibraryIndex(
       if (!classGroup || inactive(classGroup)) return
       const classId = text(classGroup.id, `class_${classIndex}`)
       const classTitle =
-        text(classGroup.title) || text(classGroup.name, `Class ${classIndex + 1}`)
+        text(classGroup.title) || text(classGroup.name, trText(language, `Class ${classIndex + 1}`, `শ্রেণী ${classIndex + 1}`))
       classes.push({
         id: classId,
         title: classTitle,
@@ -188,7 +233,7 @@ export function parseLibraryIndex(
         badge: text(classGroup.badge),
         colorHex: text(classGroup.color_hex) || text(classGroup.color),
         order: number(classGroup.order, number(classGroup.sort_order, classIndex)),
-        subjects: parseSubjects(classGroup.subjects, classId, classTitle, baseUrl),
+        subjects: parseSubjects(classGroup.subjects, classId, classTitle, baseUrl, language),
       })
     })
   } else if (array(root.subjects).length > 0) {
@@ -200,36 +245,64 @@ export function parseLibraryIndex(
         text(subject.class_title) ||
         text(subject.class_name) ||
         text(subject.class_code) ||
-        'All Books & Textbooks'
+        trText(language, 'All Books & Textbooks', 'সকল বই ও পাঠ্যবই')
       grouped.set(groupTitle, [...(grouped.get(groupTitle) ?? []), subject])
     }
     let groupIndex = 0
     for (const [groupTitle, subjects] of grouped) {
-      const classId = `cls_${groupIndex}_${groupTitle}`
+      const classId = `cls_${groupIndex}_${javaHashCode(groupTitle)}`
       classes.push({
         id: classId,
         title: groupTitle,
-        subtitle: 'Library Collection',
+        subtitle: trText(language, 'Library Collection', 'লাইব্রেরি সংগ্রহ'),
         badge: '',
         colorHex: '',
         order: groupIndex,
-        subjects: parseSubjects(subjects, classId, groupTitle, baseUrl),
+        subjects: parseSubjects(subjects, classId, groupTitle, baseUrl, language),
       })
       groupIndex += 1
     }
   }
 
+  const ttsModels: LibraryTtsModel[] = []
+  const ttsRoot = record(root.tts_models)
+  if (ttsRoot) {
+    for (const rawKey of Object.keys(ttsRoot)) {
+      const langKey = rawKey.trim().toLowerCase()
+      const model = record(ttsRoot[langKey])
+      if (!model) continue
+      const url = resolveFullUrl(optString(model.url, ''), baseUrl)
+      if (!url) continue
+      ttsModels.push({
+        lang: langKey,
+        name: optString(
+          model.name,
+          langKey === 'bn'
+            ? trText(language, 'Bangla Natural Voice', 'বাংলা ন্যাচারাল ভয়েস')
+            : 'English Natural Voice',
+        ).trim(),
+        url,
+        version: number(model.version, 1),
+        sizeMb: Math.max(1, number(model.size_mb, 35)),
+      })
+    }
+  }
+
   return {
-    updatedAt: text(root.updated_at),
+    updatedAt: optString(root.updated_at, '').trim(),
     r2BaseUrl: baseUrl,
     classes: classes.sort((first, second) => first.order - second.order),
+    ttsModels,
   }
 }
 
 const CACHE_KEY = 'maxbird_cached_library_index_json'
 const BASE_KEY = 'maxbird_library_r2_base_url'
 
-export async function fetchLibraryIndex(forceRefresh = false): Promise<{
+export async function fetchLibraryIndex(
+  forceRefresh = false,
+  language: LibraryLanguage = 'bn',
+): Promise<{
   index: LibraryIndex
   offline: boolean
 }> {
@@ -247,7 +320,7 @@ export async function fetchLibraryIndex(forceRefresh = false): Promise<{
     const baseUrl = response.headers.get('X-Library-R2-Base-Url') ?? ''
     localStorage.setItem(CACHE_KEY, JSON.stringify(payload))
     if (baseUrl) localStorage.setItem(BASE_KEY, baseUrl)
-    return { index: parseLibraryIndex(payload, baseUrl), offline: false }
+    return { index: parseLibraryIndex(payload, baseUrl, language), offline: false }
   } catch (error) {
     const cached = localStorage.getItem(CACHE_KEY)
     if (cached) {
@@ -255,6 +328,7 @@ export async function fetchLibraryIndex(forceRefresh = false): Promise<{
         index: parseLibraryIndex(
           JSON.parse(cached) as unknown,
           localStorage.getItem(BASE_KEY) ?? '',
+          language,
         ),
         offline: true,
       }

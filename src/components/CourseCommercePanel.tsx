@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Copy, LockKeyhole, Sparkles, WalletCards, X } from 'lucide-react'
 import {
   courseCommerceDetail,
-  formatTaka,
+  formatTakaBn,
   requestCoursePurchaseAccess,
   startCourseFreeTrial,
   submitCoursePaymentTransaction,
+  trialDurationLabel,
   type CommerceSnapshot,
 } from '../lib/courses'
 import { tr, usePreferences } from '../lib/preferences'
@@ -19,6 +20,7 @@ interface CourseCommercePanelProps {
   studentName: string
   classCode?: string | null
   group?: string | null
+  isFreeCourse?: boolean
   onChanged: () => void
   onClose: () => void
 }
@@ -32,33 +34,60 @@ export default function CourseCommercePanel({
   studentName,
   classCode,
   group,
+  isFreeCourse,
   onChanged,
   onClose,
 }: CourseCommercePanelProps) {
   const { language } = usePreferences()
   const detail = useMemo(
-    () => courseCommerceDetail(snapshot, programId, programTitle),
-    [programTitle, programId, snapshot],
+    () => courseCommerceDetail(snapshot, programId, programTitle, language),
+    [language, programTitle, programId, snapshot],
   )
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const [selectedPlanId, setSelectedPlanId] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState('')
+  const [selectedPlanId, setSelectedPlanId] = useState(
+    () =>
+      detail.plans.find((plan) => plan.planId === detail.activePlanId)
+        ?.planId ??
+      detail.plans[0]?.planId ??
+      '',
+  )
+  // Android selectedMethodOption identity is id+code (duplicate codes do
+  // not collide).
+  const [paymentMethodKey, setPaymentMethodKey] = useState(() =>
+    detail.paymentMethods[0]
+      ? `${detail.paymentMethods[0].id}\u0000${detail.paymentMethods[0].code}`
+      : '',
+  )
   // Android payment sheet: sender defaults to lastSenderMobile, else the
   // account phone.
   const [senderMobile, setSenderMobile] = useState(
     detail.lastSenderMobile || phone || '',
   )
-  const [amount, setAmount] = useState('')
+  const [amount, setAmount] = useState(() => {
+    const initialPlan =
+      detail.plans.find((plan) => plan.planId === detail.activePlanId) ??
+      detail.plans[0]
+    const subsequent =
+      detail.completedInstallments > 0 && detail.dueAmount > 0
+    const suggested = subsequent
+      ? detail.nextInstallmentAmount > 0
+        ? Math.min(detail.nextInstallmentAmount, detail.dueAmount)
+        : detail.dueAmount
+      : (initialPlan?.firstAmount ?? 0)
+    // Android amountInput: initialSuggestedAmount.toLong(), "" when <= 0.
+    return suggested > 0 ? String(Math.trunc(suggested)) : ''
+  })
   const [transactionId, setTransactionId] = useState('')
   const [copied, setCopied] = useState('')
 
   const selectedPlan =
     detail.plans.find((plan) => plan.planId === selectedPlanId) ?? detail.plans[0]
   const selectedMethod =
-    detail.paymentMethods.find((method) => method.code === paymentMethod) ??
-    detail.paymentMethods[0]
+    detail.paymentMethods.find(
+      (method) => `${method.id}\u0000${method.code}` === paymentMethodKey,
+    ) ?? detail.paymentMethods[0]
 
   // Android CoursePurchasePaymentBottomSheet: a subsequent installment is
   // completedInstallments > 0 with a remaining due; the suggested amount is
@@ -72,23 +101,51 @@ export default function CourseCommercePanel({
       : detail.dueAmount
     : (selectedPlan?.firstAmount ?? 0)
 
+  // Android remember(availablePlans, activePlanId) / remember(enabledMethods):
+  // when the plan/method lists themselves change, selection resets to the
+  // active/first plan and first method, and amountInput (remembered on
+  // initialSuggestedAmount) resets to its truncated value. Clearing the
+  // amount field does not refill it.
+  const plansKey = detail.plans.map((plan) => plan.planId).join('\u0000')
+  const methodsKey = detail.paymentMethods
+    .map((method) => `${method.id}\u0000${method.code}`)
+    .join('\u0001')
+  const [seenPlansKey, setSeenPlansKey] = useState(plansKey)
+  const [seenMethodsKey, setSeenMethodsKey] = useState(methodsKey)
+  const [seenSuggested, setSeenSuggested] = useState(suggestedAmount)
   useEffect(() => {
-    if (!selectedPlanId && detail.plans[0]) {
+    if (plansKey !== seenPlansKey) {
+      setSeenPlansKey(plansKey)
       setSelectedPlanId(
         detail.plans.find((plan) => plan.planId === detail.activePlanId)
-          ?.planId ?? detail.plans[0].planId,
+          ?.planId ??
+          detail.plans[0]?.planId ??
+          '',
       )
     }
-    if (!paymentMethod && detail.paymentMethods[0]) {
-      setPaymentMethod(detail.paymentMethods[0].code)
+    if (methodsKey !== seenMethodsKey) {
+      setSeenMethodsKey(methodsKey)
+      setPaymentMethodKey(
+        detail.paymentMethods[0]
+          ? `${detail.paymentMethods[0].id}\u0000${detail.paymentMethods[0].code}`
+          : '',
+      )
     }
-  }, [detail.activePlanId, detail.paymentMethods, detail.plans, paymentMethod, selectedPlanId])
-
+  }, [
+    detail.activePlanId,
+    detail.paymentMethods,
+    detail.plans,
+    methodsKey,
+    plansKey,
+    seenMethodsKey,
+    seenPlansKey,
+  ])
   useEffect(() => {
-    if (!amount && selectedPlan) {
-      setAmount(String(Math.round(suggestedAmount || 0)))
+    if (suggestedAmount !== seenSuggested) {
+      setSeenSuggested(suggestedAmount)
+      setAmount(suggestedAmount > 0 ? String(Math.trunc(suggestedAmount)) : '')
     }
-  }, [amount, selectedPlan, suggestedAmount])
+  }, [seenSuggested, suggestedAmount])
 
   const run = async (action: () => Promise<string>) => {
     setBusy(true)
@@ -141,16 +198,16 @@ export default function CourseCommercePanel({
           <div className="rounded-3xl bg-sky-500/10 p-4">
             <p className="muted text-xs font-extrabold uppercase">{tr(language, 'Total price', 'মোট মূল্য')}</p>
             <p className="font-display mt-1 text-2xl font-extrabold">
-              {detail.totalPrice > 0 ? formatTaka(detail.totalPrice) : '—'}
+              {detail.totalPrice > 0 ? formatTakaBn(detail.totalPrice, language) : '—'}
             </p>
           </div>
           <div className="rounded-3xl bg-emerald-500/10 p-4">
             <p className="muted text-xs font-extrabold uppercase">{tr(language, 'Paid', 'পরিশোধিত')}</p>
-            <p className="font-display mt-1 text-2xl font-extrabold">{formatTaka(detail.paidAmount)}</p>
+            <p className="font-display mt-1 text-2xl font-extrabold">{formatTakaBn(detail.paidAmount, language)}</p>
           </div>
           <div className="rounded-3xl bg-amber-500/10 p-4">
             <p className="muted text-xs font-extrabold uppercase">{tr(language, 'Due', 'বাকি')}</p>
-            <p className="font-display mt-1 text-2xl font-extrabold">{formatTaka(detail.dueAmount)}</p>
+            <p className="font-display mt-1 text-2xl font-extrabold">{formatTakaBn(detail.dueAmount, language)}</p>
           </div>
         </div>
 
@@ -192,6 +249,7 @@ export default function CourseCommercePanel({
                     group,
                     programId,
                     programTitle,
+                    language,
                   }),
                 )
               }
@@ -228,7 +286,7 @@ export default function CourseCommercePanel({
             disabled={busy}
             onClick={() =>
               void run(() =>
-                startCourseFreeTrial({ phone, userId, programId, programTitle }),
+                startCourseFreeTrial({ phone, userId, programId, programTitle, language, isFreeCourse }),
               )
             }
             type="button"
@@ -236,8 +294,8 @@ export default function CourseCommercePanel({
             <Sparkles size={20} />
             {tr(
               language,
-              `Start ${detail.trialDays ? `${detail.trialDays}-day` : `${detail.trialHours}-hour`} free trial`,
-              `${detail.trialDays ? `${detail.trialDays} দিনের` : `${detail.trialHours} ঘণ্টার`} ফ্রি ট্রায়াল শুরু করুন`,
+              `Start ${trialDurationLabel(detail.trialDays, detail.trialHours, language)} Free Trial`,
+              `${trialDurationLabel(detail.trialDays, detail.trialHours, language)} ফ্রি ট্রায়াল শুরু করুন`,
             )}
           </button>
         )}
@@ -254,6 +312,7 @@ export default function CourseCommercePanel({
 
         {canPay && !showPendingInstallmentNotice && (
           <div className="mt-7 space-y-6">
+            {!isSubsequentInstallment && detail.plans.length > 1 && (
             <div>
               <h4 className="font-display text-lg font-extrabold">
                 {tr(language, 'Choose payment plan', 'পেমেন্ট প্ল্যান বেছে নিন')}
@@ -272,26 +331,19 @@ export default function CourseCommercePanel({
                       // Android initialSuggestedAmount: subsequent
                       // installments keep the due-based amount regardless
                       // of the selected plan.
-                      setAmount(
-                        String(
-                          Math.round(
-                            isSubsequentInstallment
-                              ? suggestedAmount
-                              : plan.firstAmount,
-                          ),
-                        ),
-                      )
+                      setAmount(String(Math.trunc(plan.firstAmount)))
                     }}
                     type="button"
                   >
                     <span className="block font-extrabold">{plan.titleBn}</span>
                     <span className="muted text-sm">
-                      {tr(language, 'Pay now', 'এখন পাঠান')}: {formatTaka(plan.firstAmount)}
+                      {tr(language, 'Pay now', 'এখন পাঠান')}: {formatTakaBn(plan.firstAmount, language)}
                     </span>
                   </button>
                 ))}
               </div>
             </div>
+            )}
 
             <div>
               <h4 className="font-display text-lg font-extrabold">
@@ -302,12 +354,13 @@ export default function CourseCommercePanel({
                   {detail.paymentMethods.map((method) => (
                     <button
                       className={`rounded-[1.25rem] border-2 p-4 text-left transition ${
+                        selectedMethod?.id === method.id &&
                         selectedMethod?.code === method.code
                           ? 'border-[#0284C7] bg-sky-500/10'
                           : 'border-slate-500/10'
                       }`}
                       key={method.id}
-                      onClick={() => setPaymentMethod(method.code)}
+                      onClick={() => setPaymentMethodKey(`${method.id}\u0000${method.code}`)}
                       type="button"
                     >
                       <span className="flex items-center gap-2 font-extrabold">
@@ -318,9 +371,6 @@ export default function CourseCommercePanel({
                       <span className="mt-2 block font-display text-lg font-extrabold tracking-wide">
                         {method.accountNumber}
                       </span>
-                      {method.instructionBn && (
-                        <span className="muted mt-1 block text-sm">{method.instructionBn}</span>
-                      )}
                     </button>
                   ))}
                 </div>
@@ -348,7 +398,11 @@ export default function CourseCommercePanel({
                     : tr(language, 'Copy payment number', 'পেমেন্ট নম্বর কপি করুন')}
                 </button>
               )}
-              <p className="muted mt-3 leading-relaxed">{detail.instructionBn}</p>
+              {(selectedMethod?.instructionBn || detail.instructionBn) && (
+                <p className="muted mt-3 leading-relaxed">
+                  {selectedMethod?.instructionBn || detail.instructionBn}
+                </p>
+              )}
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -389,10 +443,60 @@ export default function CourseCommercePanel({
 
             <button
               className="primary-btn w-full disabled:opacity-50"
-              disabled={busy || !selectedPlan || !selectedMethod}
-              onClick={() =>
-                selectedPlan &&
-                selectedMethod &&
+              disabled={busy || !selectedPlan || detail.paymentMethods.length === 0}
+              onClick={() => {
+                // Android sheet validation order: no method, sender phone
+                // length < 10, amount <= 0 (Bengali digits converted,
+                // unparseable = 0), TrxID length < 4.
+                const parsedAmount =
+                  Number(
+                    amount
+                      .replace(/[০-৯]/g, (digit) =>
+                        String('০১২৩৪৫৬৭৮৯'.indexOf(digit)),
+                      )
+                      .trim(),
+                  ) || 0
+                if (!selectedMethod) {
+                  setError(
+                    tr(
+                      language,
+                      "Admin hasn't enabled any payment method yet.",
+                      'অ্যাডমিন এখনো কোনো পেমেন্ট মাধ্যম চালু করেননি।',
+                    ),
+                  )
+                  return
+                }
+                if (senderMobile.trim().length < 10) {
+                  setError(
+                    tr(
+                      language,
+                      'Please enter a valid 11-digit mobile number.',
+                      'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন।',
+                    ),
+                  )
+                  return
+                }
+                if (parsedAmount <= 0) {
+                  setError(
+                    tr(
+                      language,
+                      'Please enter the amount sent.',
+                      'কত টাকা পাঠিয়েছেন তা লিখুন।',
+                    ),
+                  )
+                  return
+                }
+                if (transactionId.trim().length < 4) {
+                  setError(
+                    tr(
+                      language,
+                      'Please enter a valid Transaction ID (TrxID).',
+                      'সঠিক ট্রানজেকশন আইডি (TrxID) লিখুন।',
+                    ),
+                  )
+                  return
+                }
+                if (!selectedPlan) return
                 void run(() =>
                   submitCoursePaymentTransaction({
                     phone,
@@ -401,13 +505,14 @@ export default function CourseCommercePanel({
                     programId,
                     programTitle,
                     paymentMethod: selectedMethod.code,
-                    senderMobile,
-                    amount: Number(amount),
-                    transactionId,
+                    senderMobile: senderMobile.trim(),
+                    amount: parsedAmount,
+                    transactionId: transactionId.trim(),
                     selectedPlan,
+                    language,
                   }),
                 )
-              }
+              }}
               type="button"
             >
               {busy

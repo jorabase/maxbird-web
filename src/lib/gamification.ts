@@ -2,7 +2,7 @@
 // Android gamification is device-local (SharedPreferences maxbird_gamification_prefs)
 // plus Room completed/saved counts. Web keeps the same keys/formulas in
 // browser-local storage, so website activity never changes Android app settings.
-import { db } from './db'
+import { db, getCompletedLessonIds } from './db'
 
 export interface DailyQuestItem {
   id: string
@@ -158,9 +158,10 @@ export function computeGamificationStats(input: {
 }
 
 export async function loadGamificationStats(): Promise<GamificationStats> {
-  const [completedLessonsCount, savedItemsCount] = await Promise.all([
-    db.completedItems.count(),
+  const [completedIds, savedItemsCount] = await Promise.all([
+    getCompletedLessonIds(),
     db.savedItems.count(),
   ])
+  const completedLessonsCount = completedIds.size
   return computeGamificationStats({ completedLessonsCount, savedItemsCount })
 }

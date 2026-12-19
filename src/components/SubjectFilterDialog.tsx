@@ -51,7 +51,7 @@ export default function SubjectFilterDialog({
               </p>
             </div>
           </div>
-          <button aria-label={tr(language, 'Close', 'বন্ধ করুন')} className="ghost-btn !rounded-full !p-2.5" onClick={onDismiss} type="button">
+          <button aria-label={tr(language, 'Close', 'বন্ধ করুন')} className="ghost-btn !rounded-full !p-2.5 disabled:opacity-50" disabled={isSaving} onClick={onDismiss} type="button">
             <X size={19} />
           </button>
         </div>
@@ -71,7 +71,16 @@ export default function SubjectFilterDialog({
           <span className="flex gap-2">
             <button
               className="ghost-btn !px-4 !py-2 text-sm"
-              onClick={() => setDraft(new Set(subjects.map((s) => s.code || s.display_bn || '').filter(Boolean)))}
+              onClick={() =>
+                // Android selectAllSubjects: mapNotNull { it.code } only.
+                setDraft(
+                  new Set(
+                    subjects
+                      .map((subject) => subject.code)
+                      .filter((code): code is string => code !== null),
+                  ),
+                )
+              }
               type="button"
             >
               {tr(language, 'All', 'সবগুলো')}
@@ -90,7 +99,7 @@ export default function SubjectFilterDialog({
         ) : (
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
             {subjects.map((subject) => {
-              const code = subject.code || subject.display_bn || ''
+              const code = subject.code ?? subject.display_bn ?? ''
               const selected = draft.has(code)
               return (
                 <button
@@ -115,7 +124,7 @@ export default function SubjectFilterDialog({
           </div>
         )}
         <div className="mt-7 flex gap-3">
-          <button className="ghost-btn flex-1" onClick={onDismiss} type="button">
+          <button className="ghost-btn flex-1 disabled:opacity-50" disabled={isSaving} onClick={onDismiss} type="button">
             {tr(language, 'Cancel', 'বাতিল')}
           </button>
           <button className="primary-btn flex-1" disabled={isSaving} onClick={() => onSave(draft)} type="button">

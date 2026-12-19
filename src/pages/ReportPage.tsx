@@ -30,6 +30,7 @@ import {
   fetchPerformanceTrend,
   fetchQuarterlyReport,
   prefetchLeaderboard,
+  resolveLeaderboardUserRank,
   searchLeaderboard,
   type LeaderboardUserItem,
 } from '../lib/report'
@@ -40,7 +41,6 @@ import type { CourseProfile } from './CoursesPage'
 const METRICS = [
   { id: 'class_completion', en: 'Class completion', bn: 'ক্লাস সম্পন্ন' },
   { id: 'chapter_exam_score', en: 'Chapter exam score', bn: 'অধ্যায় পরীক্ষার স্কোর' },
-  { id: 'total_score', en: 'Total score', bn: 'মোট স্কোর' },
 ]
 
 function programTitle(program?: EnrolledProgram | null): string {
@@ -147,8 +147,15 @@ export default function ReportPage({
   const trendLabels = trendQuery.data?.x_labels ?? []
   const maxTrend = Math.max(100, ...trendPoints)
   const leaderboardItems = leaderboardQuery.data?.pages.flatMap((page) => page.data ?? []) ?? []
-  const userRank = leaderboardQuery.data?.pages[0]?.user_rank
-  const userMarks = leaderboardQuery.data?.pages[0]?.user_marks
+  const resolvedRank = resolveLeaderboardUserRank(
+    leaderboardItems,
+    leaderboardQuery.data?.pages[0]?.user_rank,
+    leaderboardQuery.data?.pages[0]?.user_marks,
+    userId,
+    profile?.user?.phone,
+  )
+  const userRank = resolvedRank.rank
+  const userMarks = resolvedRank.marks
   // Deep prefetch into Dexie for search (Android backgroundPrefetchLeaderboard),
   // once the first leaderboard page has loaded.
   const leaderboardLoaded = (leaderboardQuery.data?.pages[0]?.data?.length ?? 0) > 0
@@ -278,7 +285,7 @@ export default function ReportPage({
                 value={selectedSubjectId}
               >
                 <option value="ALL">{tr(language, 'All subjects', 'সব বিষয়')}</option>
-                {(subjectsQuery.data?.subjects ?? selectedProgram.subjects ?? []).map((subject) => (
+                {(subjectsQuery.data?.subjects ?? selectedProgram.subjects ?? []).filter((subject) => subject.code !== 'ALL').map((subject) => (
                   <option key={subject.code} value={subject.code}>
                     {subject.display_bn || ('display' in subject ? subject.display : '') || subject.code}
                   </option>
@@ -513,7 +520,7 @@ export default function ReportPage({
           <div className="space-y-3">
             {filteredLeaderboard.map((item, index) => {
               const itemUserId = effectiveLeaderboardUserId(item)
-              const isMe = Boolean(itemUserId && itemUserId === userId)
+              const isMe = Boolean((itemUserId && itemUserId === userId) || (userRank != null && item.rank === userRank))
               const avatar = effectiveLeaderboardAvatar(item)
               return (
                 <article
@@ -559,7 +566,7 @@ export default function ReportPage({
                       {isMe && <span className="ml-2 text-sm text-[#0284C7]">({tr(language, 'You', 'আপনি')})</span>}
                     </p>
                     <p className="muted truncate text-sm">
-                      {[effectiveLeaderboardCollege(item), item.district, item.division].filter(Boolean).join(' • ')}
+                      {[effectiveLeaderboardCollege(item), item.user?.district?.trim() ? item.user.district : item.district, item.user?.division?.trim() ? item.user.division : item.division].filter((value) => value?.trim()).join(' • ')}
                     </p>
                   </div>
                   <div className="text-right">

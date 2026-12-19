@@ -12,8 +12,8 @@ import {
   XCircle,
 } from 'lucide-react'
 import {
-  deduceCorrectOption,
   isExamAnswerCorrect,
+  resolveChapterCorrectOption,
   loadChapterExamInfo,
   loadChapterExamPerformance,
   loadChapterExamSolutions,
@@ -118,21 +118,23 @@ export default function ChapterExamPanel({
     if (infoQuery.data && !loaded) setLoaded(infoQuery.data)
   }, [infoQuery.data, loaded])
 
-  const recordCurrentTime = () => {
+  const recordCurrentTime = (): Record<string, number> => {
     const question = questions[currentIndex]
-    if (!question?.id) return
+    if (!question?.id) return timeSpent
     const elapsed = (Date.now() - questionStartedAt.current) / 1000
-    setTimeSpent((current) => ({
-      ...current,
-      [question.id!]: (current[question.id!] ?? 0) + elapsed,
-    }))
+    const next = {
+      ...timeSpent,
+      [question.id]: (timeSpent[question.id] ?? 0) + elapsed,
+    }
+    setTimeSpent(next)
     questionStartedAt.current = Date.now()
+    return next
   }
 
-  const submit = async () => {
+  const submit = async (remainingOverride?: number) => {
     if (!loaded || submittingRef.current) return
     submittingRef.current = true
-    recordCurrentTime()
+    const nextTimeSpent = recordCurrentTime()
     setStage('submitting')
     setError('')
     try {
@@ -140,8 +142,8 @@ export default function ChapterExamPanel({
         context,
         loaded,
         answers,
-        timeSpent,
-        remainingSeconds,
+        timeSpent: nextTimeSpent,
+        remainingSeconds: remainingOverride ?? remainingSeconds,
       })
       setQuestions(enrichedQuestions)
       const examId = context.lessonId || loaded.sessionId
@@ -162,7 +164,7 @@ export default function ChapterExamPanel({
         loaded,
         questions: enrichedQuestions,
         answers,
-        timeSpent,
+        timeSpent: nextTimeSpent,
       })
       setSummary(performance.summary)
       setPdfUrl(performance.pdfUrl)
@@ -179,21 +181,23 @@ export default function ChapterExamPanel({
     }
   }
 
+  const submitRef = useRef(submit)
+  submitRef.current = submit
   useEffect(() => {
     if (stage !== 'questions') return
     const timer = window.setInterval(() => {
       setRemainingSeconds((current) => {
         if (current <= 1) {
           window.clearInterval(timer)
-          void submit()
+          // Android timer reaches 0 then submitExam (isTimeout=true);
+          // submitRef avoids stale answers/timeSpent from stage entry.
+          void submitRef.current(0)
           return 0
         }
         return current - 1
       })
     }, 1000)
     return () => window.clearInterval(timer)
-    // submit intentionally uses the latest state captured when timer reaches zero.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage])
 
   const startMutation = useMutation({
@@ -265,7 +269,7 @@ export default function ChapterExamPanel({
             {totalQuestions} {tr(language, 'questions', 'প্রশ্ন')}
           </span>
           <span className="rounded-full bg-white/15 px-4 py-2">
-            {Math.max(5, totalQuestions)} {tr(language, 'minutes', 'মিনিট')}
+            {Math.max(1, totalQuestions)} {tr(language, 'minutes', 'মিনিট')}
           </span>
           {info?.subject?.display && (
             <span className="rounded-full bg-white/15 px-4 py-2">{info.subject.display}</span>
@@ -509,7 +513,7 @@ export default function ChapterExamPanel({
             {(() => {
               const solution = solutions[solutionIndex]
               const question = solution.question
-              const correct = question ? deduceCorrectOption(question) : ''
+              const correct = question ? resolveChapterCorrectOption(question, solution.given_ans) : ''
               const given = solution.given_ans ?? ''
               return (
                 <>
@@ -521,8 +525,13 @@ export default function ChapterExamPanel({
                   <div className="mt-5 grid gap-3 md:grid-cols-2">
                     {(question?.mcq_options ?? []).map((option, index) => {
                       const optionNo = option.no || ['A', 'B', 'C', 'D', 'E'][index]
-                      const isCorrect = isExamAnswerCorrect(optionNo, correct)
-                      const isGiven = isExamAnswerCorrect(optionNo, given)
+                      const isCorrect =
+                        isExamAnswerCorrect(optionNo, correct) ||
+                        isExamAnswerCorrect(['ক', 'খ', 'গ', 'ঘ'][index] ?? '', correct)
+                      const isGiven =
+                        Boolean(given.trim()) &&
+                        (isExamAnswerCorrect(optionNo, given) ||
+                          isExamAnswerCorrect(['ক', 'খ', 'গ', 'ঘ'][index] ?? '', given))
                       return (
                         <div
                           className={`rounded-[1.25rem] border-2 p-5 ${

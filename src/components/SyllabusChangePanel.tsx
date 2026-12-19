@@ -44,6 +44,7 @@ export default function SyllabusChangePanel({
   const [selectedClass, setSelectedClass] = useState<ClassItem | null>(null)
   const [selectedGroup, setSelectedGroup] = useState<StudyGroupItem | null>(null)
   const [selectedBatch, setSelectedBatch] = useState<BatchOptionItem | null>(null)
+  const [preferredBatchYear, setPreferredBatchYear] = useState<string | null>(null)
   const [showConfirm, setShowConfirm] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -78,8 +79,16 @@ export default function SyllabusChangePanel({
 
   useEffect(() => {
     if (!batchQuery.data) return
-    setSelectedBatch(pickDefaultBatch(batchQuery.data, effectiveCurrentYear, stored?.batchId))
-  }, [batchQuery.data, effectiveCurrentYear, stored?.batchId])
+    // Android selectClass: previously selected batch year wins, then stored
+    // passing year, then stored batch label.
+    setSelectedBatch(
+      pickDefaultBatch(
+        batchQuery.data,
+        preferredBatchYear || effectiveCurrentYear,
+        stored?.batchId,
+      ),
+    )
+  }, [batchQuery.data, effectiveCurrentYear, preferredBatchYear, stored?.batchId])
 
   const isFormValid = Boolean(
     selectedClass &&
@@ -102,8 +111,20 @@ export default function SyllabusChangePanel({
     ) return false
     if (batchQuery.data?.length && selectedBatch) {
       const selectedYear = extractPassingYear(batchYearString(selectedBatch)) || batchYearString(selectedBatch).trim()
-      const currentYear = effectiveCurrentYear || extractPassingYear(stored?.batchId)
-      if (selectedYear && currentYear && selectedYear.toLowerCase() !== currentYear.toLowerCase()) {
+      const currentYear =
+        effectiveCurrentYear ||
+        extractPassingYear(stored?.batchId) ||
+        currentPassingYear?.trim() ||
+        ''
+      if (selectedYear && currentYear) {
+        if (selectedYear.toLowerCase() !== currentYear.toLowerCase()) return false
+      } else if (
+        selectedBatch.label?.trim() &&
+        stored?.batchId?.trim() &&
+        selectedBatch.label.trim().toLowerCase() !== stored.batchId.trim().toLowerCase()
+      ) {
+        // Android falls back to batch-label comparison when years cannot be
+        // compared.
         return false
       }
     }
@@ -117,6 +138,7 @@ export default function SyllabusChangePanel({
     selectedClass,
     selectedGroup,
     stored?.batchId,
+    currentPassingYear,
   ])
 
   const summary = [
@@ -157,6 +179,7 @@ export default function SyllabusChangePanel({
 
   const selectClass = (item: ClassItem) => {
     if (selectedClass?.code === item.code) return
+    setPreferredBatchYear(batchYearString(selectedBatch).trim() || null)
     const available = availableGroupsForClass(item)
     const preferred = selectedGroup?.code || effectiveCurrentGroup
     setSelectedClass(item)

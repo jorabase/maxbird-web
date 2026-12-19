@@ -71,11 +71,12 @@ export function sortRoutineLessons(lessons: StudentLessonItem[], now = Date.now(
   })
 }
 
-const ROUTINE_FRAGMENT = `access_level hw_type start_time subject_id subject_name title end_time icon id content_id content_type user_activity_state batch_id chapter_id chapter_name
-  live_class { chapter_id chapter_name end_time is_on_going start_time subject_name subject_id id type session_id }
+// Exact Android GetStudentSpecificLessons fragment fields.
+const ROUTINE_FRAGMENT = `access_level hw_type start_time subject_id subject_name title end_time icon id content_id content_type user_activity_state batch_id chapter_id
+  live_class { chapter_id chapter_name end_time is_on_going start_time subject_name subject_id id type }
   model_test { result_publish_time type exam_category }
   topics { id name }
-  color_code phase_id session_id class_type type tag`
+  color_code phase_id`
 
 async function fetchRoutineRange(input: {
   programId: string
@@ -94,7 +95,9 @@ async function fetchRoutineRange(input: {
   }
   if (!phaseId) return []
   const iso = (millis: number) => new Date(millis).toISOString().replace(/\.\d{3}Z$/, 'Z')
-  const response = await shikhoApi.graphql<{
+  let response
+  try {
+    response = await shikhoApi.graphql<{
     studentSpecificLessons?: { data?: StudentLessonItem[] }
   }>(
     'GetStudentSpecificLessons',
@@ -103,16 +106,19 @@ async function fetchRoutineRange(input: {
         data { ${ROUTINE_FRAGMENT} }
       }
     }`,
-    {
-      programId: input.programId,
-      phaseId,
-      startDate: iso(input.startMillis),
-      endDate: iso(input.endMillis),
-    },
-  )
-  if (response.errors?.length) {
-    throw new Error(response.errors.map((e) => e.message).filter(Boolean).join(', '))
+      {
+        programId: input.programId,
+        phaseId,
+        startDate: iso(input.startMillis),
+        endDate: iso(input.endMillis),
+      },
+    )
+  } catch {
+    return []
   }
+  // Android wraps the routine request in runCatching: HTTP/GraphQL failure
+  // yields an empty routine instead of an error state.
+  if (response.errors?.length) return []
   return (response.data?.studentSpecificLessons?.data ?? [])
     .map((lesson) => ({ ...lesson, program_id: lesson.program_id?.trim() ? lesson.program_id : input.programId, phase_id: lesson.phase_id ?? phaseId }))
     .sort((a, b) => (a.start_time ?? '').localeCompare(b.start_time ?? ''))

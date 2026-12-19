@@ -13,7 +13,7 @@ import {
   fetchCqMasterSolutionUrl, fetchCqUploadRelatedInfo, fetchMcqInfoOfModelTest,
   fetchMcqMasterSolutionUrl, fetchMcqResultMinimal, fetchModelTestInfo,
   fetchModelTestMcqFeedback, fetchModelTestPreResult, fetchModelTestResultPublishTime,
-  fetchPreSignedUrlList, fetchSubjectSpecificLessons, finalSubmitCqSession,
+  fetchPreSignedUrlList, fetchSubjectSpecificLessons, finalSubmitCqSession, markModelTestCompletedLocally,
   listRetakeModelTestSessions, modelTestContextFromLesson, parseModelTestDate,
   saveModelTestContext, startCqSessionSubmission, submitCqQuestionAnswer,
   submitModelTestMcq, uploadCqPageToS3,
@@ -173,18 +173,28 @@ export default function ModelTestPanel({
     try {
       const [infoResult, completionResult, attemptsResult] = await Promise.allSettled([
         fetchModelTestInfo(nextContext.modelTestId),
-        checkModelTestCompletionStatus(nextContext.modelTestId, nextContext.lessonId),
+        checkModelTestCompletionStatus(nextContext.modelTestId),
         listRetakeModelTestSessions(nextContext.modelTestId),
       ])
       if (infoResult.status === 'rejected') throw infoResult.reason
       const loadedInfo = infoResult.value
-      const start = loadedInfo.start_time && loadedInfo.start_time.length > 10 ? loadedInfo.start_time : nextContext.startTime ?? loadedInfo.start_time
-      const end = loadedInfo.end_time && loadedInfo.end_time.length > 10 ? loadedInfo.end_time : nextContext.endTime ?? loadedInfo.end_time
+      const start =
+        loadedInfo.start_time?.trim() && loadedInfo.start_time.length > 10
+          ? loadedInfo.start_time
+          : nextContext.startTime?.trim()
+            ? nextContext.startTime
+            : loadedInfo.start_time
+      const end =
+        loadedInfo.end_time?.trim() && loadedInfo.end_time.length > 10
+          ? loadedInfo.end_time
+          : nextContext.endTime?.trim()
+            ? nextContext.endTime
+            : loadedInfo.end_time
       const effectivelyCompleted =
         (completionResult.status === 'fulfilled' && completionResult.value) ||
         loadedInfo.is_completed === true ||
         ['COMPLETED', 'ATTENDED'].includes(nextContext.userActivityState?.toUpperCase() ?? '')
-      setInfo({ ...loadedInfo, start_time: start, end_time: end, is_completed: effectivelyCompleted, user_activity_state: effectivelyCompleted ? 'COMPLETED' : loadedInfo.user_activity_state ?? nextContext.userActivityState })
+      setInfo({ ...loadedInfo, start_time: start, end_time: end, is_completed: effectivelyCompleted, user_activity_state: effectivelyCompleted ? 'COMPLETED' : loadedInfo.user_activity_state?.trim() ? loadedInfo.user_activity_state : nextContext.userActivityState })
       setCompleted(effectivelyCompleted)
       setAttempts(attemptsResult.status === 'fulfilled' ? attemptsResult.value : [])
       const mcqStageId = loadedInfo.stages?.find((item) => item.type?.toUpperCase() === 'MCQ')?.id
@@ -232,7 +242,7 @@ export default function ModelTestPanel({
 
   const hasCq = Boolean(
     info?.stages?.some((item) => item.type?.toUpperCase() === 'CQ') ||
-    (info?.cq_count ?? 0) > 0 || context?.cqSessionId,
+    (info?.cq_count ?? 0) > 0,
   )
 
   const startExam = async (isPractice: boolean) => {
@@ -292,7 +302,8 @@ export default function ModelTestPanel({
       sessionStorage.removeItem(`maxbird_model_test_index_${context.mcqSessionId}`)
       const minimal = await fetchMcqResultMinimal(context.mcqSessionId).catch(() => null)
       setScore(minimal)
-      if (!context.isPractice) setCompleted(true)
+      markModelTestCompletedLocally(context.modelTestId)
+      setCompleted(true)
       setScorePopup(true)
     } catch (submitError) {
       finalSubmittedRef.current = false
@@ -407,6 +418,7 @@ export default function ModelTestPanel({
     setSubmitting(true); setError(''); setFinalDialog(false)
     try {
       await finalSubmitCqSession(context.cqSessionId, isTimeout)
+      markModelTestCompletedLocally(context.modelTestId)
       setCompleted(true)
       await loadResult()
     } catch (submitError) {

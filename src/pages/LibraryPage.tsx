@@ -78,6 +78,89 @@ function toBengaliDigits(value: number | string): string {
   return String(value).replace(/\d/g, (digit) => '০১২৩৪৫৬৭৮৯'[Number(digit)])
 }
 
+function localizedDigits(value: number | string, language: 'bn' | 'en'): string {
+  return language === 'bn' ? toBengaliDigits(value) : String(value)
+}
+
+// OfflineBookTtsManager.splitByLanguageAndSentences (maxChunkChars 420):
+// Bangla/English word runs, short English runs (<=5 words) merge into
+// Bangla, long runs split at sentence punctuation.
+function splitByLanguageAndSentences(
+  rawText: string,
+  maxChunkChars = 420,
+): Array<{ text: string; lang: 'bn' | 'en' }> {
+  const cleaned = rawText
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return []
+  const hasBangla = /[\u0980-\u09FF]/.test(cleaned)
+  const subSplit = (text: string, lang: 'bn' | 'en') => {
+    if (text.length <= maxChunkChars) return [{ text, lang }]
+    const sentences = text.match(/[^।?!.;]+[।?!.;]?/g) ?? [text]
+    const chunks: Array<{ text: string; lang: 'bn' | 'en' }> = []
+    let current = ''
+    for (const sentence of sentences) {
+      if (sentence.length > maxChunkChars) {
+        if (current.trim()) chunks.push({ text: current.trim(), lang })
+        current = ''
+        for (let i = 0; i < sentence.length; i += maxChunkChars) {
+          chunks.push({ text: sentence.slice(i, i + maxChunkChars).trim(), lang })
+        }
+      } else if ((current + sentence).length > maxChunkChars) {
+        if (current.trim()) chunks.push({ text: current.trim(), lang })
+        current = sentence
+      } else {
+        current += sentence
+      }
+    }
+    if (current.trim()) chunks.push({ text: current.trim(), lang })
+    return chunks.filter((chunk) => chunk.text)
+  }
+  if (!hasBangla) return subSplit(cleaned, 'en')
+  type Run = { words: string[]; lang: 'bn' | 'en' }
+  const runs: Run[] = []
+  let currentLang: 'bn' | 'en' = 'bn'
+  for (const word of cleaned.split(' ')) {
+    const lang: 'bn' | 'en' = /[\u0980-\u09FF]/.test(word)
+      ? 'bn'
+      : /[A-Za-z]/.test(word)
+        ? 'en'
+        : currentLang
+    currentLang = lang
+    const last = runs[runs.length - 1]
+    if (last && last.lang === lang) last.words.push(word)
+    else runs.push({ words: [word], lang })
+  }
+  const merged: Run[] = []
+  for (const run of runs) {
+    const englishWords = run.words.filter((word) => /[A-Za-z]/.test(word)).length
+    const effective =
+      run.lang === 'en' && englishWords <= 5 ? ('bn' as const) : run.lang
+    const last = merged[merged.length - 1]
+    if (last && last.lang === effective) last.words.push(...run.words)
+    else merged.push({ words: [...run.words], lang: effective })
+  }
+  return merged.flatMap((run) => subSplit(run.words.join(' '), run.lang))
+}
+
+// OfflineBookTtsManager voice scoring.
+function voiceScore(voice: SpeechSynthesisVoice, lang: 'bn' | 'en'): number {
+  const voiceLang = voice.lang.toLowerCase()
+  if (!voiceLang.startsWith(lang)) return -Infinity
+  let score = 0
+  if (voice.localService) score += 500
+  else score -= 200
+  if (lang === 'bn' && voiceLang === 'bn-bd') score += 120
+  if (lang === 'bn' && voiceLang === 'bn-in') score += 60
+  if (lang === 'en' && voiceLang === 'en-us') score += 120
+  const name = voice.name.toLowerCase()
+  if (name.includes('-local')) score += 80
+  if (name.includes('ban') || name.includes('baf')) score += 45
+  if (name.includes('network')) score -= 180
+  return score
+}
+
 /** Same identity source as the lesson-player watermark (App profile cache),
  *  falling back to the device-access saved name. Never a dummy name. */
 function useWatermark(): string {
@@ -131,24 +214,12 @@ function Reader({
   const [isSaved, setIsSaved] = useState(false)
   const [saveMessage, setSaveMessage] = useState('')
   const [showSlideViewer, setShowSlideViewer] = useState(false)
-  const [theme, setTheme] = useState<ReaderThemeMode>(() => {
-    const saved = localStorage.getItem('maxbird_library_reader_theme')
-    return READER_THEMES.some((entry) => entry.id === saved)
-      ? (saved as ReaderThemeMode)
-      : 'ORIGINAL'
-  })
-  const [textZoom, setTextZoom] = useState(() => {
-    const saved = Number(localStorage.getItem('maxbird_library_text_zoom') ?? 100)
-    return Number.isFinite(saved) ? Math.min(Math.max(saved, 75), 175) : 100
-  })
-  const [speechRate, setSpeechRate] = useState(() => {
-    const saved = Number(localStorage.getItem('maxbird_library_tts_rate') ?? 1)
-    return Number.isFinite(saved) && saved > 0 ? Math.min(Math.max(saved, 0.6), 2) : 1
-  })
+  // Android reader theme/zoom are remember-only (not persisted).
+  const [theme, setTheme] = useState<ReaderThemeMode>('ORIGINAL')
+  const [textZoom, setTextZoom] = useState(100)
+  const [speechRate, setSpeechRate] = useState(1)
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
-  const [voiceUri, setVoiceUri] = useState(
-    () => localStorage.getItem('maxbird_library_tts_voice') ?? '',
-  )
+  const [voiceUri, setVoiceUri] = useState('')
   const [speaking, setSpeaking] = useState(false)
   const [paused, setPaused] = useState(false)
   const [paragraphIndex, setParagraphIndex] = useState(-1)
@@ -185,14 +256,6 @@ function Reader({
   }, [bookmarkId])
 
   useEffect(() => {
-    localStorage.setItem('maxbird_library_reader_theme', theme)
-    localStorage.setItem('maxbird_library_text_zoom', String(textZoom))
-    localStorage.setItem('maxbird_library_tts_rate', String(speechRate))
-    if (voiceUri) localStorage.setItem('maxbird_library_tts_voice', voiceUri)
-    else localStorage.removeItem('maxbird_library_tts_voice')
-  }, [speechRate, textZoom, theme, voiceUri])
-
-  useEffect(() => {
     if (!('speechSynthesis' in window)) return
     const loadVoices = () => setVoices(window.speechSynthesis.getVoices())
     loadVoices()
@@ -215,6 +278,25 @@ function Reader({
   }, [])
 
   useEffect(() => stopSpeech, [stopSpeech])
+
+  // Save scroll ratio on dispose (Android reader onDispose).
+  useEffect(
+    () => () => {
+      const frame = frameRef.current
+      const doc = frame?.contentDocument
+      if (!frame || !doc) return
+      const maxScroll = Math.max(
+        1,
+        doc.documentElement.scrollHeight - frame.clientHeight,
+      )
+      const ratio = Math.min(
+        1,
+        Math.max(0, (frame.contentWindow?.scrollY ?? 0) / maxScroll),
+      )
+      localStorage.setItem(`html_scroll_pos_${file.id}`, String(ratio))
+    },
+    [file.id],
+  )
 
   const applyReaderStyle = useCallback(() => {
     const doc = frameRef.current?.contentDocument
@@ -239,10 +321,10 @@ function Reader({
       const available = window.speechSynthesis.getVoices()
       const selected = available.find((voice) => voice.voiceURI === voiceUriRef.current)
       if (selected && selected.lang.toLowerCase().startsWith(lang)) return selected
-      return (
-        available.find((voice) => voice.lang.toLowerCase() === (lang === 'bn' ? 'bn-bd' : 'en-us')) ??
-        available.find((voice) => voice.lang.toLowerCase().startsWith(lang))
-      )
+      return available
+        .map((voice) => ({ voice, score: voiceScore(voice, lang) }))
+        .filter((entry) => entry.score > -Infinity)
+        .sort((a, b) => b.score - a.score)[0]?.voice
     },
     [],
   )
@@ -278,17 +360,17 @@ function Reader({
         return
       }
       const text = paragraphs[index]
-      const lang = /[\u0980-\u09FF]/.test(text) ? 'bn' : 'en'
-      setReadingLanguage(lang)
+      const segments = splitByLanguageAndSentences(text)
+      setReadingLanguage(segments[0]?.lang ?? 'bn')
       setParagraphIndex(index)
       highlightParagraph(index)
-      // Chunk long paragraphs; some browsers cut off long utterances.
-      const chunks = text.match(/.{1,220}(?:\s|$)/g) ?? [text]
+      const chunks = segments.length ? segments : [{ text, lang: 'bn' as const }]
       chunks.forEach((chunk, chunkIndex) => {
-        const utterance = new SpeechSynthesisUtterance(chunk.trim())
-        utterance.lang = lang === 'bn' ? 'bn-BD' : 'en-US'
+        const utterance = new SpeechSynthesisUtterance(chunk.text.trim())
+        utterance.lang = chunk.lang === 'bn' ? 'bn-BD' : 'en-US'
         utterance.rate = Math.min(Math.max(rateRef.current, 0.6), 2)
-        const voice = pickVoice(lang)
+        utterance.pitch = 0.98
+        const voice = pickVoice(chunk.lang)
         if (voice) utterance.voice = voice
         if (chunkIndex === chunks.length - 1) {
           utterance.onend = () => speakParagraphAt(index + 1, generation)
@@ -365,7 +447,12 @@ function Reader({
     window.speechSynthesis.cancel()
     setSpeaking(true)
     setPaused(false)
-    speakParagraphAt(0, generationRef.current)
+    speakParagraphAt(
+      paragraphIndex >= 0 && paragraphIndex < paragraphs.length
+        ? paragraphIndex
+        : 0,
+      generationRef.current,
+    )
   }
 
   const cycleSpeechRate = () => {
@@ -386,14 +473,18 @@ function Reader({
 
   const testVoice = (lang: 'bn' | 'en') => {
     if (!('speechSynthesis' in window)) return
-    stopSpeech()
+    if (window.speechSynthesis.speaking) {
+      stopSpeech()
+      return
+    }
     const utterance = new SpeechSynthesisUtterance(
       lang === 'bn'
         ? 'স্বাগতম! এটি আপনার অফলাইন বাংলা ভয়েস রিডার।'
         : 'Welcome! This is your offline English voice reader.',
     )
     utterance.lang = lang === 'bn' ? 'bn-BD' : 'en-US'
-    utterance.rate = speechRate
+    utterance.rate = Math.min(Math.max(speechRate, 0.6), 2)
+    utterance.pitch = 0.98
     const voice = pickVoice(lang)
     if (voice) utterance.voice = voice
     window.speechSynthesis.speak(utterance)
@@ -564,7 +655,7 @@ function Reader({
                 onClick={cycleSpeechRate}
                 type="button"
               >
-                {speechRate}x
+                {`${Number(speechRate.toPrecision(2))}x`}
               </button>
               <button className="ghost-btn !px-4 !py-2 text-sm" onClick={() => testVoice('bn')} type="button">
                 {tr(language, 'Test Bangla voice', 'বাংলা ভয়েস টেস্ট')}
@@ -572,6 +663,36 @@ function Reader({
               <button className="ghost-btn !px-4 !py-2 text-sm" onClick={() => testVoice('en')} type="button">
                 {tr(language, 'Test English voice', 'ইংরেজি ভয়েস টেস্ট')}
               </button>
+              {speaking && (
+                <>
+                  <button
+                    className="ghost-btn !px-3 !py-2 text-sm disabled:opacity-40"
+                    disabled={paragraphIndex <= 0}
+                    onClick={() => {
+                      generationRef.current += 1
+                      window.speechSynthesis.cancel()
+                      setPaused(false)
+                      speakParagraphAt(paragraphIndex - 1, generationRef.current)
+                    }}
+                    type="button"
+                  >
+                    {tr(language, 'Previous', 'আগেরটি')}
+                  </button>
+                  <button
+                    className="ghost-btn !px-3 !py-2 text-sm disabled:opacity-40"
+                    disabled={paragraphIndex >= paragraphCount - 1}
+                    onClick={() => {
+                      generationRef.current += 1
+                      window.speechSynthesis.cancel()
+                      setPaused(false)
+                      speakParagraphAt(paragraphIndex + 1, generationRef.current)
+                    }}
+                    type="button"
+                  >
+                    {tr(language, 'Next', 'পরেরটি')}
+                  </button>
+                </>
+              )}
               {speaking && paragraphIndex >= 0 && (
                 <span className="text-sm font-extrabold text-emerald-500">
                   {paused
@@ -614,10 +735,57 @@ function Reader({
               const doc = frame?.contentDocument
               if (!frame || !doc) return
               applyReaderStyle()
+              // window.AndroidApp bridge (LibraryHtmlReaderScreen).
+              const frameWindow = frame.contentWindow as unknown as Record<
+                string,
+                unknown
+              > | null
+              if (frameWindow) {
+                frameWindow.AndroidApp = {
+                  speak: (text: string, rate?: number) => {
+                    if (!('speechSynthesis' in window)) return
+                    generationRef.current += 1
+                    const generation = generationRef.current
+                    window.speechSynthesis.cancel()
+                    const segments = splitByLanguageAndSentences(String(text ?? ''))
+                    if (!segments.length) {
+                      const done = frameWindow.onAndroidTtsDone
+                      if (typeof done === 'function') (done as () => void)()
+                      return
+                    }
+                    const effectiveRate =
+                      rate == null || Number.isNaN(rate) || rate <= 0
+                        ? 1
+                        : Math.min(Math.max(rate, 0.6), 2)
+                    segments.forEach((segment, segmentIndex) => {
+                      const utterance = new SpeechSynthesisUtterance(segment.text)
+                      utterance.lang = segment.lang === 'bn' ? 'bn-BD' : 'en-US'
+                      utterance.rate = effectiveRate
+                      utterance.pitch = 0.98
+                      const voice = pickVoice(segment.lang)
+                      if (voice) utterance.voice = voice
+                      if (segmentIndex === segments.length - 1) {
+                        utterance.onend = () => {
+                          if (generation !== generationRef.current) return
+                          const done = frameWindow.onAndroidTtsDone
+                          if (typeof done === 'function') (done as () => void)()
+                        }
+                      }
+                      window.speechSynthesis.speak(utterance)
+                    })
+                  },
+                  stop: () => stopSpeech(),
+                  pause: () => window.speechSynthesis?.pause(),
+                  resume: () => window.speechSynthesis?.resume(),
+                  isSpeaking: () => Boolean(window.speechSynthesis?.speaking),
+                }
+              }
               const saved = Number(localStorage.getItem(`html_scroll_pos_${file.id}`) ?? 0)
               if (saved > 0.02) {
-                const maxScroll = Math.max(0, doc.documentElement.scrollHeight - frame.clientHeight)
-                frame.contentWindow?.scrollTo(0, maxScroll * Math.min(1, Math.max(0, saved)))
+                window.setTimeout(() => {
+                  const maxScroll = Math.max(0, doc.documentElement.scrollHeight - frame.clientHeight)
+                  frame.contentWindow?.scrollTo(0, maxScroll * Math.min(1, Math.max(0, saved)))
+                }, 250)
               }
               frame.contentWindow?.addEventListener('scroll', () => {
                 const currentMax = Math.max(
@@ -631,7 +799,7 @@ function Reader({
               })
             }}
             ref={frameRef}
-            sandbox="allow-same-origin"
+            sandbox="allow-same-origin allow-scripts"
             srcDoc={readerHtml}
             title={file.title}
           />
@@ -667,6 +835,7 @@ function Reader({
 
 export default function LibraryPage() {
   const { language } = usePreferences()
+  const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
   const [selectedClass, setSelectedClass] = useState<LibraryClassGroup | null>(null)
   const [selectedSubject, setSelectedSubject] = useState<LibrarySubject | null>(null)
@@ -698,8 +867,8 @@ export default function LibraryPage() {
     return () => window.removeEventListener(SAVED_OPEN_EVENT, onSavedOpen)
   }, [])
   const libraryQuery = useQuery({
-    queryKey: ['library-index'],
-    queryFn: () => fetchLibraryIndex(false),
+    queryKey: ['library-index', language],
+    queryFn: () => fetchLibraryIndex(false, language),
   })
 
   const allFiles = useMemo(
@@ -715,10 +884,9 @@ export default function LibraryPage() {
     const query = search.trim().toLowerCase()
     if (!query) return []
     return allFiles.filter((file) =>
-      [file.title, file.description, file.classTitle, file.subjectTitle, file.chapterTitle]
-        .join(' ')
-        .toLowerCase()
-        .includes(query),
+      [file.title, file.chapterTitle, file.subjectTitle, file.classTitle, file.description].some(
+        (field) => field.toLowerCase().includes(query),
+      ),
     )
   }, [allFiles, search])
 
@@ -742,7 +910,7 @@ export default function LibraryPage() {
           <div>
             <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-bold">
               <Library size={17} />
-              {allFiles.length} {tr(language, 'books and lessons', 'বই ও পাঠ')}
+              {localizedDigits(allFiles.length, language)} {tr(language, 'books and lessons', 'বই ও পাঠ')}
             </div>
             <h2 className="font-display text-4xl font-extrabold">
               {tr(language, 'MaxBird Library', 'MaxBird লাইব্রেরি')}
@@ -762,7 +930,11 @@ export default function LibraryPage() {
           </div>
           <button
             className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-3 font-extrabold text-[#0369A1] shadow-lg transition hover:-translate-y-0.5"
-            onClick={() => void libraryQuery.refetch()}
+            onClick={() =>
+              void fetchLibraryIndex(true, language).then((result) =>
+                queryClient.setQueryData(['library-index', language], result),
+              )
+            }
             type="button"
           >
             <RefreshCw className={libraryQuery.isFetching ? 'animate-spin' : ''} size={18} />
@@ -839,7 +1011,7 @@ export default function LibraryPage() {
               <button
                 className="surface group overflow-hidden rounded-[2rem] text-left shadow-sm transition hover:-translate-y-1 hover:shadow-2xl"
                 key={classGroup.id}
-                onClick={() => setSelectedClass(classGroup)}
+                onClick={() => { setSelectedClass(classGroup); setSelectedSubject(null); setSelectedChapter(null); setSearch('') }}
                 type="button"
               >
                 <div
@@ -880,7 +1052,7 @@ export default function LibraryPage() {
               <button
                 className="surface group overflow-hidden rounded-[2rem] text-left shadow-sm transition hover:-translate-y-1 hover:shadow-2xl"
                 key={subject.id}
-                onClick={() => setSelectedSubject(subject)}
+                onClick={() => { setSelectedSubject(subject); setSelectedChapter(null); setSearch('') }}
                 type="button"
               >
                 {subject.coverUrl ? (
@@ -919,11 +1091,11 @@ export default function LibraryPage() {
               <button
                 className="surface flex w-full items-center gap-4 rounded-[1.5rem] p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl"
                 key={chapter.id}
-                onClick={() => setSelectedChapter(chapter)}
+                onClick={() => { setSelectedChapter(chapter); setSearch('') }}
                 type="button"
               >
                 <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sky-500/12 font-display font-extrabold text-[#0284C7]">
-                  {chapter.chapterNumber}
+                  {localizedDigits(chapter.chapterNumber, language)}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block font-extrabold">{chapter.title}</span>
@@ -958,10 +1130,12 @@ export default function LibraryPage() {
                   <span className="block font-extrabold">{file.title}</span>
                   {file.description && <span className="muted mt-1 block text-sm">{file.description}</span>}
                   <span className="muted mt-2 block text-xs font-bold">
-                    {isPdf(file) ? 'PDF' : 'HTML'}
                     {file.fileSizeBytes > 0
-                      ? ` • ${(file.fileSizeBytes / 1024 / 1024).toFixed(2)} MB`
-                      : ''}
+                      ? `${localizedDigits(
+                          (file.fileSizeBytes / 1024 / 1024).toFixed(2),
+                          language,
+                        )} MB`
+                      : tr(language, 'Book', 'HTML বই')}
                   </span>
                 </span>
                 <ChevronRight className="shrink-0" />

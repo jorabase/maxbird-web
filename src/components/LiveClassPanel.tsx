@@ -28,7 +28,6 @@ import {
 } from 'lucide-react'
 import {
   fetchHmsToken,
-  hasUserVoted,
   isPollEnded,
   isPollLive,
   joinLiveRoom,
@@ -81,21 +80,6 @@ const QUICK_CHIPS = {
   ],
 }
 
-function teacherDisplayName(
-  academic: AcademicProgramLiveClassItem | null,
-  lesson: StudentLessonItem,
-  socketTeacherName: string,
-): string {
-  const teacher =
-    academic?.teacher ?? academic?.instructor ?? lesson.live_class?.teacher ?? lesson.live_class?.instructor
-  return (
-    socketTeacherName ||
-    teacher?.name ||
-    [teacher?.first_name, teacher?.last_name].filter(Boolean).join(' ') ||
-    ''
-  )
-}
-
 export default function LiveClassPanel({
   lesson,
   studentName,
@@ -114,18 +98,20 @@ export default function LiveClassPanel({
   const [joining, setJoining] = useState(false)
   const [hasJoined, setHasJoined] = useState(false)
   const [socketState, setSocketState] = useState<LiveSocketState | null>(null)
-  const [ownMessages, setOwnMessages] = useState<LiveChatMessage[]>([])
+  const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([])
   const [chatInput, setChatInput] = useState('')
   const [selectedRole, setSelectedRole] = useState<LiveChatTargetRole>('teacher')
   const [toast, setToast] = useState('')
   const [activeSlide, setActiveSlide] = useState<LessonAttachmentItem | null>(null)
   const [selectedPollId, setSelectedPollId] = useState<string | null>(null)
   const [showPreviousPolls, setShowPreviousPolls] = useState(false)
-  const [dismissedPollId, setDismissedPollId] = useState('')
+  const [retryNonce, setRetryNonce] = useState(0)
   const socketRef = useRef<LiveClassSocket | null>(null)
   const fallbackTimerRef = useRef<number | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const loadAttemptRef = useRef(0)
+  const seenSocketMessageIdsRef = useRef<Set<string>>(new Set())
+  const autoOpenedPollKeyRef = useRef('')
 
   const showToast = (message: string) => {
     setToast(message)
@@ -134,58 +120,67 @@ export default function LiveClassPanel({
   }
 
   const effectiveName = studentName.trim() || tr(language, 'Student', 'শিক্ষার্থী')
+  // Android effectiveLessonTitle = serverRoomTitle.ifBlank { lessonTitle };
+  // the academic GraphQL title is not part of the precedence.
   const title =
-    socketState?.roomTitle || academic?.title || lesson.title || tr(language, 'Live Class', 'লাইভ ক্লাস')
-  const subjectName =
-    academic?.subject?.display_bn ||
-    academic?.subject?.display ||
-    lesson.subject_name ||
-    lesson.live_class?.subject_name ||
-    tr(language, 'Subject', 'বিষয়')
-  const teacherName = teacherDisplayName(academic, lesson, socketState?.teacherName ?? '')
+    (socketState?.roomTitle.trim() ? socketState.roomTitle : '') ||
+    lesson.title ||
+    tr(language, 'Live Class', 'লাইভ ক্লাস')
+  const subjectName = lesson.subject_name?.trim()
+    ? lesson.subject_name
+    : tr(language, 'Subject', 'বিষয়')
+  // Room-discovered teacher only; academic/lesson teacher is not displayed
+  // in the Android student page preview/header.
+  const teacherName = socketState?.teacherName ?? ''
   const viewerCount = socketState?.viewerCount ?? 0
 
   const attachments = useMemo<LessonAttachmentItem[]>(() => {
+    // Android slides come only from academic study_materials: trimmed
+    // file_url, blank/"null" skipped, slide_<n> / Lecture Note <n> fallbacks,
+    // distinct by URL.
     const items: LessonAttachmentItem[] = []
-    for (const material of academic?.study_materials ?? []) {
-      if (material.file_url?.trim()) {
-        items.push({
-          id: material.id,
-          title: material.name || tr(language, 'Lecture Slide (PDF)', 'লেকচার স্লাইড (PDF)'),
-          url: material.file_url,
-          file_type: 'pdf',
-        })
-      }
-    }
-    items.push(
-      ...(lesson.live_class?.attachments ?? []),
-      ...(lesson.live_class?.attachment_list ?? []),
-      ...(lesson.attachments ?? []),
-    )
-    const directSlide = lesson.live_class?.slide_url || lesson.slide_url
-    if (directSlide && !items.some((item) => attachmentUrl(item) === directSlide)) {
-      items.unshift({
-        title: tr(language, 'Lecture Slide (PDF)', 'লেকচার স্লাইড (PDF)'),
-        url: directSlide,
+    const seenUrls = new Set<string>()
+    ;(academic?.study_materials ?? []).forEach((material, index) => {
+      const url = material.file_url?.trim() ?? ''
+      if (!url || url === 'null' || seenUrls.has(url)) return
+      seenUrls.add(url)
+      items.push({
+        id: material.id?.trim() ? material.id : `slide_${index + 1}`,
+        title: material.name?.trim()
+          ? material.name
+          : tr(language, `Lecture Note ${index + 1}`, `লেকচার নোট ${index + 1}`),
+        url,
         file_type: 'pdf',
       })
-    }
-    return items.filter((item, index, values) => {
-      const url = attachmentUrl(item)
-      return Boolean(url) && values.findIndex((candidate) => attachmentUrl(candidate) === url) === index
     })
-  }, [academic, language, lesson])
+    return items
+  }, [academic, language])
 
   useEffect(() => {
     const attempt = ++loadAttemptRef.current
     let cancelled = false
+    socketRef.current?.disconnect()
+    socketRef.current = null
+    setSocketState(null)
     setUiState({ kind: 'Loading' })
+    setAcademic(null)
+    setRoomId('')
+    setCachedToken('')
+    setFallbackUrls([])
+    setIsLiveOnGoing(true)
+    setJoining(false)
     setHasJoined(false)
-    setOwnMessages([])
+    setChatMessages([])
+    seenSocketMessageIdsRef.current.clear()
+    setChatInput('')
+    setSelectedRole('teacher')
+    setActiveSlide(null)
     setSelectedPollId(null)
+    setShowPreviousPolls(false)
+    autoOpenedPollKeyRef.current = ''
 
     const load = async () => {
-      const candidateIds = [...new Set([classId, lessonId].filter(Boolean))]
+      const candidateIds = [...new Set([classId, lessonId].filter((id) => id.trim()))]
       const academicPromise = (async () => {
         for (const candidateId of candidateIds) {
           const details = await fetchLiveClassDetails(candidateId)
@@ -203,19 +198,17 @@ export default function LiveClassPanel({
       const [academicInfo, roomResult] = await Promise.all([academicPromise, roomPromise])
       if (cancelled || attempt !== loadAttemptRef.current) return
       setAcademic(academicInfo)
-      if (academicInfo) setIsLiveOnGoing(academicInfo.on_going === true)
+      setIsLiveOnGoing(academicInfo ? academicInfo.on_going === true : true)
 
+      // Android candidateUrls: academic playbackUrl (+ its candidate list,
+      // which is the same playbackUrl) then the lesson candidates; values
+      // are kept untrimmed, filtered isNotBlank && != "null" (exact case).
       const discovered = [
         academicInfo?.playback_url,
-        academicInfo?.recording_url,
-        academicInfo?.stream_url,
-        academicInfo?.video_url,
-        academicInfo?.url,
-        academicInfo?.hls_url,
         ...lessonCandidateStreamUrlsExact(lesson),
-      ]
-        .map((url) => url?.trim())
-        .filter((url): url is string => Boolean(url) && url!.toLowerCase() !== 'null')
+      ].filter(
+        (url): url is string => Boolean(url?.trim()) && url !== 'null',
+      )
       const cleanDiscovered = [...new Set(discovered)]
       setFallbackUrls(cleanDiscovered)
       setRoomId(roomResult.roomId)
@@ -254,7 +247,7 @@ export default function LiveClassPanel({
     }
     // language intentionally excluded: reloading would re-join the room.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [classId, lesson, lessonId])
+  }, [classId, lesson, lessonId, retryNonce])
 
   useEffect(
     () => () => {
@@ -267,12 +260,39 @@ export default function LiveClassPanel({
   )
 
   useEffect(() => {
+    socketRef.current?.setCanViewProfiles(canViewProfiles)
+    if (!canViewProfiles) {
+      setSelectedRole('teacher')
+      setChatMessages((messages) =>
+        messages.filter((message) => message.isMine || message.isTeacher),
+      )
+    }
+  }, [canViewProfiles])
+
+  // Android keeps one arrival-ordered chat list: incoming history appends
+  // (existing ids are skipped, not replaced) and own messages append at send
+  // time, so a teacher reply never jumps ahead of an earlier own message.
+  useEffect(() => {
+    const incoming = socketState?.messages ?? []
+    const fresh = incoming.filter((message) => !seenSocketMessageIdsRef.current.has(message.id))
+    if (!fresh.length) return
+    fresh.forEach((message) => seenSocketMessageIdsRef.current.add(message.id))
+    setChatMessages((previous) => [
+      ...previous,
+      ...fresh.filter((message) => !previous.some((item) => item.id === message.id)),
+    ])
+  }, [socketState?.messages])
+
+  useEffect(() => {
     if (!hasJoined) return
     if (socketState?.masterUrl) {
       setUiState({ kind: 'Playing' })
     } else if (uiState.kind === 'Loading' && socketState?.error) {
-      if (fallbackUrls.length) {
-        socketRef.current?.setMasterUrl(fallbackUrls[0])
+      const fallbackUrl =
+        socketRef.current?.getState().candidateUrls.find((url) => url.trim()) ??
+        fallbackUrls[0]
+      if (fallbackUrl) {
+        socketRef.current?.setMasterUrl(fallbackUrl)
         setUiState({ kind: 'Playing' })
       } else {
         setUiState({
@@ -289,17 +309,23 @@ export default function LiveClassPanel({
 
   const activePoll = socketState?.activePoll ?? null
   useEffect(() => {
+    // Android auto-open effect keys are poll id + state (+ permission /
+    // auto-poll, excluded here): closing the dialog does not reopen it for
+    // the same poll/state, but the floating pill remains available.
     if (
       uiState.kind === 'Playing' &&
       activePoll &&
       isPollLive(activePoll) &&
       !activePoll.userResponse &&
-      !selectedPollId &&
-      dismissedPollId !== activePoll.pollId
+      !selectedPollId
     ) {
-      setSelectedPollId(activePoll.pollId)
+      const key = `${activePoll.pollId}:${activePoll.state}`
+      if (autoOpenedPollKeyRef.current !== key) {
+        autoOpenedPollKeyRef.current = key
+        setSelectedPollId(activePoll.pollId)
+      }
     }
-  }, [activePoll, dismissedPollId, selectedPollId, uiState.kind])
+  }, [activePoll, selectedPollId, uiState.kind])
 
   const joinAsStudent = async () => {
     if (joining) return
@@ -334,8 +360,10 @@ export default function LiveClassPanel({
       if (fallbackTimerRef.current !== null) window.clearTimeout(fallbackTimerRef.current)
       fallbackTimerRef.current = window.setTimeout(() => {
         const socket = socketRef.current
-        if (socket && !socket.getState().masterUrl && fallbackUrls.length) {
-          socket.setMasterUrl(fallbackUrls[0])
+        const fallbackUrl =
+          socket?.getState().candidateUrls.find((url) => url.trim()) ?? fallbackUrls[0]
+        if (socket && !socket.getState().masterUrl && fallbackUrl) {
+          socket.setMasterUrl(fallbackUrl)
         }
       }, 5000)
     } finally {
@@ -352,15 +380,13 @@ export default function LiveClassPanel({
     onClose?.()
   }
 
-  const visibleMessages = useMemo(() => {
-    const merged = [...(socketState?.messages ?? []), ...ownMessages]
-    const deduped = merged.filter(
-      (message, index, values) => values.findIndex((item) => item.id === message.id) === index,
-    )
-    return canViewProfiles
-      ? deduped
-      : deduped.filter((message) => message.isMine || message.isTeacher)
-  }, [canViewProfiles, ownMessages, socketState?.messages])
+  const visibleMessages = useMemo(
+    () =>
+      canViewProfiles
+        ? chatMessages
+        : chatMessages.filter((message) => message.isMine || message.isTeacher),
+    [canViewProfiles, chatMessages],
+  )
 
   const sendChat = (rawText: string) => {
     if (!canViewProfiles) {
@@ -392,11 +418,11 @@ export default function LiveClassPanel({
       hour12: true,
       timeZone: 'Asia/Dhaka',
     }).format(new Date())
-    setOwnMessages((messages) => [
+    setChatMessages((messages) => [
       ...messages,
       {
         id,
-        senderName: effectiveName,
+        senderName: studentName.trim() ? effectiveName : tr(language, 'You', 'আপনি'),
         message: text,
         timestamp,
         isTeacher: false,
@@ -410,7 +436,7 @@ export default function LiveClassPanel({
     ])
     setChatInput('')
     socketRef.current?.sendChatMessage(text, effectiveName, selectedRole, (success) => {
-      setOwnMessages((messages) =>
+      setChatMessages((messages) =>
         messages.map((message) =>
           message.id === id
             ? { ...message, status: success ? 'SENT' : 'FAILED' }
@@ -442,13 +468,13 @@ export default function LiveClassPanel({
       return
     }
     const target = (message.targetRole || selectedRole) as LiveChatTargetRole
-    setOwnMessages((messages) =>
+    setChatMessages((messages) =>
       messages.map((item) =>
         item.id === message.id ? { ...item, status: 'SENDING', targetRole: target } : item,
       ),
     )
     socketRef.current?.sendChatMessage(message.message, message.senderName, target, (success) => {
-      setOwnMessages((messages) =>
+      setChatMessages((messages) =>
         messages.map((item) =>
           item.id === message.id ? { ...item, status: success ? 'SENT' : 'FAILED' } : item,
         ),
@@ -537,17 +563,28 @@ export default function LiveClassPanel({
           <div className="max-w-xl">
             <XCircle className="mx-auto text-rose-400" size={48} />
             <p className="mt-4 font-display text-2xl font-extrabold">
-              {tr(language, 'Could not join live class', 'লাইভ ক্লাসে জয়েন করা যায়নি')}
+              {tr(language, 'Could not connect to live class', 'লাইভ ক্লাসে কানেক্ট করা সম্ভব হয়নি')}
             </p>
             <p className="mt-2 text-white/70">{uiState.message}</p>
-            <button
-              className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-[#0284C7] px-6 py-3 font-extrabold transition hover:bg-[#0369A1]"
-              onClick={() => window.location.reload()}
-              type="button"
-            >
-              <RefreshCw size={18} />
-              {tr(language, 'Refresh', 'রিফ্রেশ করুন')}
-            </button>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              {onClose && (
+                <button
+                  className="inline-flex items-center gap-2 rounded-2xl border border-white/25 px-6 py-3 font-extrabold transition hover:bg-white/10"
+                  onClick={leave}
+                  type="button"
+                >
+                  {tr(language, 'Go Back', 'ফিরে যান')}
+                </button>
+              )}
+              <button
+                className="inline-flex items-center gap-2 rounded-2xl bg-[#0284C7] px-6 py-3 font-extrabold transition hover:bg-[#0369A1]"
+                onClick={() => setRetryNonce((value) => value + 1)}
+                type="button"
+              >
+                <RefreshCw size={18} />
+                {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -559,22 +596,22 @@ export default function LiveClassPanel({
             <div className="relative grid gap-8 lg:grid-cols-[1.25fr_.75fr] lg:items-end">
               <div>
                 <span className="rounded-full bg-white/12 px-4 py-2 text-sm font-extrabold">
-                  {isLiveOnGoing
-                    ? viewerCount > 0
-                      ? tr(
-                          language,
-                          `LIVE • ${viewerCount} watching`,
-                          `LIVE • ${viewerCount} জন ক্লাসে আছেন`,
-                        )
-                      : tr(language, 'LIVE • In Progress', 'LIVE • ক্লাস চলছে')
-                    : tr(language, 'Recorded / Preview', 'রেকর্ডেড / প্রিভিউ')}
+                  {viewerCount > 0
+                    ? tr(
+                        language,
+                        `LIVE • ${viewerCount} watching`,
+                        `LIVE • ${viewerCount} জন ক্লাসে আছেন`,
+                      )
+                    : isLiveOnGoing
+                      ? tr(language, 'LIVE • In Progress', 'LIVE • ক্লাস চলছে')
+                      : tr(language, 'Recorded / Preview', 'রেকর্ডেড / প্রিভিউ')}
                 </span>
                 <h4 className="font-display mt-5 text-3xl font-extrabold leading-tight sm:text-4xl">
                   {title}
                 </h4>
                 <p className="mt-3 text-white/75">
                   {subjectName}
-                  {teacherName ? ` • ${teacherName}` : ''}
+                  {` • ${teacherName.trim() ? teacherName : tr(language, 'Assigned Teacher', 'নির্ধারিত শিক্ষক')}`}
                 </p>
               </div>
               <div className="rounded-3xl bg-white/10 p-5 backdrop-blur">
@@ -622,7 +659,6 @@ export default function LiveClassPanel({
                     ? 'bg-amber-400 text-slate-950'
                     : 'bg-white/10 hover:bg-white/20'
                 }`}
-                disabled={!socketState?.connected}
                 onClick={() => socketRef.current?.toggleHandRaise(effectiveName)}
                 type="button"
               >
@@ -630,8 +666,6 @@ export default function LiveClassPanel({
                 {socketState?.handRaised
                   ? tr(language, 'Lower hand', 'হাত নামান')
                   : tr(language, 'Raise hand', 'হাত তুলুন')}
-                {(socketState?.raisedHandsCount ?? 0) > 0 &&
-                  ` (${socketState?.raisedHandsCount})`}
               </button>
               <button
                 className="inline-flex items-center gap-2 rounded-2xl bg-white/10 px-5 py-3 font-extrabold transition hover:bg-white/20"
@@ -644,32 +678,17 @@ export default function LiveClassPanel({
                   ` (${socketState?.previousPolls.length})`}
               </button>
               {attachments.length > 0 && (
-                <span className="inline-flex items-center gap-2 rounded-2xl bg-white/10 px-5 py-3 font-extrabold">
+                <button
+                  className="inline-flex items-center gap-2 rounded-2xl bg-white/10 px-5 py-3 font-extrabold transition hover:bg-white/20"
+                  onClick={() => setActiveSlide(attachments[0])}
+                  type="button"
+                >
                   <FileText size={19} />
                   {tr(language, 'Lecture slides', 'লেকচার স্লাইড')} ({attachments.length})
-                </span>
+                </button>
               )}
             </div>
 
-            {attachments.length > 0 && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {attachments.map((attachment) => (
-                  <button
-                    className="flex items-center gap-3 rounded-2xl bg-white/[.07] p-4 text-left font-bold transition hover:bg-white/[.12]"
-                    key={attachmentUrl(attachment)}
-                    onClick={() => setActiveSlide(attachment)}
-                    type="button"
-                  >
-                    <FileText className="shrink-0 text-[#38BDF8]" />
-                    <span className="line-clamp-2">
-                      {attachment.title ||
-                        attachment.name ||
-                        tr(language, 'Lecture Slide (PDF)', 'লেকচার স্লাইড (PDF)')}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
 
           <aside className="flex min-h-[28rem] flex-col overflow-hidden rounded-[1.75rem] bg-white/[.06] ring-1 ring-white/10">
@@ -849,9 +868,7 @@ export default function LiveClassPanel({
 
       {activePoll &&
         isPollLive(activePoll) &&
-        !hasUserVoted(activePoll) &&
         selectedPollId !== activePoll.pollId &&
-        dismissedPollId !== activePoll.pollId &&
         uiState.kind === 'Playing' && (
           <div className="fixed bottom-24 left-1/2 z-[70] flex w-[min(94vw,38rem)] -translate-x-1/2 items-center gap-3 rounded-3xl bg-slate-950/95 p-4 shadow-2xl ring-1 ring-sky-300/30 lg:bottom-6">
             <BarChart3 className="shrink-0 text-[#38BDF8]" size={30} />
@@ -864,18 +881,13 @@ export default function LiveClassPanel({
             </p>
             <button
               className="shrink-0 rounded-2xl bg-[#0284C7] px-4 py-2 font-extrabold"
-              onClick={() => setSelectedPollId(activePoll.pollId)}
+              onClick={() => {
+                socketRef.current?.loadFullPollDetails(activePoll.pollId)
+                setSelectedPollId(activePoll.pollId)
+              }}
               type="button"
             >
               {tr(language, 'Answer', 'উত্তর দিন')}
-            </button>
-            <button
-              aria-label={tr(language, 'Dismiss poll', 'পোল বন্ধ করুন')}
-              className="shrink-0 rounded-full bg-white/10 p-2"
-              onClick={() => setDismissedPollId(activePoll.pollId)}
-              type="button"
-            >
-              <X size={17} />
             </button>
           </div>
         )}
@@ -919,15 +931,17 @@ export default function LiveClassPanel({
 
       {selectedPoll && (
         <PollDialog
+          currentPeerId={socketState?.currentPeerId ?? ''}
+          currentUserId={socketState?.currentUserId ?? ''}
           key={selectedPoll.pollId}
           language={language}
           leaderboard={
             socketState?.pollLeaderboard[selectedPoll.pollId] ?? selectedPoll.leaderboard
           }
-          onClose={() => {
-            setDismissedPollId(selectedPoll.pollId)
-            setSelectedPollId(null)
-          }}
+          onClose={() => setSelectedPollId(null)}
+          onViewResults={() => socketRef.current?.loadFullPollDetails(selectedPoll.pollId)}
+          roomTeacherName={teacherName}
+          studentName={effectiveName}
           onSubmit={(questionIndex, optionIndex, durationMs) =>
             socketRef.current?.submitPollAnswer(
               selectedPoll.pollId,
@@ -941,6 +955,19 @@ export default function LiveClassPanel({
       )}
     </section>
   )
+}
+
+function cleanResolutionHeight(height: number): number {
+  // Android LivePlayer resolution cleaning ranges.
+  if (height >= 120 && height <= 160) return 144
+  if (height >= 220 && height <= 260) return 240
+  if (height >= 340 && height <= 380) return 360
+  if (height >= 460 && height <= 500) return 480
+  if (height >= 520 && height <= 560) return 540
+  if (height >= 700 && height <= 740) return 720
+  if (height >= 1060 && height <= 1100) return 1080
+  if (height >= 1400 && height <= 1480) return 1440
+  return height
 }
 
 function LiveVideoPlayer({
@@ -957,25 +984,44 @@ function LiveVideoPlayer({
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
-  const [sourceIndex, setSourceIndex] = useState(0)
+  const [activeSource, setActiveSource] = useState<string | undefined>(undefined)
   const [playing, setPlaying] = useState(false)
   const [buffering, setBuffering] = useState(true)
-  const [levels, setLevels] = useState<Array<{ index: number; height?: number }>>([])
+  const [levels, setLevels] = useState<
+    Array<{ index: number; height: number; bitrate: number }>
+  >([])
   const [selectedLevel, setSelectedLevel] = useState(-1)
-  const [currentLevel, setCurrentLevel] = useState(-1)
+  const [currentHeight, setCurrentHeight] = useState<number | undefined>(undefined)
   const [liveDelay, setLiveDelay] = useState(0)
   const [fitMode, setFitMode] = useState<'contain' | 'cover' | 'fill'>('contain')
-  const [zoomed, setZoomed] = useState(false)
+  const [scale, setScale] = useState(1)
   const [error, setError] = useState('')
+  const bufferingTimerRef = useRef<number | null>(null)
+  const retryCountRef = useRef(0)
+  const retryTimerRef = useRef<number | null>(null)
+  const pausedByUserRef = useRef(false)
 
+  // Android allUrls = [masterUrl] + candidateUrls, distinct, non-blank and
+  // not "null" (case-insensitive). The active source is state, so candidate
+  // reordering does not silently switch playback.
   const sources = useMemo(
-    () => [...new Set([masterUrl, ...candidateUrls].filter(Boolean) as string[])],
+    () => [
+      ...new Set(
+        [masterUrl, ...candidateUrls].filter(
+          (url): url is string =>
+            Boolean(url?.trim()) && url!.toLowerCase() !== 'null',
+        ),
+      ),
+    ],
     [candidateUrls, masterUrl],
   )
-  const source = sources[sourceIndex] ?? sources[0]
+  const source =
+    activeSource && sources.includes(activeSource) ? activeSource : sources[0]
 
   useEffect(() => {
-    setSourceIndex(0)
+    if (masterUrl?.trim() && masterUrl.toLowerCase() !== 'null') {
+      setActiveSource(masterUrl)
+    }
   }, [masterUrl])
 
   useEffect(() => {
@@ -985,59 +1031,146 @@ function LiveVideoPlayer({
     setBuffering(true)
     setLevels([])
     setSelectedLevel(-1)
-    setCurrentLevel(-1)
+    setCurrentHeight(undefined)
+    retryCountRef.current = 0
 
-    const failover = () => {
-      if (sourceIndex < sources.length - 1) {
-        setSourceIndex((index) => index + 1)
-      } else {
-        setBuffering(false)
-        setError(
-          tr(
-            language,
-            'The live stream could not be loaded. Please wait a moment.',
-            'লাইভ স্ট্রিম লোড করা যায়নি। অনুগ্রহ করে একটু অপেক্ষা করুন।',
-          ),
-        )
+    const sourceIndex = sources.indexOf(source)
+    const showStreamError = () => {
+      setBuffering(false)
+      setError(
+        tr(
+          language,
+          'The live stream could not be loaded. Please wait a moment.',
+          'লাইভ স্ট্রিম লোড করা যায়নি। অনুগ্রহ করে একটু অপেক্ষা করুন।',
+        ),
+      )
+    }
+    const failover = (): boolean => {
+      if (sourceIndex >= 0 && sourceIndex < sources.length - 1) {
+        setActiveSource(sources[sourceIndex + 1])
+        return true
+      }
+      return false
+    }
+    const isNaturalEnd = () =>
+      Number.isFinite(video.duration) &&
+      video.duration > 0 &&
+      video.duration - video.currentTime <= 3
+    const scheduleRetry = (delayMs: number, action: () => void) => {
+      if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current)
+      retryTimerRef.current = window.setTimeout(action, delayMs)
+    }
+    const seekToLiveEdge = () => {
+      const livePosition = hlsRef.current?.liveSyncPosition
+      if (livePosition && Number.isFinite(livePosition)) {
+        video.currentTime = livePosition
       }
     }
 
     if (source.includes('.m3u8') && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true, liveSyncDurationCount: 3 })
+      // Closest Hls.js mapping of Android's ExoPlayer live configuration:
+      // 7.5s target offset, 25s max offset, 60s max / 30s back buffer,
+      // 3.5 Mbps initial estimate, up to 16 load retries.
+      const hls = new Hls({
+        enableWorker: true,
+        liveSyncDuration: 7.5,
+        liveMaxLatencyDuration: 25,
+        maxBufferLength: 60,
+        backBufferLength: 30,
+        abrEwmaDefaultEstimate: 3_500_000,
+        fragLoadingMaxRetry: 16,
+        manifestLoadingMaxRetry: 16,
+        levelLoadingMaxRetry: 16,
+        fragLoadingRetryDelay: 350,
+        manifestLoadingRetryDelay: 350,
+        levelLoadingRetryDelay: 350,
+      })
       hlsRef.current = hls
       hls.loadSource(source)
       hls.attachMedia(video)
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        setLevels(hls.levels.map((level, index) => ({ index, height: level.height })))
+        const byHeight = new Map<number, { index: number; height: number; bitrate: number }>()
+        hls.levels.forEach((level, index) => {
+          const shortSide = Math.min(level.width || level.height, level.height || level.width)
+          const height = cleanResolutionHeight(shortSide)
+          const existing = byHeight.get(height)
+          if (!existing || level.bitrate > existing.bitrate) {
+            byHeight.set(height, { index, height, bitrate: level.bitrate })
+          }
+        })
+        setLevels([...byHeight.values()].sort((a, b) => b.height - a.height))
         void video.play().catch(() => undefined)
       })
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => setCurrentLevel(data.level))
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+        const level = hls.levels[data.level]
+        if (level) {
+          setCurrentHeight(
+            cleanResolutionHeight(
+              Math.min(level.width || level.height, level.height || level.width),
+            ),
+          )
+        }
+      })
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal) return
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          if (sourceIndex < sources.length - 1) failover()
-          else hls.startLoad()
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError()
-        } else {
-          failover()
+        if (isNaturalEnd()) {
+          if (!failover()) {
+            setBuffering(false)
+            setPlaying(false)
+          }
+          return
         }
+        const behindLiveWindow =
+          data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
+          data.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL
+        if (behindLiveWindow && retryCountRef.current < 3) {
+          retryCountRef.current += 1
+          scheduleRetry(0, () => {
+            seekToLiveEdge()
+            hls.startLoad()
+            void video.play().catch(() => undefined)
+          })
+          return
+        }
+        if (retryCountRef.current < 4) {
+          retryCountRef.current += 1
+          const delayMs = 900 * retryCountRef.current
+          scheduleRetry(delayMs, () => {
+            seekToLiveEdge()
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError()
+            else hls.startLoad()
+            void video.play().catch(() => undefined)
+          })
+          return
+        }
+        if (!failover()) showStreamError()
       })
     } else {
       video.src = source
       void video.play().catch(() => undefined)
     }
 
-    const onError = () => failover()
+    const onError = () => {
+      if (isNaturalEnd()) {
+        if (!failover()) {
+          setBuffering(false)
+          setPlaying(false)
+        }
+      } else if (!failover()) {
+        showStreamError()
+      }
+    }
     video.addEventListener('error', onError)
     return () => {
       video.removeEventListener('error', onError)
+      if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current)
+      retryTimerRef.current = null
       hlsRef.current?.destroy()
       hlsRef.current = null
       video.removeAttribute('src')
       video.load()
     }
-    // sources identity changes with socket candidates; sourceIndex owns failover.
+    // sources identity changes with socket candidates; activeSource owns failover.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [language, source])
 
@@ -1048,9 +1181,13 @@ function LiveVideoPlayer({
       if (!video) return
       const livePosition = hls?.liveSyncPosition
       if (livePosition && Number.isFinite(livePosition)) {
-        setLiveDelay(Math.max(0, Math.round(livePosition - video.currentTime)))
-      } else if (Number.isFinite(video.duration) && video.duration > 0) {
-        setLiveDelay(Math.max(0, Math.round(video.duration - video.currentTime)))
+        setLiveDelay(Math.max(0, Math.trunc(livePosition - video.currentTime)))
+      } else if (!Number.isFinite(video.duration) && video.seekable.length > 0) {
+        // Duration fallback is for live media only, never VOD.
+        const liveEdge = video.seekable.end(video.seekable.length - 1)
+        setLiveDelay(Math.max(0, Math.trunc(liveEdge - video.currentTime)))
+      } else {
+        setLiveDelay(0)
       }
     }, 1000)
     return () => window.clearInterval(timer)
@@ -1061,18 +1198,26 @@ function LiveVideoPlayer({
     if (!video) return
     const livePosition = hlsRef.current?.liveSyncPosition
     if (livePosition && Number.isFinite(livePosition)) video.currentTime = livePosition
-    else if (Number.isFinite(video.duration)) video.currentTime = Math.max(0, video.duration - 3)
+    else if (Number.isFinite(video.duration) && video.duration > 5) {
+      video.currentTime = video.duration - 4.5
+    }
+    video.playbackRate = 1
+    pausedByUserRef.current = false
     void video.play().catch(() => undefined)
   }
 
   const togglePlay = () => {
     const video = videoRef.current
     if (!video) return
-    if (video.paused) void video.play().catch(() => undefined)
-    else video.pause()
+    if (video.paused) {
+      pausedByUserRef.current = false
+      void video.play().catch(() => undefined)
+    } else {
+      pausedByUserRef.current = true
+      video.pause()
+    }
   }
 
-  const currentHeight = levels.find((level) => level.index === currentLevel)?.height
   const qualityLabel =
     selectedLevel === -1
       ? currentHeight
@@ -1088,19 +1233,46 @@ function LiveVideoPlayer({
       {source ? (
         <video
           className="aspect-video w-full bg-black transition-transform duration-300"
-          onCanPlay={() => setBuffering(false)}
-          onClick={togglePlay}
-          onPause={() => setPlaying(false)}
-          onPlay={() => {
-            setPlaying(true)
+          onCanPlay={() => {
+            retryCountRef.current = 0
+            if (bufferingTimerRef.current !== null) {
+              window.clearTimeout(bufferingTimerRef.current)
+            }
             setBuffering(false)
           }}
-          onWaiting={() => setBuffering(true)}
+          onClick={togglePlay}
+          onDoubleClick={() => setScale((value) => (value > 1 ? 1 : 1.5))}
+          onPause={() => {
+            setPlaying(false)
+            if (bufferingTimerRef.current !== null) {
+              window.clearTimeout(bufferingTimerRef.current)
+            }
+            setBuffering(false)
+          }}
+          onPlay={() => {
+            setPlaying(true)
+            if (bufferingTimerRef.current !== null) {
+              window.clearTimeout(bufferingTimerRef.current)
+            }
+            setBuffering(false)
+          }}
+          onWaiting={() => {
+            // Android debounces the buffering spinner by 400 ms and
+            // suppresses it while paused by the user.
+            if (pausedByUserRef.current) return
+            if (bufferingTimerRef.current !== null) {
+              window.clearTimeout(bufferingTimerRef.current)
+            }
+            bufferingTimerRef.current = window.setTimeout(
+              () => setBuffering(true),
+              400,
+            )
+          }}
           playsInline
           ref={videoRef}
           style={{
             objectFit: fitMode,
-            transform: zoomed ? 'scale(1.5)' : 'scale(1)',
+            transform: `scale(${scale})`,
           }}
         />
       ) : (
@@ -1120,7 +1292,7 @@ function LiveVideoPlayer({
         </div>
       )}
       <div className="pointer-events-none absolute left-4 top-4 rounded-full bg-rose-500 px-3 py-1 text-xs font-extrabold">
-        LIVE{liveDelay > 3 ? ` • -${liveDelay}s` : ''}
+        LIVE{liveDelay > 15 ? ` • -${liveDelay}s` : ''}
       </div>
       {buffering && source && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/25">
@@ -1171,7 +1343,10 @@ function LiveVideoPlayer({
         <select
           aria-label={tr(language, 'Video fit', 'ভিডিও ফিট')}
           className="rounded-full border border-white/15 bg-slate-950/80 px-3 py-2 text-sm font-bold text-white outline-none"
-          onChange={(event) => setFitMode(event.target.value as typeof fitMode)}
+          onChange={(event) => {
+            setFitMode(event.target.value as typeof fitMode)
+            setScale(1)
+          }}
           value={fitMode}
         >
           <option value="contain">{tr(language, 'Fit Screen', 'ফিট স্ক্রিন (Fit)')}</option>
@@ -1179,13 +1354,25 @@ function LiveVideoPlayer({
           <option value="fill">{tr(language, 'Stretch Full', 'পূর্ণ পর্দা (Stretch Full)')}</option>
         </select>
         <button
-          className={`rounded-full px-4 py-2 text-sm font-extrabold ${
-            zoomed ? 'bg-amber-400 text-slate-950' : 'bg-white/15'
-          }`}
-          onClick={() => setZoomed((value) => !value)}
+          aria-label={tr(language, 'Zoom out', 'জুম কমান')}
+          className="rounded-full bg-white/15 px-3 py-2 text-sm font-extrabold disabled:opacity-40"
+          disabled={scale <= 1}
+          onClick={() => setScale((value) => Math.max(1, value - 0.25))}
           type="button"
         >
-          {zoomed ? '1.5x' : '1.0x'}
+          −
+        </button>
+        <span className="min-w-14 text-center text-sm font-extrabold">
+          {Math.round(scale * 100)}%
+        </span>
+        <button
+          aria-label={tr(language, 'Zoom in', 'জুম বাড়ান')}
+          className="rounded-full bg-white/15 px-3 py-2 text-sm font-extrabold disabled:opacity-40"
+          disabled={scale >= 4}
+          onClick={() => setScale((value) => Math.min(4, value + 0.25))}
+          type="button"
+        >
+          +
         </button>
         {'pictureInPictureEnabled' in document && document.pictureInPictureEnabled && (
           <button
@@ -1252,7 +1439,8 @@ function PreviousPollsDialog({
         ) : (
           <div className="mt-6 space-y-3">
             {polls.map((poll) => {
-              const voted = hasUserVoted(poll)
+              const voted =
+                poll.userResponse !== null && poll.userResponse.selectedOptionIndex > 0
               return (
                 <button
                   className="flex w-full items-center gap-4 rounded-3xl bg-white/[.06] p-5 text-left transition hover:bg-white/[.1]"
@@ -1266,9 +1454,7 @@ function PreviousPollsDialog({
                   <span className="min-w-0 flex-1">
                     <span className="line-clamp-2 font-extrabold">{poll.title}</span>
                     <span className="mt-1 block text-sm font-bold text-white/55">
-                      {isPollEnded(poll)
-                        ? tr(language, 'Ended', 'শেষ')
-                        : tr(language, 'Live', 'লাইভ')}
+                      {isPollEnded(poll) ? 'ENDED' : 'LIVE'}
                       {' • '}
                       {voted
                         ? tr(language, '✓ Answered', '✓ আপনি উত্তর দিয়েছেন')
@@ -1290,61 +1476,134 @@ function PreviousPollsDialog({
   )
 }
 
+function formatDurationSeconds(seconds: number): string {
+  // Android BigDecimal scale 2 HALF_UP, strip trailing zeros.
+  const rounded = Math.round((seconds + Number.EPSILON) * 100) / 100
+  return String(rounded)
+}
+
 function PollDialog({
   poll,
   leaderboard,
   language,
+  roomTeacherName,
+  studentName,
+  currentUserId,
+  currentPeerId,
   onClose,
   onSubmit,
+  onViewResults,
 }: {
   poll: LivePollItem
   leaderboard: LivePollItem['leaderboard']
   language: 'bn' | 'en'
+  roomTeacherName: string
+  studentName: string
+  currentUserId: string
+  currentPeerId: string
   onClose: () => void
   onSubmit: (questionIndex: number, optionIndex: number, durationMs: number) => void
+  onViewResults: () => void
 }) {
   const [selectedOption, setSelectedOption] = useState<number | null>(null)
-  const [showResultsManually, setShowResultsManually] = useState(false)
-  const openedAtRef = useRef(0)
+  const [showResults, setShowResults] = useState(false)
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  const [openedAt] = useState(() => Date.now())
   const question = poll.questions[0]
-  const voted = hasUserVoted(poll)
-  const quizOrPoll = poll.type.toLowerCase() === 'quiz'
-    ? tr(language, 'Quiz', 'কুইজ')
-    : tr(language, 'Poll', 'পোল')
-  const teacher = poll.teacherName || tr(language, 'Teacher', 'শিক্ষক')
+  const submitted =
+    poll.userResponse !== null && poll.userResponse.selectedOptionIndex > 0
+  const effectiveSelectedOption =
+    poll.userResponse?.selectedOptionIndex ?? selectedOption
+  const ended = isPollEnded(poll)
+  const live = isPollLive(poll)
+  const quizOrPoll =
+    poll.type.toLowerCase() === 'quiz'
+      ? tr(language, 'Quiz', 'কুইজ')
+      : tr(language, 'Poll', 'পোল')
+  const teacher = poll.teacherName.trim() ? poll.teacherName : roomTeacherName
 
   useEffect(() => {
-    openedAtRef.current = Date.now()
-  }, [])
-  const showResults = voted || showResultsManually
+    if (!live || submitted) return
+    const update = () =>
+      setElapsedSeconds(
+        Math.max(0, Math.trunc((Date.now() - openedAt) / 1000)),
+      )
+    update()
+    const timer = window.setInterval(update, 500)
+    return () => window.clearInterval(timer)
+  }, [live, openedAt, submitted])
 
-  const myLeaderboard = leaderboard.find(
-    (entry) =>
-      poll.userResponse &&
-      ((poll.userResponse.userId && entry.userId === poll.userResponse.userId) ||
-        (poll.userResponse.peerId && entry.peerId === poll.userResponse.peerId)),
-  )
+  const isMineEntry = (entry: LivePollItem['leaderboard'][number]): boolean =>
+    (Boolean(currentUserId.trim()) &&
+      entry.userId.toLowerCase() === currentUserId.toLowerCase()) ||
+    (Boolean(currentPeerId.trim()) &&
+      entry.peerId.toLowerCase() === currentPeerId.toLowerCase()) ||
+    (Boolean(studentName.trim()) &&
+      entry.userName.toLowerCase() === studentName.trim().toLowerCase())
+  const myLeaderboard = leaderboard.find(isMineEntry)
+  const totalQuestions = Math.max(poll.questionsCount, 1)
+  const maxScore = (question?.weight ?? 10) * totalQuestions
+  const summaryCorrect = myLeaderboard
+    ? myLeaderboard.correctResponses > 0
+    : poll.userResponse && question?.correctOptionIndex != null
+      ? poll.userResponse.selectedOptionIndex === question.correctOptionIndex
+      : poll.userResponse
+        ? poll.userResponse.isCorrect
+        : false
+  const rankText =
+    myLeaderboard && myLeaderboard.position > 0 ? `#${myLeaderboard.position}` : '-'
+  const pointsText = myLeaderboard
+    ? `${myLeaderboard.score}/${maxScore}`
+    : poll.userResponse
+      ? `${summaryCorrect ? maxScore : 0}/${maxScore}`
+      : `0/${maxScore}`
+  const timeText =
+    myLeaderboard && myLeaderboard.durationSeconds > 0
+      ? `${formatDurationSeconds(myLeaderboard.durationSeconds)}s`
+      : poll.userResponse && poll.userResponse.durationMs > 0
+        ? `${formatDurationSeconds(poll.userResponse.durationMs / 1000)}s`
+        : '-'
+  const correctText = `${
+    myLeaderboard?.correctResponses ?? (summaryCorrect ? 1 : 0)
+  }/${totalQuestions}`
+  const totalOptionVotes = question
+    ? Math.max(
+        question.totalVotes,
+        question.options.reduce((sum, option) => sum + option.votesCount, 0),
+      )
+    : 0
 
   return (
     <div className="fixed inset-0 z-[76] grid place-items-center bg-slate-950/80 p-3 backdrop-blur sm:p-6">
       <div className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-[1.75rem] bg-[#0B1426] p-6 ring-1 ring-white/15 sm:p-8">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <span
-              className={`rounded-full px-3 py-1 text-xs font-extrabold ${
-                isPollEnded(poll) ? 'bg-white/10 text-white/65' : 'bg-rose-500 text-white'
-              }`}
-            >
-              {isPollEnded(poll) ? tr(language, 'ENDED', 'শেষ') : tr(language, 'LIVE', 'লাইভ')}
+            <span className="inline-flex items-center gap-2">
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+                  ended ? 'bg-white/10 text-white/65' : 'bg-rose-500 text-white'
+                }`}
+              >
+                {ended ? tr(language, 'ENDED', 'শেষ') : tr(language, 'LIVE', 'লাইভ')}
+              </span>
+              {live && !submitted && (
+                <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-extrabold text-[#38BDF8]">
+                  {elapsedSeconds}s
+                </span>
+              )}
             </span>
             <h4 className="font-display mt-3 text-2xl font-extrabold">
-              {tr(
-                language,
-                `${teacher} started a ${quizOrPoll}`,
-                `${teacher} একটি ${quizOrPoll} শুরু করেছেন`,
-              )}
+              {poll.title} {quizOrPoll}
             </h4>
-            <p className="mt-1 font-semibold text-white/60">{poll.title}</p>
+            {teacher.trim() && (
+              <p className="mt-1 font-semibold text-white/60">
+                {tr(
+                  language,
+                  `${teacher} started a ${quizOrPoll}`,
+                  `${teacher} একটি ${quizOrPoll} শুরু করেছেন`,
+                )}
+              </p>
+            )}
           </div>
           <button
             aria-label={tr(language, 'Close poll', 'পোল বন্ধ করুন')}
@@ -1367,18 +1626,23 @@ function PollDialog({
           </div>
         ) : (
           <>
-            <p className="font-display mt-7 text-xl font-extrabold leading-relaxed">
-              {question.text || poll.title}
+            <p className="mt-7 text-xs font-extrabold tracking-wide text-white/50">
+              {`QUESTION ${question.index} OF ${totalQuestions} : ${question.type
+                .toUpperCase()
+                .replaceAll('-', ' ')}`}
+            </p>
+            <p className="font-display mt-2 text-xl font-extrabold leading-relaxed">
+              {question.text}
             </p>
             <div className="mt-5 grid gap-3 sm:grid-cols-2">
               {question.options.map((option) => {
-                const mine = poll.userResponse?.selectedOptionIndex === option.index
-                const selected = selectedOption === option.index
-                const revealCorrect = voted && question.correctOptionIndex === option.index
-                const revealWrong = voted && mine && !poll.userResponse?.isCorrect
+                const mine = effectiveSelectedOption === option.index
+                const revealCorrect =
+                  ended && question.correctOptionIndex === option.index
+                const revealWrong = ended && mine && !revealCorrect
                 const percent =
-                  question.totalVotes > 0
-                    ? Math.round((option.votesCount / question.totalVotes) * 100)
+                  totalOptionVotes > 0
+                    ? Math.trunc((option.votesCount * 100) / totalOptionVotes)
                     : 0
                 return (
                   <button
@@ -1387,16 +1651,16 @@ function PollDialog({
                         ? 'bg-emerald-500/18 ring-emerald-400'
                         : revealWrong
                           ? 'bg-rose-500/18 ring-rose-400'
-                          : selected || mine
+                          : mine
                             ? 'bg-sky-500/18 ring-[#38BDF8]'
                             : 'bg-white/[.06] ring-transparent hover:bg-white/[.1]'
                     }`}
-                    disabled={voted || isPollEnded(poll)}
+                    disabled={submitted || ended}
                     key={option.index}
                     onClick={() => setSelectedOption(option.index)}
                     type="button"
                   >
-                    {voted && question.totalVotes > 0 && (
+                    {ended && totalOptionVotes > 0 && option.votesCount > 0 && (
                       <span
                         className="absolute inset-y-0 left-0 bg-white/[.07]"
                         style={{ width: `${percent}%` }}
@@ -1413,9 +1677,9 @@ function PollDialog({
                             {tr(language, 'Your Answer', 'আপনার উত্তর')}
                           </span>
                         )}
-                        {voted && question.totalVotes > 0 && (
+                        {ended && totalOptionVotes > 0 && option.votesCount > 0 && (
                           <span className="mt-1 block text-sm font-bold text-white/55">
-                            {option.votesCount} • {percent}%
+                            {percent}%
                           </span>
                         )}
                       </span>
@@ -1427,47 +1691,47 @@ function PollDialog({
               })}
             </div>
 
-            {!voted && isPollLive(poll) && (
+            {submitted && !ended && (
+              <div className="mt-6 rounded-3xl bg-emerald-500/12 p-5 text-center ring-1 ring-emerald-300/30">
+                <p className="font-bold text-emerald-100">
+                  {tr(
+                    language,
+                    'Your answer has been submitted! Results and leaderboard will appear once the poll ends.',
+                    'আপনার উত্তর সফলভাবে জমা হয়েছে! পোল শেষ হলে চূড়ান্ত ফলাফল ও লিডারবোর্ড দেখতে পাবেন।',
+                  )}
+                </p>
+              </div>
+            )}
+
+            {!ended && !submitted ? (
               <button
                 className="mt-6 w-full rounded-2xl bg-gradient-to-r from-[#0284C7] to-[#00B4D8] px-6 py-4 font-display text-lg font-extrabold transition disabled:opacity-50"
-                disabled={selectedOption === null}
+                disabled={effectiveSelectedOption === null}
                 onClick={() => {
-                  if (selectedOption === null) return
+                  if (effectiveSelectedOption === null) return
                   onSubmit(
                     question.index,
-                    selectedOption,
-                    Math.max(0, Date.now() - openedAtRef.current),
+                    effectiveSelectedOption,
+                    Math.max(100, Date.now() - openedAt),
                   )
                 }}
                 type="button"
               >
                 {tr(language, 'Submit Answer', 'উত্তর দিন')}
               </button>
-            )}
-
-            {voted && (
-              <div
-                className={`mt-6 rounded-3xl p-5 text-center ring-1 ${
-                  poll.userResponse?.isCorrect
-                    ? 'bg-emerald-500/12 ring-emerald-300/30'
-                    : 'bg-rose-500/12 ring-rose-300/30'
-                }`}
-              >
-                <p className="font-display text-xl font-extrabold">
-                  {poll.userResponse?.isCorrect
-                    ? tr(language, 'Correct answer!', 'সঠিক উত্তর!')
-                    : tr(language, 'Wrong answer', 'ভুল উত্তর')}
-                </p>
-                {!showResults && (
-                  <button
-                    className="mt-3 rounded-full bg-white/12 px-5 py-2 font-extrabold"
-                    onClick={() => setShowResultsManually(true)}
-                    type="button"
-                  >
-                    {tr(language, 'View Results', 'ফলাফল দেখুন')}
-                  </button>
-                )}
-              </div>
+            ) : (
+              !showResults && (
+                <button
+                  className="mt-6 w-full rounded-2xl bg-[#0284C7] px-6 py-4 font-display text-lg font-extrabold transition hover:bg-[#0369A1]"
+                  onClick={() => {
+                    onViewResults()
+                    setShowResults(true)
+                  }}
+                  type="button"
+                >
+                  {tr(language, 'View Results', 'ফলাফল দেখুন')}
+                </button>
+              )
             )}
 
             {showResults && (
@@ -1477,24 +1741,10 @@ function PollDialog({
                 </h5>
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {[
-                    [
-                      tr(language, 'YOUR RANK', 'আপনার র‍্যাঙ্ক'),
-                      myLeaderboard ? `#${myLeaderboard.position}` : '—',
-                    ],
-                    [
-                      tr(language, 'POINTS', 'পয়েন্ট'),
-                      myLeaderboard ? `${myLeaderboard.score}/${myLeaderboard.totalScore}` : '—',
-                    ],
-                    [
-                      tr(language, 'TIME TAKEN', 'ব্যয়িত সময়'),
-                      poll.userResponse
-                        ? `${(poll.userResponse.durationMs / 1000).toFixed(1)}s`
-                        : '—',
-                    ],
-                    [
-                      tr(language, 'CORRECT ANSWERS', 'সঠিক উত্তর'),
-                      `${poll.correctUsers || question.correctVotes}`,
-                    ],
+                    [tr(language, 'YOUR RANK', 'আপনার র‍্যাঙ্ক'), rankText],
+                    [tr(language, 'POINTS', 'পয়েন্ট'), pointsText],
+                    [tr(language, 'TIME TAKEN', 'ব্যয়িত সময়'), timeText],
+                    [tr(language, 'CORRECT ANSWERS', 'সঠিক উত্তর'), correctText],
                   ].map(([label, value]) => (
                     <div className="rounded-3xl bg-white/[.06] p-4 text-center" key={label}>
                       <p className="text-[11px] font-extrabold tracking-wide text-white/50">{label}</p>
@@ -1519,11 +1769,11 @@ function PollDialog({
                   </p>
                 ) : (
                   <div className="mt-4 space-y-2">
-                    {leaderboard.slice(0, 50).map((entry) => {
-                      const mine =
-                        poll.userResponse &&
-                        ((poll.userResponse.userId && entry.userId === poll.userResponse.userId) ||
-                          (poll.userResponse.peerId && entry.peerId === poll.userResponse.peerId))
+                    {leaderboard.map((entry) => {
+                      const mine = isMineEntry(entry)
+                      const displayName = (
+                        mine && studentName.trim() ? studentName : entry.userName
+                      ).trim()
                       return (
                         <div
                           className={`flex items-center gap-3 rounded-2xl p-4 ${
@@ -1536,7 +1786,7 @@ function PollDialog({
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate font-extrabold">
-                              {entry.userName ||
+                              {displayName ||
                                 tr(
                                   language,
                                   `Student #${entry.position}`,
@@ -1545,7 +1795,7 @@ function PollDialog({
                               {mine ? ` • ${tr(language, 'You', 'আপনি')}` : ''}
                             </span>
                             <span className="text-sm font-bold text-white/50">
-                              {entry.durationSeconds.toFixed(1)}s • {entry.correctResponses}/
+                              {formatDurationSeconds(entry.durationSeconds)}s • {entry.correctResponses}/
                               {entry.totalResponses}
                             </span>
                           </span>
