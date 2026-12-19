@@ -271,6 +271,9 @@ async function proxyShikho(
     if (refreshed) {
       extraCookies = refreshed.cookies
       response = await send(refreshed.accessToken)
+    } else {
+      // Refresh failed: session expired, clear cookies (SessionManager).
+      extraCookies = clearSessionCookies()
     }
   }
 
@@ -292,7 +295,7 @@ async function handleAuth(
     | Record<string, unknown>
     | null
 
-  if ((route === 'login' || route === 'signup') && payload?.tokens) {
+  if ((route === 'login' || route === 'signup') && upstream.ok && payload?.tokens && typeof (payload.tokens as Record<string, unknown>).access_token === 'string') {
     const tokens = payload.tokens as Record<string, unknown>
     const phone = typeof body.phone === 'string' ? body.phone : undefined
     const { tokens: _tokens, ...safePayload } = payload

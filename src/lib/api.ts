@@ -92,6 +92,7 @@ export function getGoogleAdsId(): string {
 
 async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
+    signal: AbortSignal.timeout(30000),
     ...init,
     credentials: 'same-origin',
     headers: {
@@ -113,6 +114,11 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
   }
 
   if (!response.ok) {
+    // SessionManager.notifyUnauthorized(): core 401 after proxy refresh
+    // failure means the session expired (auth endpoints excluded).
+    if (response.status === 401 && !path.includes('/auth/') && path !== '/api/session') {
+      window.dispatchEvent(new CustomEvent('maxbird:unauthorized'))
+    }
     const record = payload as { error?: string; message?: string } | null
     throw new ApiError(
       response.status,
@@ -179,7 +185,7 @@ export const shikhoApi = {
         type: 'student',
       },
       vendor: 'shikho',
-      password: password ?? null,
+      ...(password ? { password } : {}),
     })
   },
 

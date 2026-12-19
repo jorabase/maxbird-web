@@ -1,7 +1,16 @@
 import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
+  Check,
+  Info,
+  Lock,
+  MailCheck,
+  Pencil,
+  ShieldCheck,
+  X,
   GraduationCap,
   Home,
   Library,
@@ -9,7 +18,6 @@ import {
   Moon,
   PlayCircle,
   Settings,
-  Sparkles,
   Sun,
   Trophy,
   UserRound,
@@ -30,6 +38,7 @@ const ReportPage = lazy(() => import('./pages/ReportPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 import HomePage from './pages/HomePage'
 import DeviceAccessGate from './components/DeviceAccessGate'
+import { DigitBoxes, SessionExpiredDialog, toBengaliDigits } from './components/AuthFoundation'
 import AppUpdateBanner from './components/AppUpdateBanner'
 import {
   GridLoadingSkeleton,
@@ -112,6 +121,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
   const [lastOtpPhone, setLastOtpPhone] = useState('')
   const [lastOtpAuthType, setLastOtpAuthType] = useState('signup')
   const [sendingOtp, setSendingOtp] = useState(false)
+  const [shakeKey, setShakeKey] = useState(0)
 
   useEffect(() => {
     if (step !== 'otp' || otpRemainingSeconds <= 0) return
@@ -145,6 +155,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
         setHasRateLimitPendingOtp(false)
         setPhone(targetPhone)
         setAuthType(targetAuthType)
+        setMessage('')
         setStep('otp')
         return
       }
@@ -209,6 +220,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
         const response = await shikhoApi.checkUser(formattedPhone)
         if (response.code === 200 && response.pin_exist === true) {
           setPhone(formattedPhone)
+          setMessage('')
           setStep('pin')
         } else if (response.code === 200 && response.pin_exist !== true) {
           await sendSms(formattedPhone, 'login')
@@ -258,7 +270,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
       }
     },
     onSuccess: onAuthenticated,
-    onError: (error) => setMessage(errorMessage(error, language)),
+    onError: (error) => { setMessage(errorMessage(error, language)); setShakeKey((k) => k + 1) },
   })
 
   const submitOtp = useMutation({
@@ -334,10 +346,11 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
         }
       }
 
+      setMessage('')
       setStep('set-pin')
       return authenticated
     },
-    onError: (error) => setMessage(errorMessage(error, language)),
+    onError: (error) => { setMessage(errorMessage(error, language)); setShakeKey((k) => k + 1) },
   })
 
   const setPinMutation = useMutation({
@@ -380,7 +393,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
       await shikhoApi.logout().catch(() => undefined)
     },
     onSuccess: () => setStep('reset-success'),
-    onError: (error) => setMessage(errorMessage(error, language)),
+    onError: (error) => { setMessage(errorMessage(error, language)); setShakeKey((k) => k + 1) },
   })
 
   const busy =
@@ -390,35 +403,74 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
     submitOtp.isPending ||
     setPinMutation.isPending
 
+  const phoneDigits = phoneInput.length
+  const phoneComplete = phoneDigits === 11
+  const phoneBorder = message && step === 'phone'
+    ? 'var(--error)'
+    : phoneComplete
+      ? '#059669'
+      : phoneDigits > 0
+        ? 'var(--primary)'
+        : 'var(--border)'
+  const backToPhone = () => {
+    setStep('phone')
+    setMessage('')
+    setOtp('')
+    setPin('')
+    setConfirmPin('')
+  }
+  const stepTitle =
+    step === 'phone'
+      ? tr(language, 'Phone Number', 'মোবাইল নম্বর')
+      : step === 'pin'
+        ? tr(language, 'Enter PIN', 'পিন লিখুন')
+        : step === 'otp'
+          ? authType.toLowerCase() === 'login'
+            ? tr(language, 'Reset PIN', 'পিন রিসেট')
+            : tr(language, 'Verify Phone', 'নম্বর ভেরিফাই')
+          : step === 'set-pin'
+            ? tr(language, 'Set New PIN', 'নতুন পিন সেট করুন')
+            : tr(language, 'All Set!', 'অভিনন্দন!')
+  const stepSubtitle =
+    step === 'phone'
+      ? tr(language, 'Enter your 11-digit number to log in or sign up', 'লগইন বা নতুন অ্যাকাউন্টে ১১ ডিজিটের নম্বর দিন')
+      : step === 'pin'
+        ? tr(language, 'Enter your 6-digit account PIN', 'আপনার ৬ ডিজিটের পিন দিন')
+        : step === 'otp'
+          ? tr(language, `An OTP has been sent to ${phone}`, `আপনার ${phone} নম্বরে OTP পাঠানো হয়েছে`)
+          : step === 'set-pin'
+            ? tr(language, 'Enter your 6-digit account PIN', 'আপনার ৬ ডিজিটের পিন দিন')
+            : ''
+
   return (
     <main className="relative min-h-screen overflow-hidden px-4 py-6 sm:px-8">
-      <div className="pointer-events-none absolute -left-32 -top-32 h-96 w-96 rounded-full bg-[#38BDF8]/25 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-40 -right-24 h-[28rem] w-[28rem] rounded-full bg-[#8B5CF6]/20 blur-3xl" />
+      <div aria-hidden="true" className="auth-aurora auth-blob-a" />
+      <div aria-hidden="true" className="auth-aurora auth-blob-b" />
+      <div aria-hidden="true" className="auth-aurora auth-blob-c" />
 
       <div className="relative mx-auto flex min-h-[calc(100vh-3rem)] max-w-6xl flex-col">
-        <header className="flex items-center justify-between">
+        <header className="auth-enter-down flex items-center justify-between">
           <BrandMark />
           <button className="ghost-btn flex items-center gap-2" onClick={toggleTheme} type="button">
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-            {theme === 'dark' ? 'Light' : 'Dark'}
+            {theme === 'dark' ? tr(language, 'Light', 'লাইট') : tr(language, 'Dark', 'ডার্ক')}
           </button>
         </header>
 
         <section className="grid flex-1 items-center gap-10 py-12 lg:grid-cols-[1.1fr_.9fr]">
-          <div>
-            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-400/10 px-4 py-2 text-sm font-semibold text-sky-600 dark:text-sky-300">
-              <Sparkles size={16} />
-              {tr(language, 'Your classroom, now on the web', 'আপনার ক্লাসরুম, এখন ওয়েবে')}
+          <div className="auth-enter-down">
+            <div className="auth-logo-float mb-6 grid h-[82px] w-[82px] place-items-center rounded-3xl bg-gradient-to-br from-[#1E293B] to-[#0F172A] text-white shadow-2xl dark:from-[#1E293B] dark:to-[#0F172A]">
+              <GraduationCap size={48} />
             </div>
-            <h1 className="font-display max-w-2xl text-5xl font-extrabold leading-[1.05] tracking-tight sm:text-6xl">
-              {tr(language, 'Learn smarter with MaxBird', 'MaxBird-এর সঙ্গে আরও স্মার্টভাবে শিখুন')}
+            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-400/10 px-4 py-2 text-[11px] font-semibold text-sky-600 dark:text-sky-300">
+              <ShieldCheck size={13} />
+              {tr(language, 'Smart Learning Platform', 'স্মার্ট লার্নিং প্ল্যাটফর্ম')}
+            </div>
+            <h1 className="type-display-lg bg-gradient-to-r from-[#0284C7] to-[#0EA5E9] bg-clip-text text-transparent dark:from-[#38BDF8] dark:to-[#22D3EE]">
+              MaxBird
             </h1>
-            <p className="muted mt-5 max-w-xl text-lg leading-8">
-              {tr(
-                language,
-                'Courses, lessons, practice and your library — the same MaxBird logic, with a richer interactive web experience.',
-                'কোর্স, লেসন, প্র্যাকটিস আর লাইব্রেরি — একই MaxBird logic, আরও উন্নত ও interactive web অভিজ্ঞতায়।',
-              )}
+            <p className="muted type-title-sm mt-2">
+              {tr(language, 'Your Digital Learning Academy', 'সহজ ও আনন্দদায়ক ডিজিটাল একাডেমি')}
             </p>
             <div className="mt-8 grid max-w-xl grid-cols-3 gap-3">
               {[
@@ -429,7 +481,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                 const ItemIcon = Icon as typeof BookOpen
                 return (
                   <div className="surface rounded-3xl p-4 shadow-sm transition hover:-translate-y-1 hover:shadow-xl" key={label as string}>
-                    <ItemIcon className="text-[#0284C7]" />
+                    <ItemIcon className="text-[#0284C7] dark:text-[#38BDF8]" />
                     <div className="mt-3 font-bold">{label as string}</div>
                   </div>
                 )
@@ -437,166 +489,297 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
             </div>
           </div>
 
-          <div className="surface rounded-[2rem] p-6 shadow-2xl shadow-sky-950/10 sm:p-8">
-            <h2 className="font-display text-2xl font-extrabold">
-              {step === 'phone' && tr(language, 'Welcome back', 'আবার স্বাগতম')}
-              {step === 'pin' && tr(language, 'Enter your PIN', 'আপনার PIN দিন')}
-              {step === 'otp' && tr(language, 'Enter OTP', 'OTP দিন')}
-              {step === 'set-pin' && tr(language, 'Set your PIN', 'আপনার PIN সেট করুন')}
-              {step === 'reset-success' && tr(language, 'All Set!', 'অভিনন্দন!')}
-            </h2>
-            <p className="muted mt-2">
-              {step === 'phone'
-                ? tr(language, 'Continue with your mobile number.', 'আপনার মোবাইল নম্বর দিয়ে এগিয়ে যান।')
-                : phone}
-            </p>
+          <div className="surface auth-enter-up relative rounded-[30px] p-6 shadow-2xl shadow-sky-950/10 sm:p-8">
+            {(step === 'pin' || step === 'otp') && (
+              <button
+                aria-label={tr(language, 'Back', 'পেছনে')}
+                className="ghost-btn absolute left-4 top-4 grid h-10 w-10 place-items-center !rounded-full !p-0"
+                onClick={backToPhone}
+                type="button"
+              >
+                <ArrowLeft size={19} />
+              </button>
+            )}
+            <div className="text-center">
+              {step === 'otp' && (
+                <div className="mx-auto mb-4 grid h-[72px] w-[72px] place-items-center rounded-full border border-[#C084FC]/40 bg-[#A855F7]/15 text-[#C084FC]">
+                  <MailCheck size={32} />
+                </div>
+              )}
+              {step === 'pin' && (
+                <div className="mx-auto mb-4 grid h-[72px] w-[72px] place-items-center rounded-full border border-[#38BDF8]/40 bg-[#0284C7]/15 text-[#38BDF8]">
+                  <Lock size={32} />
+                </div>
+              )}
+              <h2 className="type-headline-md">{stepTitle}</h2>
+              {stepSubtitle && <p className="muted type-body-md mt-2">{stepSubtitle}</p>}
+            </div>
 
             {message && (
-              <div className="mt-5 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm font-semibold text-rose-600 dark:text-rose-300">
+              <div
+                className="mt-5 rounded-xl border px-4 py-3 text-sm font-semibold"
+                id="auth-error"
+                role="alert"
+                style={{
+                  background: 'color-mix(in srgb, var(--error-container) 55%, transparent)',
+                  borderColor: 'color-mix(in srgb, var(--error) 50%, transparent)',
+                  color: 'var(--error)',
+                }}
+              >
                 {message}
+                {step === 'phone' && hasRateLimitPendingOtp && phoneInput.length >= 10 && (
+                  <button
+                    className="mt-2 block font-bold text-[#0284C7] dark:text-[#38BDF8]"
+                    disabled={busy}
+                    onClick={proceedToOtpDuringCooldown}
+                    type="button"
+                  >
+                    {tr(language, 'Already have an OTP? Enter OTP →', 'ইতিমধ্যে OTP পেয়েছেন? ওটিপি দিন →')}
+                  </button>
+                )}
               </div>
             )}
 
             <div className="mt-6 space-y-4">
               {step === 'phone' && (
                 <>
-                  <input
-                    className="input text-lg"
-                    inputMode="tel"
-                    autoComplete="tel"
-                    placeholder="01XXXXXXXXX"
-                    value={phoneInput}
-                    onChange={(event) => {
-                      let sanitized = normalizeDigits(event.target.value).replace(/\D/g, '')
-                      if (sanitized.startsWith('8801') && sanitized.length > 11) {
-                        sanitized = sanitized.slice(2)
-                      }
-                      if (sanitized.length <= 11) {
-                        setPhoneInput(sanitized)
-                        setMessage('')
+                  <div>
+                    <label className="sr-only" htmlFor="auth-phone">
+                      {tr(language, 'Phone Number', 'মোবাইল নম্বর')}
+                    </label>
+                    <div
+                      className="flex h-[58px] items-stretch overflow-hidden rounded-[18px] border bg-[var(--surface-2)] transition"
+                      style={{ borderColor: phoneBorder, borderWidth: phoneDigits > 0 || message ? 1.8 : 1 }}
+                    >
+                      <div className="flex items-center gap-1.5 bg-[var(--surface-3)] px-3 font-mono text-sm font-extrabold">
+                        <span aria-hidden="true">🇧🇩</span>+880
+                      </div>
+                      <input
+                        aria-describedby={message ? 'auth-error' : undefined}
+                        aria-invalid={Boolean(message) || undefined}
+                        autoComplete="tel"
+                        className="min-w-0 flex-1 bg-transparent px-3 font-mono text-[17px] font-bold tracking-[1.2px] outline-none"
+                        enterKeyHint="done"
+                        id="auth-phone"
+                        inputMode="tel"
+                        name="tel"
+                        onChange={(event) => {
+                          let sanitized = normalizeDigits(event.target.value).replace(/\D/g, '')
+                          if (sanitized.startsWith('8801') && sanitized.length > 11) {
+                            sanitized = sanitized.slice(2)
+                          }
+                          if (sanitized.length <= 11) {
+                            setPhoneInput(sanitized)
+                            setMessage('')
+                          }
+                        }}
+                        onKeyDown={(event) => event.key === 'Enter' && !busy && phoneDigits >= 10 && checkUser.mutate()}
+                        placeholder={tr(language, '01XXXXXXXXX', '০১XXXXXXXXX')}
+                        value={phoneInput}
+                      />
+                      {phoneComplete ? (
+                        <span aria-label={tr(language, 'Complete', 'সম্পূর্ণ')} className="grid w-11 place-items-center text-emerald-600 dark:text-emerald-400">
+                          <Check size={18} />
+                        </span>
+                      ) : phoneDigits > 0 ? (
+                        <button
+                          aria-label={tr(language, 'Clear', 'মুছুন')}
+                          className="muted grid w-11 place-items-center"
+                          onClick={() => setPhoneInput('')}
+                          type="button"
+                        >
+                          <X size={18} />
+                        </button>
+                      ) : (
+                        <span className="w-2" />
+                      )}
+                    </div>
+                    <div aria-hidden="true" className="mt-2 h-1 overflow-hidden rounded-full bg-[var(--surface-3)]">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{ width: `${(phoneDigits / 11) * 100}%`, background: phoneBorder }}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] font-semibold">
+                      <span style={{ color: phoneBorder }}>
+                        {phoneComplete
+                          ? tr(language, '✓ Number complete', '✓ নম্বরটি সম্পূর্ণ হয়েছে')
+                          : phoneDigits > 0
+                            ? tr(language, `${11 - phoneDigits} digits remaining`, `আরও ${toBengaliDigits(11 - phoneDigits)} ডিজিট বাকি`)
+                            : tr(language, 'Bangladesh mobile number', 'বাংলাদেশি মোবাইল নম্বর')}
+                      </span>
+                      <span style={{ color: phoneBorder }}>{toBengaliDigits(phoneDigits)}/১১</span>
+                    </div>
+                  </div>
+                  <button
+                    className="primary-btn flex items-center justify-center gap-2"
+                    disabled={busy || phoneDigits < 10}
+                    onClick={() => checkUser.mutate()}
+                    type="button"
+                  >
+                    {busy ? (
+                      <>
+                        <span className="auth-spinner" />
+                        {tr(language, 'Verifying...', 'যাচাই করা হচ্ছে...')}
+                      </>
+                    ) : (
+                      <>
+                        {tr(language, 'Continue', 'এগিয়ে যান')}
+                        <ArrowRight size={19} />
+                      </>
+                    )}
+                  </button>
+                  <div className="flex gap-3 rounded-2xl border border-sky-400/25 bg-sky-400/10 p-3 text-[11.5px] leading-5">
+                    <Info className="mt-0.5 shrink-0 text-[#0284C7] dark:text-[#38BDF8]" size={15} />
+                    <span>
+                      {tr(
+                        language,
+                        'For new accounts, you can set up your name and institution after OTP verification.',
+                        'নতুন অ্যাকাউন্ট হলে OTP ভেরিফিকেশনের পর নাম ও প্রতিষ্ঠানের তথ্য দিয়ে অ্যাকাউন্ট সম্পন্ন করতে পারবেন।',
+                      )}
+                    </span>
+                  </div>
+                  <p className="muted flex items-center justify-center gap-2 rounded-[14px] bg-[var(--surface-2)] p-3 text-center text-[11px] leading-4">
+                    <ShieldCheck className="shrink-0 text-[#0284C7] dark:text-[#38BDF8]" size={15} />
+                    {tr(language, "By continuing, you agree to MaxBird's Terms & Privacy Policy.", 'এগিয়ে যাওয়ার মাধ্যমে আপনি MaxBird-এর শর্তাবলী ও গোপনীয়তা নীতি মেনে নিচ্ছেন।')}
+                  </p>
+                </>
+              )}
+
+              {step === 'pin' && (
+                <>
+                  <DigitBoxes
+                    autoComplete="current-password"
+                    describedBy={message ? 'auth-error' : undefined}
+                    invalid={Boolean(message)}
+                    label={tr(language, 'Enter your 6-digit account PIN', 'আপনার ৬ ডিজিটের পিন দিন')}
+                    length={6}
+                    name="current-password"
+                    onChange={(next) => {
+                      setPin(next)
+                      setMessage('')
+                    }}
+                    onComplete={(next) => !busy && submitPin.mutate(next)}
+                    onEnter={() => !busy && submitPin.mutate(undefined)}
+                    password
+                    shakeKey={shakeKey}
+                    value={pin}
+                  />
+                  <button
+                    className="w-full text-sm font-bold text-[#0284C7] dark:text-[#38BDF8]"
+                    disabled={busy}
+                    onClick={async () => {
+                      setMessage('')
+                      try {
+                        await sendSms(phone, 'login')
+                      } catch (error) {
+                        setMessage(errorMessage(error, language))
                       }
                     }}
-                    onKeyDown={(event) => event.key === 'Enter' && checkUser.mutate()}
-                  />
-                  <button className="primary-btn" disabled={busy} onClick={() => checkUser.mutate()} type="button">
-                    {busy ? tr(language, 'Please wait…', 'অপেক্ষা করুন…') : tr(language, 'Continue', 'এগিয়ে যান')}
+                    type="button"
+                  >
+                    {tr(language, 'Forgot PIN?', 'পিন ভুলে গেছেন?')}
                   </button>
-                  {hasRateLimitPendingOtp && phoneInput.length >= 10 && (
-                    <button
-                      className="ghost-btn w-full"
-                      disabled={busy}
-                      onClick={proceedToOtpDuringCooldown}
-                      type="button"
-                    >
-                      {tr(language, 'Already have an OTP? Enter OTP →', 'ইতিমধ্যে OTP পেয়েছেন? ওটিপি দিন →')}
-                    </button>
+                  {busy && (
+                    <div className="flex justify-center" role="status">
+                      <span className="auth-spinner !border-sky-400/30 !border-t-[#38BDF8]" />
+                    </div>
                   )}
                 </>
               )}
 
-              {(step === 'pin' || step === 'set-pin') && (
+              {step === 'set-pin' && (
                 <>
-                  <input
-                    className="input text-center text-2xl tracking-[.5em]"
-                    inputMode="numeric"
-                    autoComplete={step === 'pin' ? 'current-password' : 'new-password'}
-                    maxLength={6}
-                    placeholder="••••••"
-                    type="password"
-                    value={pin}
-                    onChange={(event) => {
-                      const next = normalizeDigits(event.target.value).replace(/\D/g, '').slice(0, 6)
+                  <DigitBoxes
+                    autoComplete="new-password"
+                    describedBy={message ? 'auth-error' : undefined}
+                    invalid={Boolean(message)}
+                    label={tr(language, 'Set New PIN', 'নতুন পিন সেট করুন')}
+                    length={6}
+                    name="new-password"
+                    onChange={(next) => {
                       setPin(next)
                       setMessage('')
-                      if (step === 'pin' && next.length === 6 && !busy) submitPin.mutate(next)
                     }}
-                    onKeyDown={(event) =>
-                      event.key === 'Enter' &&
-                      (step === 'pin' ? submitPin.mutate(undefined) : setPinMutation.mutate())
-                    }
+                    password
+                    shakeKey={shakeKey}
+                    value={pin}
                   />
-                  {step === 'set-pin' && (
-                    <input
-                      className="input text-center text-2xl tracking-[.5em]"
-                      inputMode="numeric"
-                      autoComplete="new-password"
-                      maxLength={6}
-                      placeholder={tr(language, 'Confirm PIN', 'পিন নিশ্চিত করুন')}
-                      type="password"
-                      value={confirmPin}
-                      onChange={(event) => {
-                        setConfirmPin(normalizeDigits(event.target.value).replace(/\D/g, '').slice(0, 6))
-                        setMessage('')
-                      }}
-                      onKeyDown={(event) => event.key === 'Enter' && setPinMutation.mutate()}
-                    />
-                  )}
+                  <DigitBoxes
+                    autoComplete="new-password"
+                    autoFocus={false}
+                    describedBy={message ? 'auth-error' : undefined}
+                    invalid={Boolean(message)}
+                    label={tr(language, 'Confirm PIN', 'পিন নিশ্চিত করুন')}
+                    length={6}
+                    name="confirm-password"
+                    onChange={(next) => {
+                      setConfirmPin(next)
+                      setMessage('')
+                    }}
+                    onComplete={() => !busy && pin.length === 6 && setPinMutation.mutate()}
+                    onEnter={() => !busy && setPinMutation.mutate()}
+                    password
+                    value={confirmPin}
+                  />
                   <button
-                    className="primary-btn"
-                    disabled={busy}
-                    onClick={() => (step === 'pin' ? submitPin.mutate(undefined) : setPinMutation.mutate())}
+                    className="primary-btn flex items-center justify-center gap-2"
+                    disabled={busy || pin.length !== 6 || confirmPin.length !== 6}
+                    onClick={() => setPinMutation.mutate()}
                     type="button"
                   >
-                    {busy
-                      ? tr(language, 'Please wait…', 'অপেক্ষা করুন…')
-                      : step === 'pin'
-                        ? tr(language, 'Login', 'লগইন')
-                        : tr(language, 'Set PIN', 'PIN সেট করুন')}
+                    {busy && <span className="auth-spinner" />}
+                    {tr(language, 'Save PIN', 'পিন সেভ করুন')}
                   </button>
-                  {step === 'pin' && (
-                    <button
-                      className="ghost-btn w-full"
-                      disabled={busy}
-                      onClick={async () => {
-                        setMessage('')
-                        try {
-                          await sendSms(phone, 'login')
-                        } catch (error) {
-                          setMessage(errorMessage(error, language))
-                        }
-                      }}
-                      type="button"
-                    >
-                      {tr(language, 'Forgot PIN?', 'PIN ভুলে গেছেন?')}
-                    </button>
-                  )}
                 </>
               )}
 
               {step === 'otp' && (
                 <>
-                  <input
-                    className="input text-center text-2xl tracking-[.5em]"
-                    inputMode="numeric"
+                  <p className="type-label-lg">{tr(language, 'Enter the 4-digit OTP', '৪ সংখ্যার OTP লিখুন')}</p>
+                  <DigitBoxes
                     autoComplete="one-time-code"
-                    maxLength={4}
-                    placeholder="••••"
-                    value={otp}
-                    onChange={(event) => {
-                      const next = normalizeDigits(event.target.value).replace(/\D/g, '').slice(0, 4)
+                    describedBy={message ? 'auth-error' : undefined}
+                    invalid={Boolean(message)}
+                    label={tr(language, 'Enter the 4-digit OTP', '৪ সংখ্যার OTP লিখুন')}
+                    length={4}
+                    name="one-time-code"
+                    onChange={(next) => {
                       setOtp(next)
                       setMessage('')
-                      if (next.length === 4 && !busy) submitOtp.mutate(next)
                     }}
-                    onKeyDown={(event) => event.key === 'Enter' && submitOtp.mutate(undefined)}
+                    onComplete={(next) => !busy && submitOtp.mutate(next)}
+                    onEnter={() => !busy && submitOtp.mutate(undefined)}
+                    shakeKey={shakeKey}
+                    value={otp}
                   />
-                  <button className="primary-btn" disabled={busy} onClick={() => submitOtp.mutate(undefined)} type="button">
-                    {busy ? tr(language, 'Please wait…', 'অপেক্ষা করুন…') : tr(language, 'Verify OTP', 'OTP যাচাই করুন')}
+                  <button
+                    className="flex w-full items-center justify-center gap-2 rounded-[14px] bg-[#8B5CF6] px-4 py-3.5 font-bold text-white shadow-lg shadow-purple-500/25 transition hover:brightness-110 disabled:cursor-not-allowed disabled:bg-[#334155] disabled:text-[#94A3B8]"
+                    disabled={busy || otp.length !== 4}
+                    onClick={() => submitOtp.mutate(undefined)}
+                    type="button"
+                  >
+                    {busy && <span className="auth-spinner" />}
+                    {tr(language, 'Verify', 'ভেরিফাই করুন')}
                   </button>
+                  <p className="muted text-center text-[13px]">{tr(language, "Didn't receive OTP?", 'OTP পাননি?')}</p>
                   {otpRemainingSeconds > 0 ? (
-                    <p className="muted text-center text-sm font-semibold">
+                    <p aria-live="polite" className="muted text-center text-[13px]">
                       {tr(language, 'You can request a new OTP in:', 'নতুন OTP পাঠাতে অপেক্ষা করুন:')}{' '}
-                      <span className="font-extrabold text-rose-500">
-                        {String(Math.floor(otpRemainingSeconds / 60)).padStart(2, '0')} :{' '}
-                        {String(otpRemainingSeconds % 60).padStart(2, '0')}{' '}
-                        {otpRemainingSeconds < 60
-                          ? tr(language, 'sec', 'সেকেন্ড')
-                          : tr(language, 'min', 'মিনিট')}
+                      <span className="text-[15px] font-bold text-[#EC4899]">
+                        {language === 'bn'
+                          ? toBengaliDigits(String(Math.floor(otpRemainingSeconds / 60)).padStart(2, '0'))
+                          : String(Math.floor(otpRemainingSeconds / 60)).padStart(2, '0')}{' '}
+                        :{' '}
+                        {language === 'bn'
+                          ? toBengaliDigits(String(otpRemainingSeconds % 60).padStart(2, '0'))
+                          : String(otpRemainingSeconds % 60).padStart(2, '0')}{' '}
+                        {otpRemainingSeconds < 60 ? tr(language, 'sec', 'সেকেন্ড') : tr(language, 'min', 'মিনিট')}
                       </span>
                     </p>
                   ) : (
                     <button
-                      className="ghost-btn w-full"
+                      className="w-full text-sm font-bold text-[#C084FC]"
                       disabled={busy}
                       onClick={async () => {
                         setMessage('')
@@ -611,17 +794,23 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                       {tr(language, 'Resend OTP', 'পুনরায় OTP পাঠান')}
                     </button>
                   )}
+                  <div className="flex items-center justify-between rounded-[18px] border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
+                    <div>
+                      <div className="muted text-xs">{tr(language, 'Wrong phone number?', 'নম্বরটি ভুল?')}</div>
+                      <div className="font-bold">{phone.replace(/^88/, '')}</div>
+                    </div>
+                    <button className="flex items-center gap-1 text-[13px] font-semibold text-[#60A5FA]" onClick={backToPhone} type="button">
+                      <Pencil size={16} />
+                      {tr(language, 'Change', 'পরিবর্তন')}
+                    </button>
+                  </div>
                 </>
               )}
 
               {step === 'reset-success' && (
                 <>
                   <p className="muted text-center font-semibold">
-                    {tr(
-                      language,
-                      'Your account is ready. Log in with your PIN to continue.',
-                      'আপনার অ্যাকাউন্ট প্রস্তুত। পিন দিয়ে লগইন করে এগিয়ে যান।',
-                    )}
+                    {tr(language, 'Your account is ready. Log in with your PIN to continue.', 'আপনার অ্যাকাউন্ট প্রস্তুত। পিন দিয়ে লগইন করে এগিয়ে যান।')}
                   </p>
                   <button
                     className="primary-btn"
@@ -639,18 +828,8 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                 </>
               )}
 
-              {step !== 'phone' && step !== 'reset-success' && (
-                <button
-                  className="muted w-full text-sm font-semibold"
-                  onClick={() => {
-                    setStep('phone')
-                    setMessage('')
-                    setOtp('')
-                    setPin('')
-                    setConfirmPin('')
-                  }}
-                  type="button"
-                >
+              {step === 'set-pin' && (
+                <button className="muted w-full text-sm font-semibold" onClick={backToPhone} type="button">
                   {tr(language, 'Use another number', 'অন্য নম্বর ব্যবহার করুন')}
                 </button>
               )}
@@ -993,6 +1172,8 @@ function MainApp({
 
 function AuthenticatedApp({ canViewProfiles }: { canViewProfiles: boolean }) {
   const queryClient = useQueryClient()
+  const { language } = usePreferences()
+  const [sessionExpired, setSessionExpired] = useState(false)
   const sessionQuery = useQuery({
     queryKey: ['session'],
     queryFn: shikhoApi.session,
@@ -1002,6 +1183,15 @@ function AuthenticatedApp({ canViewProfiles }: { canViewProfiles: boolean }) {
   useEffect(() => {
     document.title = 'MaxBird'
   }, [])
+
+  // SessionExpiredDialog: shown on core 401, suppressed on the auth screen.
+  useEffect(() => {
+    const onUnauthorized = () => {
+      if (sessionQuery.data?.authenticated) setSessionExpired(true)
+    }
+    window.addEventListener('maxbird:unauthorized', onUnauthorized)
+    return () => window.removeEventListener('maxbird:unauthorized', onUnauthorized)
+  }, [sessionQuery.data?.authenticated])
 
   if (sessionQuery.isLoading) {
     return (
@@ -1023,8 +1213,24 @@ function AuthenticatedApp({ canViewProfiles }: { canViewProfiles: boolean }) {
   }
 
   return (
-    <MainApp
-      canViewProfiles={canViewProfiles}
+    <>
+      {sessionExpired && (
+        <SessionExpiredDialog
+          language={language}
+          onLoginAgain={async () => {
+            setSessionExpired(false)
+            try {
+              await logoutOneSignal()
+              await shikhoApi.logout()
+            } finally {
+              queryClient.clear()
+              await queryClient.invalidateQueries({ queryKey: ['session'] })
+            }
+          }}
+        />
+      )}
+      <MainApp
+        canViewProfiles={canViewProfiles}
       onLogout={async () => {
         try {
           await logoutOneSignal()
@@ -1034,8 +1240,9 @@ function AuthenticatedApp({ canViewProfiles }: { canViewProfiles: boolean }) {
           await queryClient.invalidateQueries({ queryKey: ['session'] })
         }
       }}
-      userId={sessionQuery.data.user_id}
-    />
+        userId={sessionQuery.data.user_id}
+      />
+    </>
   )
 }
 

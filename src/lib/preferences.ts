@@ -45,6 +45,15 @@ function resolveTheme(mode: ThemeModeSetting): ThemeMode {
 
 function applyTheme(theme: ThemeMode) {
   document.documentElement.classList.toggle('dark', theme === 'dark')
+  // Theme.kt edge-to-edge chrome: browser theme-color follows the canvas.
+  const color = theme === 'dark' ? '#070D19' : '#F6F9FC'
+  document
+    .querySelectorAll('meta[name="theme-color"]')
+    .forEach((meta) => meta.setAttribute('content', color))
+}
+
+function applyLanguage(language: AppLanguage) {
+  document.documentElement.lang = language
 }
 
 function initialHeaderWallpaper(): HeaderWallpaperConfig {
@@ -65,6 +74,7 @@ function initialHeaderWallpaper(): HeaderWallpaperConfig {
 const startingThemeMode = initialThemeMode()
 const startingTheme = resolveTheme(startingThemeMode)
 applyTheme(startingTheme)
+applyLanguage(initialLanguage())
 
 export const usePreferences = create<PreferencesState>((set, get) => ({
   language: initialLanguage(),
@@ -72,6 +82,7 @@ export const usePreferences = create<PreferencesState>((set, get) => ({
   themeMode: startingThemeMode,
   setLanguage: (language) => {
     localStorage.setItem('app_language', language)
+    applyLanguage(language)
     set({ language })
   },
   setTheme: (theme) => {
