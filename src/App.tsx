@@ -92,6 +92,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
   const [authType, setAuthType] = useState('signup')
   const [otp, setOtp] = useState('')
   const [pin, setPin] = useState('')
+  const [confirmPin, setConfirmPin] = useState('')
   const [isSignup, setIsSignup] = useState(false)
   const [lastVerifiedOtp, setLastVerifiedOtp] = useState('')
   const [message, setMessage] = useState('')
@@ -144,8 +145,8 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
   const submitPin = useMutation({
     mutationFn: async () => {
       const cleanPin = normalizeDigits(pin).replace(/\D/g, '')
-      if (cleanPin.length !== 4) {
-        throw new Error(tr(language, 'Enter your 4-digit PIN.', 'আপনার ৪ ডিজিটের PIN দিন।'))
+      if (cleanPin.length !== 6) {
+        throw new Error(tr(language, 'Enter your 6-digit PIN.', 'আপনার ৬ ডিজিটের পিন দিন।'))
       }
       const response = await shikhoApi.login(phone, cleanPin)
       if (!response.authenticated) {
@@ -221,8 +222,11 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
   const setPinMutation = useMutation({
     mutationFn: async () => {
       const cleanPin = normalizeDigits(pin).replace(/\D/g, '')
-      if (cleanPin.length !== 4) {
-        throw new Error(tr(language, 'Set a 4-digit PIN.', '৪ ডিজিটের PIN সেট করুন।'))
+      if (cleanPin.length !== 6) {
+        throw new Error(tr(language, 'PIN must be 6 digits', 'পিন অবশ্যই ৬ ডিজিটের হতে হবে'))
+      }
+      if (cleanPin !== normalizeDigits(confirmPin).replace(/\D/g, '')) {
+        throw new Error(tr(language, 'PINs do not match', 'উভয় পিন একই হতে হবে'))
       }
 
       const session = await shikhoApi.session()
@@ -344,17 +348,35 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                   <input
                     className="input text-center text-2xl tracking-[.5em]"
                     inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={4}
-                    placeholder="••••"
+                    autoComplete={step === 'pin' ? 'current-password' : 'new-password'}
+                    maxLength={6}
+                    placeholder="••••••"
                     type="password"
                     value={pin}
-                    onChange={(event) => setPin(event.target.value)}
+                    onChange={(event) => {
+                      const next = normalizeDigits(event.target.value).replace(/\D/g, '').slice(0, 6)
+                      setPin(next)
+                    }}
                     onKeyDown={(event) =>
                       event.key === 'Enter' &&
                       (step === 'pin' ? submitPin.mutate() : setPinMutation.mutate())
                     }
                   />
+                  {step === 'set-pin' && (
+                    <input
+                      className="input text-center text-2xl tracking-[.5em]"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      maxLength={6}
+                      placeholder={tr(language, 'Confirm PIN', 'পিন নিশ্চিত করুন')}
+                      type="password"
+                      value={confirmPin}
+                      onChange={(event) =>
+                        setConfirmPin(normalizeDigits(event.target.value).replace(/\D/g, '').slice(0, 6))
+                      }
+                      onKeyDown={(event) => event.key === 'Enter' && setPinMutation.mutate()}
+                    />
+                  )}
                   <button
                     className="primary-btn"
                     disabled={busy}
@@ -436,6 +458,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                     setMessage('')
                     setOtp('')
                     setPin('')
+                    setConfirmPin('')
                   }}
                   type="button"
                 >
