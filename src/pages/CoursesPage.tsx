@@ -26,6 +26,7 @@ const PracticeQuizPanel = lazy(() => import('../components/PracticeQuizPanel'))
 const CourseCommercePanel = lazy(() => import('../components/CourseCommercePanel'))
 const SmartNotesPanel = lazy(() => import('../components/SmartNotesPanel'))
 const ChapterExamPanel = lazy(() => import('../components/ChapterExamPanel'))
+const AnimatedLessonsPanel = lazy(() => import('../components/AnimatedLessonsPanel'))
 import { tr, usePreferences } from '../lib/preferences'
 
 export interface CourseProfile {
@@ -81,6 +82,7 @@ export default function CoursesPage({
   const [showPracticeQuiz, setShowPracticeQuiz] = useState(false)
   const [showSmartNotes, setShowSmartNotes] = useState(false)
   const [showChapterExam, setShowChapterExam] = useState(false)
+  const [showAnimatedLessons, setShowAnimatedLessons] = useState(false)
   const [commerceProgram, setCommerceProgram] = useState<EnrolledProgram | null>(null)
 
   const className = profile?.class?.code?.trim() ?? ''
@@ -285,6 +287,7 @@ export default function CoursesPage({
             setShowPracticeQuiz(false)
                   setShowSmartNotes(false)
                   setShowChapterExam(false)
+                  setShowAnimatedLessons(false)
                 }}
                 type="button"
               >
@@ -318,6 +321,7 @@ export default function CoursesPage({
             setShowPracticeQuiz(false)
                   setShowSmartNotes(false)
                   setShowChapterExam(false)
+                  setShowAnimatedLessons(false)
                 }}
                 type="button"
               >
@@ -384,6 +388,7 @@ export default function CoursesPage({
             setShowPracticeQuiz(false)
                     setShowSmartNotes(false)
                     setShowChapterExam(false)
+                    setShowAnimatedLessons(false)
                   }}
                   type="button"
                 >
@@ -449,6 +454,15 @@ export default function CoursesPage({
                   {showChapterExam
                     ? tr(language, 'Hide chapter exam', 'অধ্যায় পরীক্ষা লুকান')
                     : tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা')}
+                </button>
+                <button
+                  className="ghost-btn"
+                  onClick={() => setShowAnimatedLessons((value) => !value)}
+                  type="button"
+                >
+                  {showAnimatedLessons
+                    ? tr(language, 'Hide animated lessons', 'অ্যানিমেটেড লেসন লুকান')
+                    : tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসন')}
                 </button>
               </div>
             </div>
@@ -526,6 +540,30 @@ export default function CoursesPage({
                     siblingLessons: lessonsQuery.data ?? [],
                   }}
                   programId={selectedProgram.id}
+                />
+              </Suspense>
+            )}
+
+            {showAnimatedLessons && (
+              <Suspense
+                fallback={
+                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                    {tr(language, 'Loading animated lessons…', 'অ্যানিমেটেড লেসন লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                <AnimatedLessonsPanel
+                  altChapterId={selectedChapter.id}
+                  chapterId={selectedChapter.chapter_id || selectedChapter.id}
+                  chapterName={selectedChapter.chapter_name || selectedChapter.name || ''}
+                  programId={selectedProgram.id}
+                  subjectCode={selectedSubjectCode}
+                  subjectTitle={selectedSubject?.display_bn || selectedSubjectCode}
+                  watermark={
+                    [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
+                    profile?.user?.phone ||
+                    ''
+                  }
                 />
               </Suspense>
             )}

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
   ArrowRight,
+  Bookmark,
+  BookmarkCheck,
   CheckCircle2,
   Clock3,
   ListChecks,
@@ -14,6 +16,7 @@ import { db } from '../lib/db'
 import { tr, usePreferences } from '../lib/preferences'
 import {
   checkPracticeQuizAccess,
+  createSavedQuestion,
   fetchMcqSessionFeedback,
   fetchQuizResultSummary,
   fetchSubjectChaptersWithQuestionCounts,
@@ -99,6 +102,7 @@ export default function PracticeQuizPanel({
   chapterId,
 }: PracticeQuizPanelProps) {
   const { language } = usePreferences()
+  const queryClient = useQueryClient()
   const [stage, setStage] = useState<Stage>('setup')
   const [selectedChapterIds, setSelectedChapterIds] = useState<Set<string>>(new Set())
   const [showAllChapters, setShowAllChapters] = useState(false)
@@ -113,11 +117,23 @@ export default function PracticeQuizPanel({
   const [result, setResult] = useState<QuizResultSummaryPayload | null>(null)
   const [feedback, setFeedback] = useState<PracticeQuizSessionItem | null>(null)
   const [feedbackFilter, setFeedbackFilter] = useState<FeedbackFilter>('ALL')
+  const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set())
+  const [bookmarkMessage, setBookmarkMessage] = useState('')
   const quizStartRef = useRef(0)
   const questionStartRef = useRef(0)
   const timestampsRef = useRef<Record<string, { start: string; submit: string }>>({})
   const saveTimerRef = useRef<number | null>(null)
   const submittedRef = useRef(false)
+
+  useEffect(() => {
+    if (stage !== 'feedback') return
+    void db.savedItems
+      .where('type')
+      .equals('QUESTION')
+      .toArray()
+      .then((items) => setBookmarkedIds(new Set(items.map((item) => item.id))))
+      .catch(() => undefined)
+  }, [stage])
 
   const hierarchyQuery = useQuery({
     queryKey: ['quiz-hierarchy', subjectCode, subjectTitle, classCode, group],
@@ -134,6 +150,55 @@ export default function PracticeQuizPanel({
       return { ...hierarchy, limits }
     },
   })
+
+  const toggleBookmark = async (questionId: string) => {
+    const isBookmarked = bookmarkedIds.has(questionId)
+    if (isBookmarked) {
+      setBookmarkedIds((current) => {
+        const next = new Set(current)
+        next.delete(questionId)
+        return next
+      })
+      setBookmarkMessage(tr(language, 'Bookmark removed', 'বুকমার্ক সরানো হয়েছে'))
+      await db.savedItems.delete(questionId).catch(() => undefined)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['saved-items'] }),
+        queryClient.invalidateQueries({ queryKey: ['home-local-progress'] }),
+      ])
+      return
+    }
+    setBookmarkedIds((current) => new Set(current).add(questionId))
+    setBookmarkMessage(tr(language, 'Question saved', 'প্রশ্নটি সংরক্ষণ করা হয়েছে'))
+    const question =
+      feedback?.questions?.find((item) => item.id === questionId) ??
+      session?.questions?.find((item) => item.id === questionId)
+    const answer = feedback?.question_answer?.find((item) => item.id === questionId)
+    const chapterName = question?.chapter?.name || targetChapterName || null
+    await db.savedItems
+      .put({
+        id: questionId,
+        type: 'QUESTION',
+        title: question?.title?.trim() || tr(language, 'Question', 'প্রশ্ন'),
+        subtitle: [subjectTitle, chapterName].filter(Boolean).join(' • '),
+        contentJson: JSON.stringify({
+          options: (question?.mcq_options ?? []).map((option) => ({
+            no: option.no ?? '',
+            description: option.description ?? '',
+          })),
+          correctOption: answer?.correct_ans || question?.correct_option || '',
+          userGivenAns: answers[questionId] || answer?.given_ans || question?.given_ans || '',
+          explanation: question?.solution || '',
+          chapterName,
+        }),
+        timestamp: Date.now(),
+      })
+      .catch(() => undefined)
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['saved-items'] }),
+      queryClient.invalidateQueries({ queryKey: ['home-local-progress'] }),
+    ])
+    if (session?.id) await createSavedQuestion(session.id, questionId).catch(() => false)
+  }
 
   const matchedChapter = useMemo(() => {
     const chapters = hierarchyQuery.data?.chapters ?? []
@@ -628,9 +693,12 @@ export default function PracticeQuizPanel({
     return (
       <section className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-display text-2xl font-extrabold">
-            {tr(language, 'Solutions', 'সলিউশন')}
-          </h3>
+          <div>
+            <h3 className="font-display text-2xl font-extrabold">
+              {tr(language, 'Solutions', 'সলিউশন')}
+            </h3>
+            {bookmarkMessage && <p className="mt-1 text-sm font-bold text-[#0284C7]">{bookmarkMessage}</p>}
+          </div>
           <div className="flex flex-wrap gap-2">
             {(
               [
@@ -659,9 +727,21 @@ export default function PracticeQuizPanel({
           const correct = answer?.correct_ans || question.correct_option
           return (
             <article className="surface rounded-[1.75rem] p-5 shadow-sm sm:p-6" key={question.id}>
-              <p className="text-sm font-extrabold text-[#0284C7]">
-                {tr(language, 'Question', 'প্রশ্ন')} {question.question_no || index + 1}
-              </p>
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-sm font-extrabold text-[#0284C7]">
+                  {tr(language, 'Question', 'প্রশ্ন')} {question.question_no || index + 1}
+                </p>
+                <button
+                  className="ghost-btn inline-flex items-center gap-2 !px-4 !py-2 text-sm"
+                  onClick={() => void toggleBookmark(question.id)}
+                  type="button"
+                >
+                  {bookmarkedIds.has(question.id) ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}
+                  {bookmarkedIds.has(question.id)
+                    ? tr(language, 'Saved', 'সংরক্ষিত')
+                    : tr(language, 'Save question', 'প্রশ্ন সংরক্ষণ করুন')}
+                </button>
+              </div>
               <div className="font-display mt-2 text-lg font-extrabold leading-relaxed">
                 <RichContent text={question.title || question.description} />
               </div>

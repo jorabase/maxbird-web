@@ -548,3 +548,28 @@ export async function getMcqSession(
   )
   return response.data?.getMcqSession?.session ?? null
 }
+
+export async function createSavedQuestion(
+  sessionId: string,
+  questionId: string,
+): Promise<boolean> {
+  const response = await shikhoApi.graphql<{
+    createSavedQuestion?: { id?: string | null } | null
+  }>(
+    'CreateSavedQuestion',
+    `mutation CreateSavedQuestion($session_id: String = "", $question_id: String = "") {
+      createSavedQuestion(question_id: $question_id, session_id: $session_id) {
+        allocated_marks allocated_time
+        chapter { id name no }
+        class correct_option description created_at difficulty_level given_answer
+        has_math_equation id is_correct is_deleted is_submitted markdown_version
+        mcq_options { description no }
+        question_id question_type session_id solution source
+        subject { code display display_bn id }
+        title updated_at
+      }
+    }`,
+    { session_id: sessionId, question_id: questionId },
+  )
+  return Boolean(response.data?.createSavedQuestion?.id)
+}
