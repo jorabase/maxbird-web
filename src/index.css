@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", "Hind Siliguri", sans-serif;
+  --font-body: "Hind Siliguri", "Plus Jakarta Sans", sans-serif;
+  --color-navy-950: #070D19;
+  --color-navy-900: #0B1426;
+  --color-navy-850: #111C2D;
+  --color-navy-800: #1A283F;
+  --color-navy-border: #1E2E47;
+  --color-brand: #0284C7;
+  --color-brand-dark: #0369A1;
+  --color-skybrand: #38BDF8;
+  --color-cyanbrand: #00B4D8;
+  --color-emeraldbrand: #10B981;
+  --color-greenbrand: #22C55E;
+  --color-amberbrand: #F59E0B;
+  --color-rosebrand: #E11D48;
+  --color-purplebrand: #8B5CF6;
+}
+
+:root {
+  color-scheme: light;
+  --canvas: #F6F9FC;
+  --surface: #FFFFFF;
+  --surface-2: #EEF4FA;
+  --text: #0F172A;
+  --muted: #64748B;
+  --border: #E2E8F0;
+}
+
+.dark {
+  color-scheme: dark;
+  --canvas: #070D19;
+  --surface: #0B1426;
+  --surface-2: #111C2D;
+  --surface-3: #1A283F;
+  --text: #F8FAFC;
+  --muted: #94A3B8;
+  --border: #1E2E47;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { min-height: 100%; }
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-body);
+}
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .55; }
+.font-display { font-family: var(--font-display); }
+.surface { background: var(--surface); border: 1px solid var(--border); }
+.surface-2 { background: var(--surface-2); border: 1px solid var(--border); }
+.muted { color: var(--muted); }
+.input {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: 16px;
+  padding: 14px 16px;
+  outline: none;
+}
+.input:focus { border-color: #0284C7; box-shadow: 0 0 0 3px rgb(2 132 199 / .18); }
+.primary-btn {
+  width: 100%;
+  border: 0;
+  border-radius: 16px;
+  padding: 14px 18px;
+  background: linear-gradient(135deg, #0284C7, #00B4D8);
+  color: white;
+  font-weight: 700;
+}
+.ghost-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 10px 14px;
+  font-weight: 600;
+}

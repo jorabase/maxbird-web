@@ -1,0 +1,11 @@
+node_modules
+dist
+.wrangler
+.dev.vars
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+google-services.json
+keystore_base64.txt
