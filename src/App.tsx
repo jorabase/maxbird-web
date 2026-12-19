@@ -25,6 +25,7 @@ import {
 import { tr, usePreferences } from './lib/preferences'
 import CoursesPage from './pages/CoursesPage'
 const LibraryPage = lazy(() => import('./pages/LibraryPage'))
+import HomePage from './pages/HomePage'
 
 type AuthStep = 'phone' | 'pin' | 'otp' | 'set-pin' | 'reset-success'
 type Tab = 'home' | 'courses' | 'library' | 'settings'
@@ -41,18 +42,6 @@ interface ProfileData {
     school?: { id?: string; name?: string }
     user?: { phone?: string; email?: string }
   }
-}
-
-interface Notice {
-  id: string
-  title: string
-  description: string
-  image_url?: string | null
-  action_url?: string | null
-  action_button_text?: string | null
-  priority?: number
-  is_active?: boolean
-  show_as_popup?: boolean
 }
 
 function errorMessage(error: unknown, language: 'bn' | 'en'): string {
@@ -441,16 +430,6 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
   )
 }
 
-function EmptyState({ title, description }: { title: string; description: string }) {
-  return (
-    <div className="surface rounded-[2rem] p-8 text-center">
-      <Sparkles className="mx-auto text-[#0284C7]" size={34} />
-      <h3 className="font-display mt-4 text-xl font-extrabold">{title}</h3>
-      <p className="muted mx-auto mt-2 max-w-md">{description}</p>
-    </div>
-  )
-}
-
 function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void }) {
   const { language, setLanguage, theme, toggleTheme } = usePreferences()
   const [tab, setTab] = useState<Tab>('home')
@@ -465,15 +444,6 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
       if (response.errors?.length) throw new Error(response.errors[0].message)
       return response.data?.profile
     },
-  })
-
-  const noticesQuery = useQuery({
-    queryKey: ['app-notices'],
-    queryFn: () =>
-      shikhoApi.supabaseTable<Notice[]>(
-        'app_notices',
-        '?is_active=eq.true&order=priority.desc,created_at.desc',
-      ),
   })
 
   const profile = profileQuery.data
@@ -551,81 +521,12 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
         </header>
 
         {tab === 'home' && (
-          <section className="space-y-6">
-            <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6] p-7 text-white shadow-2xl shadow-sky-950/20 sm:p-10">
-              <div className="absolute -right-16 -top-20 h-64 w-64 rounded-full bg-white/15 blur-2xl" />
-              <div className="relative max-w-2xl">
-                <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-bold">
-                  <Sparkles size={16} />
-                  MaxBird Web
-                </div>
-                <h2 className="font-display text-4xl font-extrabold leading-tight sm:text-5xl">
-                  {tr(language, 'Your next lesson is waiting', 'আপনার পরের লেসন অপেক্ষা করছে')}
-                </h2>
-                <p className="mt-4 text-white/85">
-                  {tr(
-                    language,
-                    'Continue from your courses, practice with confidence and keep your learning streak alive.',
-                    'কোর্স থেকে শেখা চালিয়ে যান, আত্মবিশ্বাসের সঙ্গে প্র্যাকটিস করুন এবং শেখার ধারাবাহিকতা ধরে রাখুন।',
-                  )}
-                </p>
-                <button
-                  className="mt-7 rounded-2xl bg-white px-6 py-3 font-extrabold text-[#0369A1] shadow-lg transition hover:-translate-y-0.5"
-                  onClick={() => setTab('courses')}
-                  type="button"
-                >
-                  {tr(language, 'Open courses', 'কোর্স খুলুন')}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <h3 className="font-display mb-4 text-2xl font-extrabold">
-                {tr(language, 'Notices', 'নোটিশ')}
-              </h3>
-              {noticesQuery.isLoading && (
-                <EmptyState
-                  title={tr(language, 'Loading notices…', 'নোটিশ লোড হচ্ছে…')}
-                  description={tr(language, 'Please wait a moment.', 'একটু অপেক্ষা করুন।')}
-                />
-              )}
-              {noticesQuery.isError && (
-                <EmptyState
-                  title={tr(language, 'Notices are unavailable', 'নোটিশ পাওয়া যাচ্ছে না')}
-                  description={errorMessage(noticesQuery.error, language)}
-                />
-              )}
-              {noticesQuery.data?.length === 0 && (
-                <EmptyState
-                  title={tr(language, 'No active notices', 'কোনো সক্রিয় নোটিশ নেই')}
-                  description={tr(language, 'New notices will appear here.', 'নতুন নোটিশ এখানে দেখা যাবে।')}
-                />
-              )}
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {noticesQuery.data?.map((notice) => (
-                  <article className="surface overflow-hidden rounded-[1.75rem] shadow-sm transition hover:-translate-y-1 hover:shadow-xl" key={notice.id}>
-                    {notice.image_url && (
-                      <img alt="" className="h-40 w-full object-cover" src={notice.image_url} />
-                    )}
-                    <div className="p-5">
-                      <h4 className="font-display text-lg font-extrabold">{notice.title}</h4>
-                      <p className="muted mt-2 line-clamp-3">{notice.description}</p>
-                      {notice.action_url && (
-                        <a
-                          className="mt-4 inline-flex font-extrabold text-[#0284C7]"
-                          href={notice.action_url}
-                          rel="noreferrer"
-                          target="_blank"
-                        >
-                          {notice.action_button_text || tr(language, 'View details', 'বিস্তারিত দেখুন')}
-                        </a>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </div>
-          </section>
+          <HomePage
+            onOpenCourses={() => setTab('courses')}
+            onOpenLibrary={() => setTab('library')}
+            profile={profile}
+            userId={userId}
+          />
         )}
 
         {tab === 'courses' && <CoursesPage profile={profile} userId={userId} />}
