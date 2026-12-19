@@ -22,6 +22,7 @@ import {
   type StudentLessonItem,
 } from '../lib/lessons'
 const LessonPlayer = lazy(() => import('../components/LessonPlayer'))
+const PracticeQuizPanel = lazy(() => import('../components/PracticeQuizPanel'))
 import { tr, usePreferences } from '../lib/preferences'
 
 export interface CourseProfile {
@@ -74,6 +75,7 @@ export default function CoursesPage({
   const [selectedSubjectCode, setSelectedSubjectCode] = useState<string>('')
   const [selectedChapter, setSelectedChapter] = useState<AcademicChapter | null>(null)
   const [selectedLesson, setSelectedLesson] = useState<StudentLessonItem | null>(null)
+  const [showPracticeQuiz, setShowPracticeQuiz] = useState(false)
 
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
@@ -232,6 +234,7 @@ export default function CoursesPage({
             setSelectedSubjectCode('')
             setSelectedChapter(null)
             setSelectedLesson(null)
+            setShowPracticeQuiz(false)
           }}
           type="button"
         >
@@ -273,6 +276,7 @@ export default function CoursesPage({
                   setSelectedSubjectCode('')
                   setSelectedChapter(null)
                   setSelectedLesson(null)
+            setShowPracticeQuiz(false)
                 }}
                 type="button"
               >
@@ -303,6 +307,7 @@ export default function CoursesPage({
                   setSelectedSubjectCode(subject.code)
                   setSelectedChapter(null)
                   setSelectedLesson(null)
+            setShowPracticeQuiz(false)
                 }}
                 type="button"
               >
@@ -366,6 +371,7 @@ export default function CoursesPage({
                   onClick={() => {
                     setSelectedChapter(chapter)
                     setSelectedLesson(null)
+            setShowPracticeQuiz(false)
                   }}
                   type="button"
                 >
@@ -401,10 +407,42 @@ export default function CoursesPage({
                     tr(language, 'Chapter lessons', 'অধ্যায়ের লেসন')}
                 </h3>
               </div>
-              <span className="surface rounded-full px-4 py-2 text-sm font-extrabold">
-                {lessonsQuery.data?.length ?? 0} {tr(language, 'lessons', 'লেসন')}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="surface rounded-full px-4 py-2 text-sm font-extrabold">
+                  {lessonsQuery.data?.length ?? 0} {tr(language, 'lessons', 'লেসন')}
+                </span>
+                <button
+                  className="primary-btn"
+                  onClick={() => setShowPracticeQuiz((value) => !value)}
+                  type="button"
+                >
+                  {showPracticeQuiz
+                    ? tr(language, 'Hide practice quiz', 'প্র্যাকটিস কুইজ লুকান')
+                    : tr(language, 'Practice Quiz', 'প্র্যাকটিস কুইজ')}
+                </button>
+              </div>
             </div>
+
+            {showPracticeQuiz && (
+              <Suspense
+                fallback={
+                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                    {tr(language, 'Loading practice quiz…', 'প্র্যাকটিস কুইজ লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                <PracticeQuizPanel
+                  chapterId={selectedChapter.chapter_id || selectedChapter.id}
+                  classCode={profile?.class?.code}
+                  group={profile?.study_group}
+                  programId={selectedProgram.id}
+                  subjectCode={selectedSubjectCode}
+                  subjectTitle={selectedSubject?.display_bn || selectedSubjectCode}
+                  targetChapterId={selectedChapter.chapter_id || selectedChapter.id}
+                  targetChapterName={selectedChapter.chapter_name || selectedChapter.name}
+                />
+              </Suspense>
+            )}
 
             {lessonsQuery.isLoading && (
               <div className="surface rounded-[2rem] p-8 text-center font-bold">
