@@ -558,7 +558,29 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
     if (route === 'shikho/graphql' && request.method === 'POST') {
       const body = await readJson(request)
-      return proxyShikho('/graphql', body, cookies, true)
+      const upstream = await proxyShikho('/graphql', body, cookies, true)
+      // ChangeSyllabus returns fresh auth tokens. Android stores them in
+      // SessionManager; web stores them only in HttpOnly cookies and strips
+      // token fields before the response reaches the browser.
+      if (body.operationName === 'ChangeSyllabus') {
+        const payload = (await upstream.clone().json().catch(() => null)) as
+          | { data?: { changeSyllabus?: Record<string, unknown> | null }; errors?: unknown }
+          | null
+        const tokens = payload?.data?.changeSyllabus
+        if (tokens && typeof tokens === 'object') {
+          return withCookies(
+            json(
+              {
+                data: { changeSyllabus: { authenticated: true } },
+                errors: payload?.errors ?? null,
+              },
+              upstream.status,
+            ),
+            sessionCookies(tokens, cookies.mb_phone),
+          )
+        }
+      }
+      return upstream
     }
 
     if (route.startsWith('supabase/')) {

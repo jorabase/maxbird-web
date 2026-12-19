@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Bookmark,
@@ -25,6 +25,8 @@ import {
   type ProfileFormState,
   type SchoolItem,
 } from '../lib/profile'
+
+const SyllabusChangePanel = lazy(() => import('../components/SyllabusChangePanel'))
 
 export const WALLPAPER_PRESETS = [
   {
@@ -489,6 +491,20 @@ export default function SettingsPage({
           {saveMutation.isPending ? tr(language, 'Saving…', 'সংরক্ষণ হচ্ছে…') : tr(language, 'Save profile', 'প্রোফাইল সংরক্ষণ করুন')}
         </button>
       </div>
+
+      <Suspense
+        fallback={
+          <div className="surface rounded-[2rem] p-8 text-center font-bold">
+            {tr(language, 'Loading syllabus…', 'সিলেবাস লোড হচ্ছে…')}
+          </div>
+        }
+      >
+        <SyllabusChangePanel
+          currentClassCode={profile?.class?.code}
+          currentGroup={profile?.study_group}
+          currentPassingYear={profile?.passing_year}
+        />
+      </Suspense>
 
       <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
         <h3 className="font-display inline-flex items-center gap-2 text-2xl font-extrabold">
