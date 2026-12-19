@@ -1,7 +1,10 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, BookOpen, CalendarClock, CheckCircle2, ChevronRight, Clapperboard, ClipboardList, LayoutGrid, ListChecks, LockKeyhole, NotebookTabs, PlayCircle, Radio, RefreshCw, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { ArrowLeft, BookOpen, CheckCircle2, ChevronRight, CircleCheck, ClipboardList, Clock, Compass, Inbox, LayoutGrid, LockKeyhole, PlayCircle, RefreshCw, SlidersHorizontal, Sparkles, Tv } from 'lucide-react'
 import {
+  academicChapterAltId,
+  academicChapterEffectiveName,
+  academicChapterPrimaryId,
   courseCommerceDetail,
   fetchAcademicPrograms,
   fetchAcademicSubjects,
@@ -41,10 +44,30 @@ const AnimatedLessonsPanel = lazy(() => import('../components/AnimatedLessonsPan
 const LiveClassPanel = lazy(() => import('../components/LiveClassPanel'))
 const ModelTestPanel = lazy(() => import('../components/ModelTestPanel'))
 import {
+  isExamLive,
+  isExamUpcoming,
+  isLessonExamExact,
+  isLessonLiveExam,
   isLessonLiveNow,
+  isLessonModelTest,
+  isLessonRecorded,
+  isLessonRecordingProcessing,
   isLessonUpcoming,
   parseIsoToDhakaMillis,
 } from '../lib/liveClass'
+import {
+  ChapterCard,
+  CourseFeatureShortcuts,
+  SubjectGridCard,
+  type CourseShortcutKey,
+} from '../components/SubjectChapterCards'
+import {
+  classTypeBadgeStyle,
+  colorWithAlpha,
+  formatLessonTitle,
+  subjectChapterColor,
+  subjectProgressFor,
+} from '../lib/subjectChapter'
 import { isModelTestLesson, modelTestContextFromLesson, type ModelTestContext } from '../lib/modelTest'
 import { tr, usePreferences } from '../lib/preferences'
 import SubjectFilterDialog from '../components/SubjectFilterDialog'
@@ -103,17 +126,21 @@ function accessLabel(state: string, language: 'bn' | 'en'): string {
 
 
 type LessonFilterKey = 'all' | 'live' | 'upcoming' | 'recorded' | 'exams'
-type ShortcutKey = 'quiz' | 'notes' | 'animated'
+type ShortcutKey = CourseShortcutKey
 
 /**
- * ChapterLessonsScreen partition: exam = isLessonExam (model tests included),
- * live/upcoming/recorded only for non-exam lessons.
+ * ChapterLessonsScreen partition: exams = isExam; live/upcoming/recorded
+ * are the non-exam lessons matching isLiveNow/isUpcoming/isRecorded. A
+ * non-exam lesson matching none of them appears under All only.
  */
-function lessonFilterBucket(lesson: StudentLessonItem): Exclude<LessonFilterKey, 'all'> {
-  if (isLessonExam(lesson)) return 'exams'
+function lessonFilterBucket(
+  lesson: StudentLessonItem,
+): Exclude<LessonFilterKey, 'all'> | null {
+  if (isLessonExamExact(lesson)) return 'exams'
   if (isLessonLiveNow(lesson)) return 'live'
   if (isLessonUpcoming(lesson)) return 'upcoming'
-  return 'recorded'
+  if (isLessonRecorded(lesson)) return 'recorded'
+  return null
 }
 
 type LessonCardState =
@@ -125,101 +152,138 @@ interface LessonCardMeta {
   badge: string
   action: string
   description: string
+  /** typeTagColor */
   color: string
+  /** typeTagBg base color (rendered at its Android alpha) */
+  tagBase: string
+  tagAlpha: number
+  /** cardBorderColor base + alpha */
+  borderBase: string
+  borderAlpha: number
   live: boolean
 }
 
 /**
- * ChapterLessonItemCard state system. Badge precedence:
- * exam-live > exam-upcoming > exam-done > practice-exam > live > upcoming >
- * recorded-done > recorded. Exact Android EN/BN labels and actions.
+ * ChapterLessonItemCard state system, exact precedence and colors:
+ * exam branch (isLiveExam || isExam || isModelTest) first — exam-live >
+ * exam-upcoming > exam-done > practice-exam — then live > upcoming >
+ * recorded-done > recorded. Bottom-bar description follows Android's
+ * model-test / exam / live / recording-processing / upcoming / recorded
+ * order. No locked/free badge: Android's card does not render one.
  */
 function lessonCardMeta(
   lesson: StudentLessonItem,
   completed: boolean,
   language: 'bn' | 'en',
 ): LessonCardMeta {
-  const exam = isLessonExam(lesson)
-  const model = isModelTestLesson(lesson)
+  const model = isLessonModelTest(lesson)
+  const liveExam = isLessonLiveExam(lesson)
+  const exam = isLessonExamExact(lesson)
   const liveNow = isLessonLiveNow(lesson)
   const upcoming = isLessonUpcoming(lesson)
   const state: LessonCardState =
-    exam && liveNow ? 'exam-live'
-    : exam && upcoming ? 'exam-upcoming'
-    : exam && completed ? 'exam-done'
-    : exam ? 'practice-exam'
-    : liveNow ? 'live'
-    : upcoming ? 'upcoming'
-    : completed ? 'recorded-done'
-    : 'recorded'
-  const table: Record<LessonCardState, Omit<LessonCardMeta, 'state' | 'live'>> = {
+    liveExam || exam || model
+      ? isExamLive(lesson)
+        ? 'exam-live'
+        : isExamUpcoming(lesson)
+          ? 'exam-upcoming'
+          : completed
+            ? 'exam-done'
+            : 'practice-exam'
+      : liveNow
+        ? 'live'
+        : upcoming
+          ? 'upcoming'
+          : completed
+            ? 'recorded-done'
+            : 'recorded'
+  const table: Record<
+    LessonCardState,
+    Omit<LessonCardMeta, 'state' | 'live' | 'description'>
+  > = {
     'exam-live': {
       badge: tr(language, 'Live Exam', 'লাইভ এক্সাম'),
       action: tr(language, 'Take Exam', 'পরীক্ষা দিন'),
-      description: model
-        ? tr(language, 'Model test is live now. Join before time runs out.', 'মডেল টেস্ট এখন লাইভ। সময় শেষ হওয়ার আগেই অংশ নিন।')
-        : tr(language, 'Live exam is running now. Join before time runs out.', 'লাইভ এক্সাম চলছে। সময় শেষ হওয়ার আগেই অংশ নিন।'),
-      color: '#E11D48',
+      color: '#EA580C', tagBase: '#EA580C', tagAlpha: 0.18,
+      borderBase: '#EA580C', borderAlpha: 0.6,
     },
     'exam-upcoming': {
       badge: tr(language, 'Upcoming Exam', 'আপকামিং এক্সাম'),
       action: tr(language, 'Upcoming', 'আপকামিং'),
-      description: model
-        ? tr(language, 'Model test is scheduled. Be ready at the start time.', 'মডেল টেস্ট নির্ধারিত আছে। শুরুর সময়ে প্রস্তুত থাকুন।')
-        : tr(language, 'Exam is scheduled. Be ready at the start time.', 'এক্সাম নির্ধারিত আছে। শুরুর সময়ে প্রস্তুত থাকুন।'),
-      color: '#F59E0B',
+      color: '#7C3AED', tagBase: '#7C3AED', tagAlpha: 0.15,
+      borderBase: '#7C3AED', borderAlpha: 0.45,
     },
     'exam-done': {
       badge: tr(language, 'Exam • Done', 'রেকর্ড এক্সাম • সম্পন্ন'),
       action: tr(language, 'Review', 'রিভিউ ও প্র্যাকটিস'),
-      description: model
-        ? tr(language, 'You completed this model test. Review your answers and practice again.', 'তুমি এই মডেল টেস্ট সম্পন্ন করেছো। উত্তর রিভিউ করে আবার প্র্যাকটিস করো।')
-        : tr(language, 'You completed this exam. Review your answers and practice again.', 'তুমি এই এক্সাম সম্পন্ন করেছো। উত্তর রিভিউ করে আবার প্র্যাকটিস করো।'),
-      color: '#10B981',
+      color: '#059669', tagBase: '#10B981', tagAlpha: 0.15,
+      borderBase: '#10B981', borderAlpha: 0.35,
     },
     'practice-exam': {
       badge: tr(language, 'Practice Exam', 'রেকর্ড এক্সাম'),
       action: tr(language, 'Practice', 'অনুশীলন করুন'),
-      description: model
-        ? tr(language, 'Practice this model test anytime to check your preparation.', 'প্রস্তুতি যাচাই করতে যেকোনো সময় এই মডেল টেস্ট প্র্যাকটিস করো।')
-        : tr(language, 'Practice this exam anytime to check your preparation.', 'প্রস্তুতি যাচাই করতে যেকোনো সময় এই এক্সাম প্র্যাকটিস করো।'),
-      color: '#8B5CF6',
+      color: '#D97706', tagBase: '#F59E0B', tagAlpha: 0.15,
+      borderBase: '#F59E0B', borderAlpha: 0.45,
     },
     live: {
       badge: tr(language, 'Live Class', 'লাইভ ক্লাস'),
       action: tr(language, 'Join Live', 'লাইভে যোগ দিন'),
-      description: tr(language, 'Class is live now. Join and learn with your teacher.', 'ক্লাস এখন লাইভ। যোগ দিয়ে শিক্ষকের সাথে শেখো।'),
-      color: '#E11D48',
+      color: '#DC2626', tagBase: '#EF4444', tagAlpha: 0.18,
+      borderBase: '#EF4444', borderAlpha: 0.6,
     },
     upcoming: {
       badge: tr(language, 'Upcoming', 'আপকামিং ক্লাস'),
       action: tr(language, 'Upcoming', 'আপকামিং ক্লাস'),
-      description: tr(language, 'Class is scheduled. Join at the start time.', 'ক্লাস নির্ধারিত আছে। শুরুর সময়ে যোগ দাও।'),
-      color: '#F59E0B',
+      color: '#0284C7', tagBase: '#0284C7', tagAlpha: 0.15,
+      borderBase: '#0284C7', borderAlpha: 0.35,
     },
     'recorded-done': {
       badge: tr(language, 'Recorded • Done', 'রেকর্ড ক্লাস • সম্পন্ন'),
       action: tr(language, 'Watch', 'রেকর্ড • দেখুন'),
-      description: tr(language, 'You completed this class. Watch again anytime to revise.', 'তুমি এই ক্লাস সম্পন্ন করেছো। রিভিশনের জন্য আবার দেখো।'),
-      color: '#10B981',
+      color: '#059669', tagBase: '#10B981', tagAlpha: 0.15,
+      borderBase: '#10B981', borderAlpha: 0.35,
     },
     recorded: {
       badge: tr(language, 'Recorded', 'রেকর্ড ক্লাস'),
       action: tr(language, 'Watch', 'রেকর্ড • দেখুন'),
-      description: tr(language, 'Watch the recorded class anytime at your own pace.', 'নিজের গতিতে যেকোনো সময় রেকর্ড ক্লাসটি দেখো।'),
-      color: '#0284C7',
+      color: '#2563EB', tagBase: '#3B82F6', tagAlpha: 0.15,
+      borderBase: '#3B82F6', borderAlpha: 0.3,
     },
   }
-  return { state, live: state === 'exam-live' || state === 'live', ...table[state] }
+  const modelType = lesson.model_test?.type
+  const description = model
+    ? modelType?.trim()
+      ? tr(
+          language,
+          `${modelType} Model Test • Full Evaluation`,
+          `${modelType} মডেল টেস্ট • পূর্ণাঙ্গ মূল্যায়ন`,
+        )
+      : tr(language, 'Full Model Test & Ranking', 'পূর্ণাঙ্গ মডেল টেস্ট ও র‍্যাংকিং')
+    : liveExam || exam
+      ? tr(language, 'Chapter exam & evaluation', 'অধ্যায় পরীক্ষা ও মূল্যায়ন')
+      : liveNow
+        ? tr(language, 'Live with teacher & classmates', 'সরাসরি শিক্ষক ও সহপাঠীদের সাথে')
+        : isLessonRecordingProcessing(lesson)
+          ? tr(language, 'Live ended • Preparing recording', 'লাইভ শেষ • রেকর্ড প্রস্তুত হচ্ছে')
+          : upcoming
+            ? tr(language, 'Starts at scheduled time', 'নির্ধারিত সময়ে ক্লাস শুরু হবে')
+            : isLessonRecorded(lesson)
+              ? tr(language, 'Recorded video & lecture sheet', 'রেকর্ড ভিডিও ও লেকচার শিট')
+              : tr(language, 'Class & study materials', 'ক্লাস ও স্টাডি মেটেরিয়াল')
+  return { state, live: liveNow, description, ...table[state] }
 }
 
-/** dd MMM yyyy hh:mm a in Asia/Dhaka from live_class.start_time || start_time. */
+/**
+ * ChapterLessonItemCard.formatChapterLessonDate: "dd MMM yyyy, hh:mm a"
+ * in Asia/Dhaka from live_class.start_time || start_time, digits localized;
+ * unparseable input is shown raw, as in Android.
+ */
 function formatLessonCardDate(lesson: StudentLessonItem, language: 'bn' | 'en'): string {
   const raw = lesson.live_class?.start_time || lesson.start_time
   if (!raw?.trim()) return ''
   const ms = parseIsoToDhakaMillis(raw) ?? Date.parse(raw)
-  if (!Number.isFinite(ms)) return ''
-  const parts = new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-GB', {
+  if (!Number.isFinite(ms)) return raw
+  const parts = new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-US', {
     timeZone: 'Asia/Dhaka',
     day: '2-digit',
     month: 'short',
@@ -230,7 +294,10 @@ function formatLessonCardDate(lesson: StudentLessonItem, language: 'bn' | 'en'):
   }).formatToParts(new Date(ms))
   const get = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
   const hour = get('hour').padStart(2, '0')
-  return `${get('day')} ${get('month')} ${get('year')} ${hour}:${get('minute')} ${get('dayPeriod')}`.trim()
+  return toLocalizedDigits(
+    `${get('day')} ${get('month')} ${get('year')}, ${hour}:${get('minute')} ${get('dayPeriod')}`.trim(),
+    language,
+  )
 }
 
 function isLessonCompletedLocally(lesson: StudentLessonItem, completedIds: Set<string>): boolean {
@@ -269,10 +336,19 @@ export default function CoursesPage({
   const [selectedProgram, setSelectedProgram] = useState<EnrolledProgram | null>(null)
   const [selectedPhaseId, setSelectedPhaseId] = useState<string>('')
   const [selectedSubjectCode, setSelectedSubjectCode] = useState<string>('')
+  // CourseViewModel.selectedSubjectTitle/Color: kept from the tap so a
+  // phase switch (which reloads subjects/chapters) does not lose them.
+  const [selectedSubjectTitle, setSelectedSubjectTitle] = useState<string>('')
+  const [selectedSubjectColorCode, setSelectedSubjectColorCode] =
+    useState<string | null>(null)
   const [selectedChapter, setSelectedChapter] = useState<AcademicChapter | null>(null)
   const [selectedLesson, setSelectedLesson] = useState<StudentLessonItem | null>(null)
   // ChapterFeatureShortcuts: exactly one shortcut panel open at a time.
   const [openShortcut, setOpenShortcut] = useState<ShortcutKey | null>(null)
+  // CourseFeatureShortcuts (SubjectChaptersScreen): subject-level quiz /
+  // e-book / animated, exactly one panel open at a time.
+  const [subjectShortcut, setSubjectShortcut] = useState<ShortcutKey | null>(null)
+  const [animatedChapter, setAnimatedChapter] = useState<AcademicChapter | null>(null)
   const [lessonFilter, setLessonFilter] = useState<LessonFilterKey>('all')
   const [completedIds, setCompletedIds] = useState<Set<string>>(new Set())
   const [commerceProgram, setCommerceProgram] = useState<EnrolledProgram | null>(null)
@@ -292,9 +368,13 @@ export default function CoursesPage({
   const resetDownstream = () => {
     setSelectedPhaseId('')
     setSelectedSubjectCode('')
+    setSelectedSubjectTitle('')
+    setSelectedSubjectColorCode(null)
     setSelectedChapter(null)
     setSelectedLesson(null)
     setOpenShortcut(null)
+    setSubjectShortcut(null)
+    setAnimatedChapter(null)
     setLessonFilter('all')
     setModelTestDashboard(null)
     setModelTestDetail(null)
@@ -341,12 +421,23 @@ export default function CoursesPage({
     queryFn: () => fetchProgramPhases(selectedProgram!.id),
   })
 
-  const effectivePhaseId =
-    selectedPhaseId || resolveCurrentPhase(phasesQuery.data ?? [])?.id || ''
+  // A selected phase that no longer exists falls through Android's
+  // resolution tiers instead of sticking; a phaseless program (phases
+  // loaded, none returned) stays phaseless.
+  const effectivePhaseId = phasesQuery.data?.length
+    ? (resolveCurrentPhase(phasesQuery.data, selectedPhaseId || null)?.id ?? '')
+    : phasesQuery.isSuccess
+      ? ''
+      : selectedPhaseId
 
   const subjectsQuery = useQuery({
     queryKey: ['academic-subjects', selectedProgram?.id, effectivePhaseId],
-    enabled: Boolean(selectedProgram?.id),
+    // Android resolves the phase before fetching subjects; don't fire a
+    // phaseless request first and then refetch when phases arrive.
+    enabled: Boolean(
+      selectedProgram?.id &&
+        (selectedPhaseId || phasesQuery.isSuccess || phasesQuery.isError),
+    ),
     queryFn: () => fetchAcademicSubjects(selectedProgram!.id, effectivePhaseId || null),
   })
 
@@ -395,13 +486,14 @@ export default function CoursesPage({
       selectedChapter?.id,
       selectedChapter?.chapter_id,
       selectedSubjectCode,
+      language,
     ],
     enabled: Boolean(selectedProgram?.id && selectedChapter),
     queryFn: () =>
       fetchChapterLessons({
-        chapterId: selectedChapter!.chapter_id || selectedChapter!.id,
-        altChapterId: selectedChapter!.id,
-        chapterName: selectedChapter!.chapter_name || selectedChapter!.name,
+        chapterId: academicChapterPrimaryId(selectedChapter!),
+        altChapterId: academicChapterAltId(selectedChapter!),
+        chapterName: academicChapterEffectiveName(selectedChapter!, language),
         subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
         programId: selectedProgram!.id,
         phaseId: effectivePhaseId || null,
@@ -430,7 +522,7 @@ export default function CoursesPage({
     queryFn: () =>
       resolveLesson(
         selectedLesson!,
-        selectedChapter?.chapter_id || selectedChapter?.id || null,
+        selectedChapter ? academicChapterPrimaryId(selectedChapter) : null,
       ),
   })
 
@@ -442,7 +534,10 @@ export default function CoursesPage({
     recorded: 0,
     exams: 0,
   }
-  for (const lesson of allLessons) lessonCounts[lessonFilterBucket(lesson)] += 1
+  for (const lesson of allLessons) {
+    const bucket = lessonFilterBucket(lesson)
+    if (bucket) lessonCounts[bucket] += 1
+  }
   const filteredLessons =
     lessonFilter === 'all'
       ? allLessons
@@ -452,18 +547,38 @@ export default function CoursesPage({
   const selectedRoute = lessonRoute(selectedLesson)
   const dashboardRoute = lessonRoute(dashboardClassLesson)
   const filterSectionTitle: Record<LessonFilterKey, string> = {
-    all: tr(language, 'All Lessons', 'সব লেসন'),
-    live: tr(language, 'Live Classes', 'লাইভ ক্লাস'),
-    upcoming: tr(language, 'Upcoming Classes', 'আপকামিং ক্লাস'),
-    recorded: tr(language, 'Recorded Classes', 'রেকর্ড ক্লাস'),
-    exams: tr(language, 'Exams', 'এক্সাম'),
+    all: tr(
+      language,
+      `All (${lessonCounts.all})`,
+      `সকল ক্লাস ও পরীক্ষা (${toLocalizedDigits(lessonCounts.all, language)}টি)`,
+    ),
+    live: tr(
+      language,
+      `Live (${lessonCounts.live})`,
+      `লাইভ ক্লাস (${toLocalizedDigits(lessonCounts.live, language)}টি)`,
+    ),
+    upcoming: tr(
+      language,
+      `Upcoming (${lessonCounts.upcoming})`,
+      `আপকামিং ক্লাস (${toLocalizedDigits(lessonCounts.upcoming, language)}টি)`,
+    ),
+    recorded: tr(
+      language,
+      `Recorded (${lessonCounts.recorded})`,
+      `রেকর্ড লেকচার (${toLocalizedDigits(lessonCounts.recorded, language)}টি)`,
+    ),
+    exams: tr(
+      language,
+      `Exams (${lessonCounts.exams})`,
+      `পরীক্ষা ও টেস্ট (${toLocalizedDigits(lessonCounts.exams, language)}টি)`,
+    ),
   }
   const filterEmptyText: Record<LessonFilterKey, string> = {
-    all: tr(language, 'No classes or lectures found in this chapter', 'এই অধ্যায়ে কোনো ক্লাস বা লেকচার পাওয়া যায়নি'),
-    live: tr(language, 'No live class in this chapter right now', 'এই অধ্যায়ে এখন কোনো লাইভ ক্লাস নেই'),
-    upcoming: tr(language, 'No upcoming class in this chapter', 'এই অধ্যায়ে কোনো আপকামিং ক্লাস নেই'),
-    recorded: tr(language, 'No recorded class in this chapter', 'এই অধ্যায়ে কোনো রেকর্ড ক্লাস নেই'),
-    exams: tr(language, 'No exam in this chapter', 'এই অধ্যায়ে কোনো এক্সাম নেই'),
+    all: tr(language, 'No classes or exams found', 'কোনো ক্লাস বা পরীক্ষা পাওয়া যায়নি'),
+    live: tr(language, 'No live classes right now', 'বর্তমানে কোনো লাইভ ক্লাস চলছে না'),
+    upcoming: tr(language, 'No upcoming classes in this chapter', 'এই অধ্যায়ে কোনো আপকামিং ক্লাস নেই'),
+    recorded: tr(language, 'No recorded classes in this chapter', 'এই অধ্যায়ে কোনো রেকর্ড ক্লাস নেই'),
+    exams: tr(language, 'No exams in this chapter', 'এই অধ্যায়ে কোনো পরীক্ষা নেই'),
   }
   const dashboardClassQuery = useQuery({
     queryKey: ['dashboard-class-lesson', dashboardClassLesson?.id, dashboardClassLesson?.content_id],
@@ -590,8 +705,11 @@ export default function CoursesPage({
         (chapter) => chapter.id === selectedChapter.id || chapter.chapter_id === selectedChapter.chapter_id,
       )
     : undefined
-  const selectedChapterDisplayName =
-    routeChapterReal?.chapter_name || routeChapterReal?.name || selectedChapter?.chapter_name || selectedChapter?.name
+  const selectedChapterDisplayName = routeChapterReal
+    ? academicChapterEffectiveName(routeChapterReal, language)
+    : selectedChapter
+      ? academicChapterEffectiveName(selectedChapter, language)
+      : undefined
 
   if (!className) {
     return (
@@ -616,9 +734,6 @@ export default function CoursesPage({
     const subjects = selectedSubjectCodes.size
       ? allSubjects.filter((subject) => selectedSubjectCodes.has(subject.code ?? ''))
       : allSubjects
-    const progressByCode = new Map(
-      (subjectsQuery.data?.subjects_progress_bar ?? []).map((item) => [item.code, item]),
-    )
 
     return (
       <section className="space-y-6">
@@ -714,77 +829,135 @@ export default function CoursesPage({
           </div>
         </div>
 
-        {phasesQuery.data && phasesQuery.data.length > 0 && (
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {phasesQuery.data.map((phase) => (
-              <button
-                className={`shrink-0 rounded-full px-5 py-2.5 font-extrabold transition ${
-                  effectivePhaseId === phase.id
-                    ? 'bg-gradient-to-r from-[#0284C7] to-[#00B4D8] text-white shadow-lg shadow-sky-500/20'
-                    : 'surface'
-                }`}
-                key={phase.id}
-                onClick={() => {
-                  resetDownstream()
-                  setSelectedPhaseId(phase.id)
-                }}
-                type="button"
-              >
-                {phase.title || phase.id}
-              </button>
+        {/* SubjectChaptersScreen phase tabs: shown ONLY when more than
+            one phase exists. Selecting a phase keeps the subject and
+            reloads its chapters (onSelectPhaseTab). */}
+        {phasesQuery.data && phasesQuery.data.length > 1 && (
+          <div
+            aria-label={tr(language, 'Phases', 'কোয়ার্টার')}
+            className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1"
+            role="tablist"
+          >
+            {phasesQuery.data.map((phase) => {
+              const isSelected = effectivePhaseId === phase.id
+              const tabColor = subjectChapterColor(
+                selectedSubject?.color_code ?? selectedSubjectColorCode,
+              )
+              return (
+                <button
+                  aria-label={phase.title?.trim() ? phase.title : phase.id}
+                  aria-selected={isSelected}
+                  className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-[7px] text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98] ${
+                    isSelected ? 'font-bold text-white' : 'surface font-medium'
+                  }`}
+                  key={phase.id}
+                  onClick={() => {
+                    setSelectedPhaseId(phase.id)
+                    setSelectedChapter(null)
+                    setSelectedLesson(null)
+                    setOpenShortcut(null)
+                    setSubjectShortcut(null)
+                    setAnimatedChapter(null)
+                    setDashboardClassLesson(null)
+                    setModelTestDashboard(null)
+                    setModelTestDetail(null)
+                    setLessonFilter('all')
+                  }}
+                  role="tab"
+                  style={
+                    isSelected
+                      ? { background: tabColor, borderColor: tabColor }
+                      : undefined
+                  }
+                  type="button"
+                >
+                  {isSelected && (
+                    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-white" />
+                  )}
+                  {phase.title ?? ''}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {/* CourseSubjectsDetailView header: Subjects + count + Switch. */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="font-display truncate text-lg font-bold">
+              {tr(language, 'Subjects', 'বিষয়সমূহ')}
+            </h3>
+            {subjects.length > 0 && (
+              <p className="muted truncate text-xs font-medium">
+                {tr(
+                  language,
+                  `${subjects.length} subjects`,
+                  `মোট ${toLocalizedDigits(subjects.length, language)}টি বিষয়`,
+                )}
+              </p>
+            )}
+          </div>
+          <button
+            className="ghost-btn inline-flex min-h-9 shrink-0 items-center rounded-full px-3 text-xs font-semibold"
+            onClick={() => {
+              setSelectedProgram(null)
+              resetDownstream()
+              onRouteChange?.('#/courses')
+            }}
+            type="button"
+          >
+            {tr(language, 'Switch', 'অন্য কোর্স')}
+          </button>
+        </div>
+
+        {subjectsQuery.isLoading && (
+          <div
+            aria-busy="true"
+            aria-label={tr(language, 'Loading subjects…', 'বিষয় লোড হচ্ছে…')}
+            className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4"
+            role="status"
+          >
+            {[0, 1, 2, 3, 4, 5].map((index) => (
+              <div className="shimmer-box h-40 rounded-[20px]" key={index} />
             ))}
           </div>
         )}
 
-        {subjectsQuery.isLoading && (
-          <div className="surface rounded-[2rem] p-8 text-center font-bold">
-            {tr(language, 'Loading subjects…', 'বিষয় লোড হচ্ছে…')}
-          </div>
-        )}
-
-        {!subjectsQuery.isLoading && subjectsQuery.isError && (
+        {!subjectsQuery.isLoading && subjectsQuery.isError && subjects.length === 0 && (
           <div className="surface rounded-[2rem] p-8 text-center">
-            <p className="font-bold text-rose-500">
+            <BookOpen aria-hidden className="mx-auto text-rose-500" size={48} />
+            <p className="mt-3 text-sm font-semibold">
               {subjectsQuery.error instanceof Error
                 ? subjectsQuery.error.message
-                : tr(language, 'Could not load subjects', 'বিষয় লোড করা যায়নি')}
+                : tr(language, 'No subjects found', 'বিষয় পাওয়া যায়নি')}
             </p>
             <button
-              className="ghost-btn mx-auto mt-5 inline-flex items-center gap-2"
+              className="ghost-btn mx-auto mt-4 inline-flex items-center gap-2"
               onClick={() => void subjectsQuery.refetch()}
               type="button"
             >
-              <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
+              <RefreshCw size={16} /> {tr(language, 'Retry', 'আবার চেষ্টা করুন')}
             </button>
           </div>
         )}
 
         {!subjectsQuery.isLoading && !subjectsQuery.isError && subjects.length === 0 && (
           <div className="surface rounded-[2rem] p-8 text-center">
-            <BookOpen className="mx-auto text-[#0284C7]" size={36} />
-            <p className="mt-3 font-extrabold">
-              {tr(language, 'No subjects found', 'কোনো বিষয় পাওয়া যায়নি')}
+            <Inbox aria-hidden className="muted mx-auto opacity-50" size={48} />
+            <p className="mt-2.5 text-[15px] font-bold">
+              {allSubjects.length > 0
+                ? tr(language, 'No subjects selected', 'কোনো বিষয় নির্বাচন করা হয়নি')
+                : tr(language, 'No subjects in this course', 'এই কোর্সে কোনো বিষয় নেই')}
             </p>
-            <button
-              className="ghost-btn mx-auto mt-5 inline-flex items-center gap-2"
-              onClick={() => void subjectsQuery.refetch()}
-              type="button"
-            >
-              <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
-            </button>
           </div>
         )}
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {subjects.map((subject) => {
-            const progress = progressByCode.get(subject.code ?? '')
-            const percentage = Math.max(0, Math.min(100, progress?.percentage ?? 0))
-            return (
-              <button
-                className={`surface group rounded-[1.75rem] p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl ${
-                  selectedSubjectCode === subject.code ? 'ring-2 ring-[#0284C7]' : ''
-                }`}
-                key={subject.code}
+        {subjects.length > 0 && (
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+            {subjects.map((subject, index) => (
+              <SubjectGridCard
+                key={subject.code ?? subject.display_bn ?? index}
+                language={language}
                 onClick={() => {
                   if (!subject.code) return
                   const phases = phasesQuery.data ?? []
@@ -792,6 +965,9 @@ export default function CoursesPage({
                     phases.find((phase) => phase.id === effectivePhaseId)?.type?.toLowerCase() === 'modeltest' ||
                     phases.some((phase) => phase.type?.toLowerCase() === 'modeltest')
                   setSelectedSubjectCode(subject.code)
+                  // Android passes display_bn ?: "" and color_code ?: "#0072EC".
+                  setSelectedSubjectTitle(subject.display_bn ?? '')
+                  setSelectedSubjectColorCode(subject.color_code ?? '#0072EC')
                   setModelTestDetail(null)
                   setDashboardClassLesson(null)
                   setModelTestDashboard(
@@ -800,49 +976,29 @@ export default function CoursesPage({
                           programId: selectedProgram.id,
                           phaseId: effectivePhaseId,
                           subjectCode: subject.code,
-                          subjectTitle: subject.display_bn || subject.code,
-                          subjectColor: subject.color_code,
+                          subjectTitle: subject.display_bn ?? '',
+                          subjectColor: subject.color_code ?? '#0072EC',
                         }
                       : null,
                   )
                   setSelectedChapter(null)
                   setSelectedLesson(null)
-            setOpenShortcut(null)
+                  setOpenShortcut(null)
+                  setSubjectShortcut(null)
+                  setAnimatedChapter(null)
                   setLessonFilter('all')
                   onRouteChange?.(subjectHash(selectedProgram.id, subject.code))
                 }}
-                type="button"
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <span
-                    className="grid h-12 w-12 place-items-center rounded-2xl text-white"
-                    style={{ background: subject.color_code || '#0284C7' }}
-                  >
-                    <BookOpen size={22} />
-                  </span>
-                  <ChevronRight className="muted transition group-hover:translate-x-1" />
-                </div>
-                <h3 className="font-display mt-4 text-lg font-extrabold">
-                  {subject.display_bn || subject.code}
-                </h3>
-                {progress && (
-                  <>
-                    <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-500/15">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#0284C7] to-[#10B981]"
-                        style={{ width: `${percentage}%` }}
-                      />
-                    </div>
-                    <p className="muted mt-2 text-sm font-semibold">
-                      {progress.completed_chapters ?? 0}/{progress.total_chapters ?? 0}{' '}
-                      {tr(language, 'chapters', 'অধ্যায়')}
-                    </p>
-                  </>
+                progress={subjectProgressFor(
+                  subject.code,
+                  subjectsQuery.data?.subjects_progress_bar,
                 )}
-              </button>
-            )
-          })}
-        </div>
+                selected={selectedSubjectCode === subject.code && Boolean(subject.code)}
+                subject={subject}
+              />
+            ))}
+          </div>
+        )}
 
         {(modelTestDashboard || modelTestDetail) && !dashboardClassLesson && (
           <Suspense
@@ -864,12 +1020,12 @@ export default function CoursesPage({
 
         {dashboardClassLesson && dashboardRoute === 'model' && (
           <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}</div>}>
-            <ModelTestPanel detail={modelTestContextFromLesson(dashboardClassLesson, { programId: selectedProgram.id, phaseId: effectivePhaseId, subjectCode: selectedSubjectCode, subjectTitle: selectedSubject?.display_bn || selectedSubjectCode, subjectColor: selectedSubject?.color_code })} onClose={() => setDashboardClassLesson(null)} />
+            <ModelTestPanel detail={modelTestContextFromLesson(dashboardClassLesson, { programId: selectedProgram.id, phaseId: effectivePhaseId, subjectCode: selectedSubjectCode, subjectTitle: selectedSubject?.display_bn || selectedSubjectCode, subjectColor: selectedSubject?.color_code ?? selectedSubjectColorCode ?? '#0072EC' })} onClose={() => setDashboardClassLesson(null)} />
           </Suspense>
         )}
         {dashboardClassLesson && dashboardRoute === 'exam' && (
           <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading chapter exam…', 'অধ্যায় পরীক্ষা লোড হচ্ছে…')}</div>}>
-            <ChapterExamPanel context={{ sessionId: examSessionId(dashboardClassLesson), lessonId: dashboardClassLesson.id, chapterId: dashboardClassLesson.chapter_id || dashboardClassLesson.live_class?.chapter_id || '', altChapterId: dashboardClassLesson.live_class?.chapter_id || dashboardClassLesson.chapter_id || '', chapterName: dashboardClassLesson.chapter_name || dashboardClassLesson.live_class?.chapter_name || '', subjectCode: dashboardClassLesson.subject_id || dashboardClassLesson.live_class?.subject_id || selectedSubjectCode, subjectTitle: dashboardClassLesson.subject_name || dashboardClassLesson.live_class?.subject_name || selectedSubject?.display_bn || selectedSubjectCode, examTitle: dashboardClassLesson.title || tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'), classCode: profile?.class?.code, group: profile?.study_group, lesson: dashboardClassLesson, siblingLessons: lessonsQuery.data ?? [] }} programId={selectedProgram.id} />
+            <ChapterExamPanel context={{ sessionId: examSessionId(dashboardClassLesson), lessonId: dashboardClassLesson.id, chapterId: dashboardClassLesson.chapter_id || dashboardClassLesson.live_class?.chapter_id || '', altChapterId: dashboardClassLesson.live_class?.chapter_id || dashboardClassLesson.chapter_id || '', chapterName: dashboardClassLesson.chapter_name || dashboardClassLesson.live_class?.chapter_name || '', subjectCode: dashboardClassLesson.subject_id || dashboardClassLesson.live_class?.subject_id || selectedSubjectCode, subjectTitle: dashboardClassLesson.subject_name || dashboardClassLesson.live_class?.subject_name || selectedSubject?.display_bn || selectedSubjectCode, examTitle: formatLessonTitle(dashboardClassLesson.title ?? tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'), language), classCode: profile?.class?.code, group: profile?.study_group, lesson: dashboardClassLesson, siblingLessons: lessonsQuery.data ?? [] }} programId={selectedProgram.id} />
           </Suspense>
         )}
         {dashboardClassLesson && dashboardRoute === 'live' && (
@@ -910,162 +1066,369 @@ export default function CoursesPage({
         )}
 
         {selectedSubjectCode && !modelTestDashboard && !modelTestDetail && (
-          <div>
-            <h3 className="font-display mb-4 text-2xl font-extrabold">
-              {tr(language, 'Chapters', 'অধ্যায়সমূহ')}
-            </h3>
-            {chaptersQuery.isLoading && (
-              <div className="surface rounded-[2rem] p-8 text-center font-bold">
-                {tr(language, 'Loading chapters…', 'অধ্যায় লোড হচ্ছে…')}
-              </div>
-            )}
-            {chaptersQuery.isError && (
-              <div className="surface rounded-[2rem] p-8 text-center">
-                <p className="font-bold text-rose-500">
-                  {chaptersQuery.error instanceof Error
-                    ? chaptersQuery.error.message
-                    : tr(language, 'Could not load chapters', 'অধ্যায় লোড করা যায়নি')}
-                </p>
-                <button
-                  className="ghost-btn mx-auto mt-5 inline-flex items-center gap-2"
-                  onClick={() => void chaptersQuery.refetch()}
-                  type="button"
-                >
-                  <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
-                </button>
-              </div>
-            )}
-            {!chaptersQuery.isLoading && !chaptersQuery.isError && chaptersQuery.data?.length === 0 && (
-              <div className="surface rounded-[2rem] p-8 text-center">
-                <BookOpen className="mx-auto text-[#0284C7]" size={36} />
-                <p className="mt-3 font-extrabold">
-                  {tr(language, 'No chapters found', 'কোনো অধ্যায় পাওয়া যায়নি')}
-                </p>
-                <button
-                  className="ghost-btn mx-auto mt-5 inline-flex items-center gap-2"
-                  onClick={() => void chaptersQuery.refetch()}
-                  type="button"
-                >
-                  <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
-                </button>
-              </div>
-            )}
-            <div className="space-y-3">
-              {chaptersQuery.data?.map((chapter, index) => (
-                <button
-                  className={`surface flex w-full items-center gap-4 rounded-[1.5rem] p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg sm:p-5 ${
-                    selectedChapter?.id === chapter.id ? 'ring-2 ring-[#0284C7]' : ''
-                  }`}
-                  key={chapter.id}
-                  onClick={() => {
-                    setSelectedChapter(chapter)
-                    setSelectedLesson(null)
-                    setDashboardClassLesson(null)
-                    setModelTestDetail(null)
-            setOpenShortcut(null)
-                    setLessonFilter('all')
-                    onRouteChange?.(chapterHash(selectedProgram.id, selectedSubjectCode, chapter.chapter_id || chapter.id))
-                  }}
-                  type="button"
-                >
-                  <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sky-500/12 font-display font-extrabold text-[#0284C7]">
-                    {toLocalizedDigits(chapter.chapter_no ?? chapter.no ?? index + 1, language)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <h4 className="truncate font-extrabold">
-                      {chapter.chapter_name || chapter.name || tr(language, 'Chapter', 'অধ্যায়')}
-                    </h4>
-                    <p className="muted text-sm">
-                      {toLocalizedDigits(chapter.class_counter ?? 0, language)} {tr(language, 'classes', 'ক্লাস')} •{' '}
-                      {toLocalizedDigits(chapter.exam_counter ?? 0, language)} {tr(language, 'exams', 'পরীক্ষা')}
-                    </p>
-                  </div>
-                  <PlayCircle className="shrink-0 text-[#0284C7]" size={26} />
-                </button>
-              ))}
+          <div className="space-y-3.5">
+            {/* SubjectChaptersScreen header: subject dot + title. */}
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden
+                className="h-3 w-3 shrink-0 rounded-full"
+                style={{
+                  background: subjectChapterColor(
+                    selectedSubject?.color_code ?? selectedSubjectColorCode,
+                  ),
+                }}
+              />
+              <h3 className="font-display min-w-0 flex-1 truncate text-lg font-bold">
+                {(selectedSubject?.display_bn ?? selectedSubjectTitle) ||
+                  tr(language, 'Chapters', 'অধ্যায়সমূহ')}
+              </h3>
             </div>
+
+            {/* CourseFeatureShortcuts: Quiz & Exam / E-Book / Animated at
+                subject level, one panel open at a time. */}
+            <CourseFeatureShortcuts
+              language={language}
+              onSelect={(key) => {
+                setSubjectShortcut((value) => (value === key ? null : key))
+                setAnimatedChapter(null)
+              }}
+              selected={subjectShortcut}
+              withSubtitles={false}
+            />
+
+            {subjectShortcut === 'quiz' && (
+              <Suspense
+                fallback={
+                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                    {tr(language, 'Loading practice quiz…', 'প্র্যাকটিস কুইজ লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                <PracticeQuizPanel
+                  chapterId=""
+                  classCode={profile?.class?.code}
+                  group={profile?.study_group}
+                  programId={selectedProgram.id}
+                  subjectCode={selectedSubjectCode}
+                  subjectTitle={
+                    (selectedSubject?.display_bn ?? selectedSubjectTitle) ||
+                    selectedSubjectCode
+                  }
+                />
+              </Suspense>
+            )}
+
+            {subjectShortcut === 'notes' && (
+              <Suspense
+                fallback={
+                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                    {tr(language, 'Loading smart notes…', 'স্মার্ট নোট লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                <SmartNotesPanel
+                  chapterId=""
+                  phaseId={effectivePhaseId || null}
+                  programId={selectedProgram.id}
+                  subjectCode={selectedSubjectCode}
+                  subjectTitle={
+                    (selectedSubject?.display_bn ?? selectedSubjectTitle) ||
+                    selectedSubjectCode
+                  }
+                />
+              </Suspense>
+            )}
+
+            {subjectShortcut === 'animated' && !animatedChapter && (
+              <div className="surface overflow-hidden rounded-[18px] shadow-sm">
+                <div className="border-b border-[var(--border)] px-4 py-3">
+                  <p className="truncate font-bold">
+                    {(selectedSubject?.display_bn ?? selectedSubjectTitle) ||
+                      tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসন')}
+                  </p>
+                  <p className="muted truncate text-[13px] font-medium">
+                    {(chaptersQuery.data?.length ?? 0) > 0
+                      ? tr(
+                          language,
+                          `${chaptersQuery.data?.length} Chapters`,
+                          `মোট ${toLocalizedDigits(chaptersQuery.data?.length ?? 0, language)} টি অধ্যায়`,
+                        )
+                      : tr(language, 'Select a chapter', 'অধ্যায় নির্বাচন করুন')}
+                  </p>
+                </div>
+                {chaptersQuery.isLoading ? (
+                  <p className="muted p-6 text-center text-sm font-semibold" role="status">
+                    {tr(language, 'Loading chapters...', 'অধ্যায়সমূহ লোড হচ্ছে...')}
+                  </p>
+                ) : (chaptersQuery.data?.length ?? 0) === 0 ? (
+                  <p className="muted p-6 text-center text-sm font-semibold">
+                    {tr(
+                      language,
+                      'No chapters found for this subject',
+                      'এই বিষয়ের কোনো অধ্যায় পাওয়া যায়নি',
+                    )}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[var(--border)]">
+                    {chaptersQuery.data?.map((chapter, index) => {
+                      const rawNo = chapter.chapter_no ?? chapter.no
+                      const serialText =
+                        typeof rawNo === 'number'
+                          ? tr(
+                              language,
+                              `Chapter ${Math.trunc(rawNo)}`,
+                              `অধ্যায় ${toLocalizedDigits(Math.trunc(rawNo), language)}`,
+                            )
+                          : typeof rawNo === 'string' && rawNo.trim()
+                            ? tr(
+                                language,
+                                `Chapter ${rawNo}`,
+                                `অধ্যায় ${toLocalizedDigits(rawNo, language)}`,
+                              )
+                            : tr(
+                                language,
+                                `Chapter ${index}`,
+                                `অধ্যায় ${toLocalizedDigits(index, language)}`,
+                              )
+                      return (
+                        <li key={`${chapter.chapter_id ?? chapter.id}_${index}`}>
+                          <button
+                            className="flex w-full min-w-0 items-center justify-between gap-3 px-4 py-4 text-left transition hover:bg-slate-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8B5CF6]/60 active:scale-[0.995]"
+                            onClick={() => setAnimatedChapter(chapter)}
+                            type="button"
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-base font-bold leading-snug [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
+                                {academicChapterEffectiveName(chapter, language)}
+                              </span>
+                              <span className="muted mt-1 block text-[13px] font-medium">
+                                {serialText}
+                              </span>
+                            </span>
+                            <span
+                              aria-hidden
+                              className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#E0E7FF] text-[#3B4FE4]"
+                            >
+                              <PlayCircle size={20} />
+                            </span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {subjectShortcut === 'animated' && animatedChapter && (
+              <Suspense
+                fallback={
+                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                    {tr(language, 'Loading animated lessons…', 'অ্যানিমেটেড লেসন লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                <AnimatedLessonsPanel
+                  altChapterId={animatedChapter.id}
+                  chapterId={
+                    animatedChapter.chapter_id?.trim()
+                      ? animatedChapter.chapter_id
+                      : animatedChapter.id
+                  }
+                  chapterName={academicChapterEffectiveName(animatedChapter, language)}
+                  programId={selectedProgram.id}
+                  subjectCode={selectedSubjectCode}
+                  subjectTitle={
+                    (selectedSubject?.display_bn ?? selectedSubjectTitle) ||
+                    selectedSubjectCode
+                  }
+                  watermark={
+                    [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
+                    profile?.user?.phone ||
+                    ''
+                  }
+                />
+              </Suspense>
+            )}
+
+            {/* Section header: Chapters (N) + active phase pill. */}
+            <div className="flex min-w-0 items-center justify-between gap-2 pt-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden
+                  className="grid shrink-0 place-items-center rounded-lg p-[5px]"
+                  style={{
+                    background: colorWithAlpha(
+                      subjectChapterColor(
+                        selectedSubject?.color_code ?? selectedSubjectColorCode,
+                      ),
+                      0.14,
+                    ),
+                    color: subjectChapterColor(
+                      selectedSubject?.color_code ?? selectedSubjectColorCode,
+                    ),
+                  }}
+                >
+                  <Compass size={16} />
+                </span>
+                <h4 className="truncate text-[15px] font-extrabold">
+                  {tr(
+                    language,
+                    `Chapters (${chaptersQuery.data?.length ?? 0})`,
+                    `অধ্যায়সমূহ (${toLocalizedDigits(chaptersQuery.data?.length ?? 0, language)}টি)`,
+                  )}
+                </h4>
+              </div>
+              {(() => {
+                const activePhaseTitle =
+                  phasesQuery.data?.find((phase) => phase.id === effectivePhaseId)
+                    ?.title ?? ''
+                if (!activePhaseTitle.trim()) return null
+                const phaseColor = subjectChapterColor(
+                  selectedSubject?.color_code ?? selectedSubjectColorCode,
+                )
+                return (
+                  <span
+                    className="max-w-[45%] shrink-0 truncate rounded-[10px] px-2 py-[3px] text-[11px] font-bold"
+                    style={{
+                      background: colorWithAlpha(phaseColor, 0.12),
+                      color: phaseColor,
+                    }}
+                  >
+                    {activePhaseTitle}
+                  </span>
+                )
+              })()}
+            </div>
+
+            {chaptersQuery.isLoading && (
+              <div
+                aria-busy="true"
+                aria-label={tr(language, 'Loading chapters…', 'অধ্যায় লোড হচ্ছে…')}
+                className="grid gap-3 lg:grid-cols-2"
+                role="status"
+              >
+                {[0, 1, 2, 3].map((index) => (
+                  <div className="shimmer-box h-[92px] rounded-[18px]" key={index} />
+                ))}
+              </div>
+            )}
+
+            {!chaptersQuery.isLoading &&
+              chaptersQuery.isError &&
+              (chaptersQuery.data?.length ?? 0) === 0 && (
+                <div className="surface rounded-[2rem] p-8 text-center">
+                  <BookOpen aria-hidden className="mx-auto text-rose-500" size={32} />
+                  <p className="mt-4 text-[15px] font-semibold">
+                    {chaptersQuery.error instanceof Error && chaptersQuery.error.message
+                      ? tr(
+                          language,
+                          `Failed to load chapters: ${chaptersQuery.error.message}`,
+                          `অধ্যায় লোড করতে সমস্যা হয়েছে: ${chaptersQuery.error.message}`,
+                        )
+                      : tr(language, 'No chapters found', 'অধ্যায় পাওয়া যায়নি')}
+                  </p>
+                  <button
+                    className="mx-auto mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 font-bold text-white transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98]"
+                    onClick={() => void chaptersQuery.refetch()}
+                    style={{
+                      background: subjectChapterColor(
+                        selectedSubject?.color_code ?? selectedSubjectColorCode,
+                      ),
+                    }}
+                    type="button"
+                  >
+                    <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
+                  </button>
+                </div>
+              )}
+
+            {!chaptersQuery.isLoading &&
+              !chaptersQuery.isError &&
+              chaptersQuery.data?.length === 0 && (
+                <div className="surface rounded-[18px] p-8 text-center">
+                  <Inbox aria-hidden className="muted mx-auto opacity-50" size={44} />
+                  <p className="muted mt-2.5 text-sm font-medium">
+                    {tr(language, 'No chapters in this phase', 'এই কোয়ার্টারে কোনো অধ্যায় নেই')}
+                  </p>
+                </div>
+              )}
+
+            {(chaptersQuery.data?.length ?? 0) > 0 && (
+              <div className="grid gap-3 lg:grid-cols-2">
+                {chaptersQuery.data?.map((chapter) => (
+                  <ChapterCard
+                    chapter={chapter}
+                    key={chapter.id?.trim() ? chapter.id : (chapter.chapter_id ?? academicChapterEffectiveName(chapter, language))}
+                    language={language}
+                    onClick={() => {
+                      setSelectedChapter(chapter)
+                      setSelectedLesson(null)
+                      setDashboardClassLesson(null)
+                      setModelTestDetail(null)
+                      setOpenShortcut(null)
+                      setSubjectShortcut(null)
+                      setAnimatedChapter(null)
+                      setLessonFilter('all')
+                      onRouteChange?.(
+                        chapterHash(
+                          selectedProgram.id,
+                          selectedSubjectCode,
+                          academicChapterPrimaryId(chapter),
+                        ),
+                      )
+                    }}
+                    selected={
+                      Boolean(selectedChapter) &&
+                      academicChapterPrimaryId(selectedChapter!) ===
+                        academicChapterPrimaryId(chapter)
+                    }
+                    subjectColorCode={
+                      selectedSubject?.color_code ?? selectedSubjectColorCode
+                    }
+                  />
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {selectedChapter && (
           <div className="space-y-5">
-            <div>
-              <p className="text-sm font-extrabold uppercase tracking-wide text-[#0284C7]">
-                {selectedSubject?.display_bn || selectedSubjectCode}
-              </p>
-              <h3 className="font-display mt-1 text-2xl font-extrabold">
-                {selectedChapterDisplayName ||
-                  tr(language, 'Chapter lessons', 'অধ্যায়ের লেসন')}
+            {/* ChapterLessonsScreen header: chapter name, subject below
+                in the subject color. */}
+            <div className="min-w-0">
+              <h3 className="font-display truncate text-[17px] font-bold sm:text-xl">
+                {selectedChapterDisplayName?.trim()
+                  ? selectedChapterDisplayName
+                  : tr(language, 'Lessons', 'ক্লাস ও পরীক্ষা')}
               </h3>
+              {(selectedSubject?.display_bn ?? selectedSubjectTitle).trim() && (
+                <p
+                  className="truncate text-xs font-medium"
+                  style={{
+                    color: subjectChapterColor(
+                      selectedSubject?.color_code ?? selectedSubjectColorCode,
+                    ),
+                  }}
+                >
+                  {selectedSubject?.display_bn ?? selectedSubjectTitle}
+                </p>
+              )}
             </div>
 
-            {/* ChapterFeatureShortcuts: exactly 3 equal cards, one panel open
-                at a time. Hidden while lessons load or the chapter is empty. */}
+            {/* ChapterFeatureShortcuts: exactly 3 equal cards with
+                subtitles, one panel open at a time. Hidden while lessons
+                load or the chapter is empty. */}
             {showChapterTools && (
-              <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                {(
-                  [
-                    {
-                      key: 'quiz' as ShortcutKey,
-                      color: '#10B981',
-                      icon: ListChecks,
-                      title: tr(language, 'Quiz & Exam', 'কুইজ এবং এক্সাম'),
-                      subtitle: tr(language, 'Practice', 'অনুশীলন'),
-                    },
-                    {
-                      key: 'notes' as ShortcutKey,
-                      color: '#F59E0B',
-                      icon: NotebookTabs,
-                      title: tr(language, 'E-Book', 'ই-বুক'),
-                      subtitle: tr(language, 'Notes', 'নোটস'),
-                    },
-                    {
-                      key: 'animated' as ShortcutKey,
-                      color: '#8B5CF6',
-                      icon: Clapperboard,
-                      title: tr(language, 'Animated', 'অ্যানিমেটেড'),
-                      subtitle: tr(language, 'Lessons', 'লেসনস'),
-                    },
-                  ]
-                ).map((shortcut) => {
-                  const Icon = shortcut.icon
-                  const active = openShortcut === shortcut.key
-                  return (
-                    <button
-                      aria-expanded={active}
-                      className="rounded-[1.25rem] p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg sm:p-5"
-                      key={shortcut.key}
-                      onClick={() =>
-                        setOpenShortcut((value) => (value === shortcut.key ? null : shortcut.key))
-                      }
-                      style={
-                        active
-                          ? { background: shortcut.color, color: '#fff' }
-                          : {
-                              background: `${shortcut.color}14`,
-                              border: `1px solid ${shortcut.color}40`,
-                            }
-                      }
-                      type="button"
-                    >
-                      <span
-                        className="grid h-10 w-10 place-items-center rounded-2xl text-white sm:h-12 sm:w-12"
-                        style={{ background: active ? 'rgba(255,255,255,0.22)' : shortcut.color }}
-                      >
-                        <Icon size={22} />
-                      </span>
-                      <span className="mt-3 block text-[13px] font-extrabold leading-tight sm:text-base">
-                        {shortcut.title}
-                      </span>
-                      <span
-                        className={`mt-0.5 block text-xs font-bold sm:text-sm ${active ? 'text-white/85' : 'muted'}`}
-                      >
-                        {shortcut.subtitle}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
+              <CourseFeatureShortcuts
+                language={language}
+                onSelect={(key) =>
+                  setOpenShortcut((value) => (value === key ? null : key))
+                }
+                selected={openShortcut}
+                withSubtitles
+              />
             )}
 
             {showChapterTools && openShortcut === 'quiz' && (
@@ -1077,14 +1440,14 @@ export default function CoursesPage({
                 }
               >
                 <PracticeQuizPanel
-                  chapterId={selectedChapter.chapter_id || selectedChapter.id}
+                  chapterId={academicChapterPrimaryId(selectedChapter)}
                   classCode={profile?.class?.code}
                   group={profile?.study_group}
                   programId={selectedProgram.id}
                   subjectCode={selectedSubjectCode}
                   subjectTitle={selectedSubject?.display_bn || selectedSubjectCode}
-                  targetChapterId={selectedChapter.chapter_id || selectedChapter.id}
-                  targetChapterName={selectedChapter.chapter_name || selectedChapter.name}
+                  targetChapterId={academicChapterPrimaryId(selectedChapter)}
+                  targetChapterName={academicChapterEffectiveName(selectedChapter, language)}
                 />
               </Suspense>
             )}
@@ -1098,9 +1461,9 @@ export default function CoursesPage({
                 }
               >
                 <SmartNotesPanel
-                  altChapterId={selectedChapter.id}
-                  chapterId={selectedChapter.chapter_id || selectedChapter.id}
-                  chapterName={selectedChapter.chapter_name || selectedChapter.name}
+                  altChapterId={academicChapterAltId(selectedChapter)}
+                  chapterId={academicChapterPrimaryId(selectedChapter)}
+                  chapterName={academicChapterEffectiveName(selectedChapter, language)}
                   phaseId={effectivePhaseId || null}
                   programId={selectedProgram.id}
                   subjectCode={selectedSubjectCode}
@@ -1119,8 +1482,12 @@ export default function CoursesPage({
               >
                 <AnimatedLessonsPanel
                   altChapterId={selectedChapter.id}
-                  chapterId={selectedChapter.chapter_id || selectedChapter.id}
-                  chapterName={selectedChapter.chapter_name || selectedChapter.name || ''}
+                  chapterId={
+                    selectedChapter.chapter_id?.trim()
+                      ? selectedChapter.chapter_id
+                      : selectedChapter.id
+                  }
+                  chapterName={academicChapterEffectiveName(selectedChapter, language)}
                   programId={selectedProgram.id}
                   subjectCode={selectedSubjectCode}
                   subjectTitle={selectedSubject?.display_bn || selectedSubjectCode}
@@ -1133,39 +1500,57 @@ export default function CoursesPage({
               </Suspense>
             )}
 
-            {/* ChapterFilterTabs: All/Live/Upcoming/Recorded/Exams with counts. */}
+            {/* ChapterFilterTabs: All/Live/Upcoming/Recorded/Exams with
+                counts and per-tab accent colors (All = subject color). */}
             {showChapterTools && (
               <div>
-                <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+                <div
+                  aria-label={tr(language, 'Lesson filters', 'ক্লাস ফিল্টার')}
+                  className="-mx-1 flex gap-2 overflow-x-auto px-1 py-1"
+                  role="tablist"
+                >
                   {(
                     [
-                      { key: 'all' as LessonFilterKey, icon: LayoutGrid, label: tr(language, 'All', 'সব') },
-                      { key: 'live' as LessonFilterKey, icon: Radio, label: tr(language, 'Live', 'লাইভ') },
-                      { key: 'upcoming' as LessonFilterKey, icon: CalendarClock, label: tr(language, 'Upcoming', 'আপকামিং') },
-                      { key: 'recorded' as LessonFilterKey, icon: PlayCircle, label: tr(language, 'Recorded', 'রেকর্ড') },
-                      { key: 'exams' as LessonFilterKey, icon: ClipboardList, label: tr(language, 'Exams', 'এক্সাম') },
+                      {
+                        key: 'all' as LessonFilterKey,
+                        icon: LayoutGrid,
+                        label: tr(language, 'All', 'সব'),
+                        accent: subjectChapterColor(
+                          selectedSubject?.color_code ?? selectedSubjectColorCode,
+                        ),
+                      },
+                      { key: 'live' as LessonFilterKey, icon: Tv, label: tr(language, 'Live', 'চলছে'), accent: '#EF4444' },
+                      { key: 'upcoming' as LessonFilterKey, icon: Clock, label: tr(language, 'Upcoming', 'আপকামিং'), accent: '#0284C7' },
+                      { key: 'recorded' as LessonFilterKey, icon: PlayCircle, label: tr(language, 'Recorded', 'রেকর্ড'), accent: '#3B82F6' },
+                      { key: 'exams' as LessonFilterKey, icon: ClipboardList, label: tr(language, 'Exams', 'পরীক্ষা'), accent: '#F59E0B' },
                     ]
                   ).map((tab) => {
                     const Icon = tab.icon
                     const active = lessonFilter === tab.key
                     return (
                       <button
-                        aria-pressed={active}
-                        className={`inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-extrabold transition ${
-                          active
-                            ? 'bg-gradient-to-r from-[#0284C7] to-[#00B4D8] text-white shadow-lg shadow-sky-500/20'
-                            : 'surface'
+                        aria-selected={active}
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-[12.5px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98] ${
+                          active ? 'font-bold text-white' : 'surface font-medium'
                         }`}
                         key={tab.key}
                         onClick={() => setLessonFilter(tab.key)}
+                        role="tab"
+                        style={active ? { background: tab.accent } : undefined}
                         type="button"
                       >
-                        <Icon size={16} />
-                        {tab.label}
+                        <Icon aria-hidden size={15} />
+                        <span className="whitespace-nowrap">{tab.label}</span>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${
-                            active ? 'bg-white/20 text-white' : 'bg-sky-500/12 text-[#0284C7]'
-                          }`}
+                          className="rounded-full px-1.5 py-0.5 text-[11px] font-bold"
+                          style={
+                            active
+                              ? { background: 'rgb(255 255 255 / 0.25)', color: '#fff' }
+                              : {
+                                  background: colorWithAlpha(tab.accent, 0.12),
+                                  color: tab.accent,
+                                }
+                          }
                         >
                           {toLocalizedDigits(lessonCounts[tab.key], language)}
                         </span>
@@ -1173,53 +1558,60 @@ export default function CoursesPage({
                     )
                   })}
                 </div>
-                <h4 className="font-display mt-4 text-xl font-extrabold">
-                  {filterSectionTitle[lessonFilter]}{' '}
-                  <span className="muted text-base font-bold">
-                    ({toLocalizedDigits(lessonCounts[lessonFilter], language)})
-                  </span>
+                <h4 className="mt-3 truncate text-[15px] font-bold">
+                  {filterSectionTitle[lessonFilter]}
                 </h4>
               </div>
             )}
 
             {lessonsQuery.isLoading && (
-              <div aria-hidden className="grid gap-3 lg:grid-cols-2">
+              <div
+                aria-busy="true"
+                aria-label={tr(language, 'Loading lessons…', 'লেসন লোড হচ্ছে…')}
+                className="grid gap-3 lg:grid-cols-2"
+                role="status"
+              >
                 {[0, 1, 2, 3].map((index) => (
-                  <div className="shimmer-box h-40 rounded-[1.5rem]" key={index} />
+                  <div className="shimmer-box h-40 rounded-[18px]" key={index} />
                 ))}
               </div>
             )}
 
-            {!lessonsQuery.isLoading && lessonsQuery.isError && (
+            {/* ChapterLessonsScreen empty state: technical error text is
+                replaced by the plain no-classes message. */}
+            {!lessonsQuery.isLoading && allLessons.length === 0 && (
               <div className="surface rounded-[2rem] p-8 text-center">
-                <p className="font-bold text-rose-500">
-                  {lessonsQuery.error instanceof Error
-                    ? lessonsQuery.error.message
-                    : tr(language, 'Could not load lessons', 'লেসন লোড করা যায়নি')}
+                <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-rose-500/10 text-rose-500">
+                  <PlayCircle aria-hidden size={32} />
+                </span>
+                <p className="mt-4 text-[15px] font-semibold">
+                  {(() => {
+                    const errorMsg =
+                      lessonsQuery.error instanceof Error
+                        ? lessonsQuery.error.message
+                        : ''
+                    return !errorMsg.trim() ||
+                      errorMsg.includes('আইডি') ||
+                      errorMsg.includes('http') ||
+                      errorMsg.includes('HTTP') ||
+                      errorMsg.includes('এরর') ||
+                      errorMsg.includes('Error')
+                      ? tr(
+                          language,
+                          'No classes or lectures found in this chapter',
+                          'এই অধ্যায়ে কোনো ক্লাস বা লেকচার পাওয়া যায়নি',
+                        )
+                      : errorMsg
+                  })()}
                 </p>
                 <button
-                  className="ghost-btn mx-auto mt-5 inline-flex items-center gap-2"
+                  className="mx-auto mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 font-bold text-white transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98]"
                   onClick={() => void lessonsQuery.refetch()}
-                  type="button"
-                >
-                  <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
-                </button>
-              </div>
-            )}
-
-            {!lessonsQuery.isLoading && !lessonsQuery.isError && allLessons.length === 0 && (
-              <div className="surface rounded-[2rem] p-8 text-center">
-                <PlayCircle className="mx-auto text-[#0284C7]" size={36} />
-                <p className="mt-3 font-extrabold">
-                  {tr(
-                    language,
-                    'No classes or lectures found in this chapter',
-                    'এই অধ্যায়ে কোনো ক্লাস বা লেকচার পাওয়া যায়নি',
-                  )}
-                </p>
-                <button
-                  className="ghost-btn mx-auto mt-5 inline-flex items-center gap-2"
-                  onClick={() => void lessonsQuery.refetch()}
+                  style={{
+                    background: subjectChapterColor(
+                      selectedSubject?.color_code ?? selectedSubjectColorCode,
+                    ),
+                  }}
                   type="button"
                 >
                   <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
@@ -1228,16 +1620,8 @@ export default function CoursesPage({
             )}
 
             {showChapterTools && filteredLessons.length === 0 && (
-              <div className="surface rounded-[2rem] p-8 text-center">
-                <PlayCircle className="mx-auto text-[#0284C7]" size={36} />
-                <p className="mt-3 font-extrabold">{filterEmptyText[lessonFilter]}</p>
-                <button
-                  className="ghost-btn mx-auto mt-5"
-                  onClick={() => setLessonFilter('all')}
-                  type="button"
-                >
-                  {tr(language, 'View all', 'সব দেখুন')}
-                </button>
+              <div className="rounded-[14px] bg-slate-500/10 px-6 py-8 text-center">
+                <p className="muted text-[13.5px]">{filterEmptyText[lessonFilter]}</p>
               </div>
             )}
 
@@ -1245,20 +1629,22 @@ export default function CoursesPage({
               {filteredLessons.map((lesson) => {
                 const completed = isLessonCompletedLocally(lesson, completedIds)
                 const meta = lessonCardMeta(lesson, completed, language)
+                const classTypeBadge = classTypeBadgeStyle(lesson, language)
                 const dateText = formatLessonCardDate(lesson, language)
                 const StateIcon =
-                  meta.state === 'exam-live' || meta.state === 'practice-exam' || meta.state === 'exam-done'
+                  meta.state === 'exam-live' || meta.state === 'practice-exam'
                     ? ClipboardList
-                    : meta.state === 'live'
-                      ? Radio
-                      : meta.state === 'upcoming' || meta.state === 'exam-upcoming'
-                        ? CalendarClock
-                        : PlayCircle
+                    : meta.state === 'exam-done' || meta.state === 'recorded-done'
+                      ? CircleCheck
+                      : meta.state === 'live'
+                        ? Tv
+                        : meta.state === 'upcoming' || meta.state === 'exam-upcoming'
+                          ? Clock
+                          : PlayCircle
                 return (
                   <button
-                    className={`surface group w-full rounded-[1.5rem] p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl sm:p-5 ${
-                      selectedLesson?.id === lesson.id ? 'ring-2 ring-[#0284C7]' : ''
-                    }`}
+                    aria-pressed={selectedLesson?.id === lesson.id}
+                    className="surface group w-full min-w-0 rounded-[18px] p-3.5 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.995]"
                     key={lesson.id || `${lesson.content_id}-${lesson.start_time}`}
                     onClick={() => {
                       // Non-exam, non-model lessons are marked completed
@@ -1267,9 +1653,9 @@ export default function CoursesPage({
                         void markLessonCompleted({
                           itemId: lesson.id,
                           title: lesson.title ?? '',
-                          subjectId: selectedSubjectCode,
+                          subjectId: lesson.subject_id ?? '',
                           programId: selectedProgram.id,
-                          chapterId: selectedChapter.chapter_id || selectedChapter.id,
+                          chapterId: lesson.chapter_id ?? '',
                         }).catch(() => undefined)
                         markLessonCompletedInCache(lesson.id)
                         setCompletedIds((previous) => {
@@ -1288,8 +1674,8 @@ export default function CoursesPage({
                         lesson, programId: selectedProgram.id, phaseId: effectivePhaseId,
                         subjectCode: selectedSubjectCode,
                         subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
-                        chapterId: selectedChapter.chapter_id || selectedChapter.id,
-                        chapterName: selectedChapter.chapter_name || selectedChapter.name || undefined,
+                        chapterId: academicChapterPrimaryId(selectedChapter),
+                        chapterName: academicChapterEffectiveName(selectedChapter, language),
                       })
                       onRouteChange?.(
                         isModelTestLesson(lesson)
@@ -1308,63 +1694,96 @@ export default function CoursesPage({
                             : lessonHash(context),
                       )
                     }}
-                    style={{ borderColor: `${meta.color}59` }}
+                    style={{
+                      borderColor: colorWithAlpha(meta.borderBase, meta.borderAlpha),
+                      borderWidth: meta.live ? 1.5 : 1,
+                      boxShadow:
+                        selectedLesson?.id === lesson.id
+                          ? `0 0 0 2px ${colorWithAlpha(meta.color, 0.45)}`
+                          : undefined,
+                      // @ts-expect-error CSS custom property for the focus ring color.
+                      '--tw-ring-color': colorWithAlpha(meta.color, 0.55),
+                    }}
                     type="button"
                   >
-                    <span className="flex items-start justify-between gap-3">
-                      <span
-                        className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-extrabold"
-                        style={{ background: `${meta.color}1F`, color: meta.color }}
-                      >
-                        {meta.live && (
+                    <span className="flex items-start justify-between gap-2">
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-[7px] py-[3px] text-[10.5px] font-bold"
+                          style={{
+                            background: colorWithAlpha(meta.tagBase, meta.tagAlpha),
+                            color: meta.color,
+                          }}
+                        >
+                          {meta.live && (
+                            <span
+                              aria-hidden
+                              className="h-[7px] w-[7px] animate-pulse rounded-full"
+                              style={{ background: meta.color }}
+                            />
+                          )}
+                          {meta.badge}
+                        </span>
+                        {classTypeBadge.label !== meta.badge && (
                           <span
-                            aria-hidden
-                            className="h-2 w-2 animate-pulse rounded-full"
-                            style={{ background: meta.color }}
-                          />
+                            className="min-w-0 truncate rounded-md px-1.5 py-[3px] text-[10px] font-semibold"
+                            style={{
+                              background: classTypeBadge.backgroundColor,
+                              color: classTypeBadge.textColor,
+                            }}
+                          >
+                            {classTypeBadge.label}
+                          </span>
                         )}
-                        {meta.badge}
                       </span>
                       {completed && (
                         <CheckCircle2
                           aria-label={tr(language, 'Completed', 'সম্পন্ন')}
                           className="shrink-0 text-[#10B981]"
-                          size={22}
+                          size={18}
                         />
                       )}
                     </span>
-                    <span className="mt-3 flex items-start gap-3.5">
+                    <span className="mt-2.5 flex items-center gap-3">
                       <span
-                        className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white"
-                        style={{ background: meta.color }}
+                        aria-hidden
+                        className="grid h-12 w-12 shrink-0 place-items-center rounded-[14px]"
+                        style={{
+                          background: colorWithAlpha(meta.tagBase, meta.tagAlpha),
+                          color: meta.color,
+                        }}
                       >
-                        <StateIcon size={23} />
+                        <StateIcon size={24} />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="line-clamp-2 font-extrabold leading-snug">
-                          {lesson.title?.trim() || tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
+                        <span className="block text-[14.5px] font-bold leading-snug [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
+                          {formatLessonTitle(lesson.title, language)}
                         </span>
                         {dateText && (
-                          <span className="muted mt-1.5 flex items-center gap-1.5 text-sm font-semibold">
-                            <CalendarClock size={15} />
-                            {dateText}
+                          <span className="muted mt-1 flex items-center gap-1 text-[11.5px]">
+                            <Clock aria-hidden className="shrink-0 opacity-70" size={12} />
+                            <span className="truncate">{dateText}</span>
                           </span>
                         )}
                       </span>
-                      <ChevronRight className="muted mt-1 shrink-0 transition group-hover:translate-x-1" />
                     </span>
                     <span
-                      className="mt-4 flex items-center justify-between gap-3 rounded-2xl p-3"
-                      style={{ background: `${meta.color}14` }}
+                      className="mt-3 flex items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5"
+                      style={{ background: colorWithAlpha(meta.tagBase, 0.5) }}
                     >
-                      <span className="muted min-w-0 flex-1 text-xs font-semibold leading-snug sm:text-sm">
+                      <span className="muted min-w-0 flex-1 truncate text-[11px]">
                         {meta.description}
                       </span>
                       <span
-                        className="shrink-0 rounded-full px-4 py-2 text-sm font-extrabold text-white"
-                        style={{ background: meta.color }}
+                        className="inline-flex shrink-0 items-center gap-[3px] whitespace-nowrap text-xs font-bold"
+                        style={{ color: meta.color }}
                       >
                         {meta.action}
+                        <ChevronRight
+                          aria-hidden
+                          className="transition group-hover:translate-x-0.5"
+                          size={16}
+                        />
                       </span>
                     </span>
                   </button>
@@ -1387,7 +1806,7 @@ export default function CoursesPage({
                     phaseId: effectivePhaseId,
                     subjectCode: selectedSubjectCode,
                     subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
-                    subjectColor: selectedSubject?.color_code,
+                    subjectColor: selectedSubject?.color_code ?? selectedSubjectColorCode ?? '#0072EC',
                   })}
                   onClose={() => setSelectedLesson(null)}
                 />
@@ -1405,12 +1824,12 @@ export default function CoursesPage({
                   context={{
                     sessionId: examSessionId(selectedLesson),
                     lessonId: selectedLesson.id,
-                    chapterId: selectedChapter.chapter_id || selectedChapter.id,
+                    chapterId: academicChapterPrimaryId(selectedChapter),
                     altChapterId: selectedChapter.id,
-                    chapterName: selectedChapter.chapter_name || selectedChapter.name || '',
+                    chapterName: academicChapterEffectiveName(selectedChapter, language),
                     subjectCode: selectedSubjectCode,
                     subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
-                    examTitle: selectedLesson.title || tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'),
+                    examTitle: formatLessonTitle(selectedLesson.title ?? tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'), language),
                     classCode: profile?.class?.code,
                     group: profile?.study_group,
                     lesson: selectedLesson,
@@ -1476,8 +1895,8 @@ export default function CoursesPage({
                 <LessonPlayer
                   attachments={resolvedLessonQuery.data.attachments}
                   lesson={resolvedLessonQuery.data.lesson}
-                  chapterId={selectedChapter.chapter_id || selectedChapter.id}
-                  chapterName={selectedChapter.chapter_name || selectedChapter.name}
+                  chapterId={academicChapterPrimaryId(selectedChapter)}
+                  chapterName={academicChapterEffectiveName(selectedChapter, language)}
                   phaseId={effectivePhaseId}
                   programId={selectedProgram.id}
                   slideUrl={resolvedLessonQuery.data.slideUrl}

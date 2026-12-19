@@ -105,17 +105,29 @@ export interface PhaseItem {
 }
 
 /**
- * Current-phase resolution: is_current -> ACTIVE status -> first phase ->
- * the saved phase id (only reachable when the server returned no phases,
- * so the caller still has the id it saved).
+ * Current-phase resolution, CourseViewModel.loadSubjects exact order:
+ * saved/target phase id -> is_current -> ACTIVE status -> has_enrolment
+ * and not COMPLETED -> not COMPLETED -> first phase. Status comparisons
+ * are equals(ignoreCase) with no trimming, as in Kotlin. When the server
+ * returned no phases at all, the saved id is still handed back so the
+ * caller keeps the phase it saved.
  */
 export function resolveCurrentPhase(
   phases: PhaseItem[],
   savedPhaseId?: string | null,
 ): PhaseItem | undefined {
+  const statusIs = (phase: PhaseItem, status: string) =>
+    phase.status?.toLowerCase() === status.toLowerCase()
   return (
+    (savedPhaseId?.trim()
+      ? phases.find((phase) => phase.id === savedPhaseId.trim())
+      : undefined) ??
     phases.find((phase) => phase.is_current === true) ??
-    phases.find((phase) => phase.status?.trim().toUpperCase() === 'ACTIVE') ??
+    phases.find((phase) => statusIs(phase, 'ACTIVE')) ??
+    phases.find(
+      (phase) => phase.has_enrolment === true && !statusIs(phase, 'COMPLETED'),
+    ) ??
+    phases.find((phase) => !statusIs(phase, 'COMPLETED')) ??
     phases[0] ??
     (savedPhaseId?.trim() ? { id: savedPhaseId.trim() } : undefined)
   )
@@ -166,6 +178,25 @@ export function academicChapterEffectiveNo(
   chapter: AcademicChapter,
 ): string | number | null {
   return chapter.chapter_no ?? chapter.no ?? null
+}
+
+/**
+ * SubjectChaptersScreen chapter click: primary id is id, falling back to
+ * chapter_id only when id is blank; the alternate is chapter_id when it
+ * differs from the primary. (Animated lessons are the exception: they
+ * take chapter_id first — see AnimatedLessonChaptersScreen.)
+ */
+export function academicChapterPrimaryId(chapter: AcademicChapter): string {
+  return chapter.id?.trim() ? chapter.id : (chapter.chapter_id ?? '')
+}
+
+export function academicChapterAltId(
+  chapter: AcademicChapter,
+): string | undefined {
+  const primaryId = academicChapterPrimaryId(chapter)
+  return chapter.chapter_id && chapter.chapter_id !== primaryId
+    ? chapter.chapter_id
+    : undefined
 }
 
 export function academicChapterTopicCount(
@@ -282,6 +313,12 @@ export interface CourseCommerceDetail {
   hasPendingInstallmentPayment: boolean
   lastSenderMobile: string
   isTrialCurrentlyActive: boolean
+  // CourseCommerceItemState.isTrialExpiredNow + last-payment fields shown by
+  // the PAYMENT_PENDING card (lastPaymentMethod defaults to "bKash").
+  isTrialExpiredNow: boolean
+  lastTransactionId: string
+  lastPaymentAmount: number
+  lastPaymentMethod: string
 }
 
 export function extractPassingYear(raw?: string | null): string | null {
@@ -1442,15 +1479,20 @@ export async function fetchProgramPhasesForEnrollmentDetails(
   return fetchProgramPhasesWithFallback(programId)
 }
 
-export async function fetchAcademicSubjects(programId: string, phaseId?: string | null) {
+type AcademicSubjectsResult = {
+  id?: string | null
+  subjects?: AcademicSubject[]
+  subjects_progress_bar?: SubjectProgress[]
+  trial_subject_list?: string[]
+}
+
+async function fetchAcademicSubjectsOnce(
+  programId: string,
+  phaseId?: string | null,
+): Promise<AcademicSubjectsResult | undefined> {
   const hasPhase = Boolean(phaseId?.trim())
   const response = await shikhoApi.graphql<{
-    academicProgram?: {
-      id?: string | null
-      subjects?: AcademicSubject[]
-      subjects_progress_bar?: SubjectProgress[]
-      trial_subject_list?: string[]
-    }
+    academicProgram?: AcademicSubjectsResult
   }>(
     'GetAcademicSubjects',
     hasPhase
@@ -1476,6 +1518,36 @@ export async function fetchAcademicSubjects(programId: string, phaseId?: string 
     throw new Error(response.errors.map((error) => error.message).filter(Boolean).join(', '))
   }
   return response.data?.academicProgram
+}
+
+/**
+ * CourseViewModel.loadSubjects subject fetch: with a phase, query that
+ * phase first; when it yields no subjects (or fails), retry without a
+ * phase and use that result — subjects AND progress bars together, never
+ * mixed across the two responses. A phaseless result with subjects wins
+ * over an empty phased one; when both are empty the phased response is
+ * kept. Only when every attempt fails does the error surface.
+ */
+export async function fetchAcademicSubjects(programId: string, phaseId?: string | null) {
+  if (!phaseId?.trim()) return fetchAcademicSubjectsOnce(programId, null)
+
+  let phased: AcademicSubjectsResult | undefined
+  let phasedError: unknown
+  try {
+    phased = await fetchAcademicSubjectsOnce(programId, phaseId)
+  } catch (error) {
+    phasedError = error
+  }
+  if (phased?.subjects?.length) return phased
+
+  try {
+    const phaseless = await fetchAcademicSubjectsOnce(programId, null)
+    if (phaseless?.subjects?.length) return phaseless
+    return phased ?? phaseless
+  } catch (error) {
+    if (phased) return phased
+    throw phasedError ?? error
+  }
 }
 
 export async function fetchPhaseWiseChapters(
@@ -2120,6 +2192,11 @@ export function courseCommerceDetail(
       pendingInstallmentTxId.trim().length > 0 && pendingInstallmentAmount > 0,
     lastSenderMobile: commerceText(enrollment?.last_sender_mobile),
     isTrialCurrentlyActive: trialCurrentlyActive,
+    isTrialExpiredNow: trialExpired,
+    lastTransactionId: commerceText(enrollment?.last_transaction_id),
+    lastPaymentAmount: commerceNumber(enrollment?.last_payment_amount) || 0,
+    lastPaymentMethod:
+      commerceText(enrollment?.last_payment_method) || 'bKash',
   }
 }
 

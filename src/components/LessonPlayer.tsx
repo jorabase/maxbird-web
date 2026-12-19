@@ -4,13 +4,26 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   Bookmark,
   BookmarkCheck,
+  Check,
   FileText,
+  Gauge,
   Headphones,
+  Lock,
+  LockOpen,
   Maximize,
+  Minimize,
+  MonitorPlay,
   Pause,
+  PictureInPicture2,
   Play,
+  Proportions,
+  RefreshCw,
   RotateCcw,
   RotateCw,
+  Sun,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react'
 import { db, markLessonCompleted } from '../lib/db'
 import {
@@ -28,7 +41,7 @@ import {
   type TopicFullItem,
 } from '../lib/lessons'
 import { toLocalizedDigits } from '../lib/courses'
-import { tr, usePreferences } from '../lib/preferences'
+import { tr, usePreferences, type AppLanguage } from '../lib/preferences'
 import { recordLessonActivity, recordSavedOrQuizActivity } from '../lib/gamification'
 import { buildClassContentJson, isSavedItem, toggleSavedItem } from '../lib/savedItems'
 import SlideViewerDialog, { type SlideViewerItem } from './SlideViewerDialog'
@@ -48,10 +61,32 @@ interface LessonPlayerProps {
   watermark: string
 }
 
+// PlayerSettingsDialogs.PlaybackSpeedDialog presets. The dialog also allows
+// 0.25x..3.00x in 0.05 steps, with +/-0.05 and +/-0.10 micro-adjustments.
 const SPEEDS = [0.5, 0.75, 1, 1.1, 1.15, 1.25, 1.5, 1.75, 2, 2.5]
+const SEEK_STEP_SECONDS = 10
+
+type ResizeMode = 'fit' | 'zoom' | 'fill'
+type PlayerPanel = 'speed' | 'quality' | null
+
+interface QualityOption {
+  id: string
+  label: string
+  height: number
+  width: number
+  bitrate: number
+  badge: string
+  levelIndex?: number
+  targetUrl?: string
+}
+
+interface PlaybackErrorState {
+  title: string
+  details: string
+}
 
 // ShikhoPlayerManager.formatTime: MM:SS / HH:MM:SS, localized digits.
-function formatTime(seconds: number, language: 'bn' | 'en'): string {
+function formatTime(seconds: number, language: AppLanguage): string {
   if (!Number.isFinite(seconds) || seconds <= 0) {
     return toLocalizedDigits('00:00', language)
   }
@@ -64,6 +99,11 @@ function formatTime(seconds: number, language: 'bn' | 'en'): string {
       ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
       : `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
   return toLocalizedDigits(formatted, language)
+}
+
+function formatSpeed(speed: number): string {
+  // PlayerControlsOverlay: "%.2f" with a trailing ".00" removed.
+  return `${speed.toFixed(2).replace(/\.00$/, '')}x`
 }
 
 function md5Hex(input: string): string {
@@ -186,6 +226,252 @@ function cleanQualityHeight(rawHeight: number): number {
   return rawHeight
 }
 
+function qualityBadge(height: number): string {
+  if (height >= 1440) return 'QHD'
+  if (height >= 1080) return 'FHD'
+  if (height >= 720) return 'HD'
+  if (height >= 480) return 'SD'
+  return 'Low'
+}
+
+function qualityDescription(height: number, language: AppLanguage): string {
+  if (height >= 1080) return tr(language, 'Highest clarity', 'সর্বোচ্চ ক্লিয়ারিটি')
+  if (height >= 720) return tr(language, 'Crisp HD video', 'পরিষ্কার এইচডি ভিডিও')
+  if (height >= 480) return tr(language, 'Standard quality', 'মাঝারি মান')
+  if (height >= 360) return tr(language, 'Low data usage', 'কম ডেটা খরচ')
+  return tr(language, 'Data saver', 'ডেটা সেভার')
+}
+
+// ShikhoPlayerManager.createRealVideoTrackQuality
+function makeQuality(
+  rawHeight: number,
+  width: number,
+  bitrate: number,
+  extra: Pick<QualityOption, 'levelIndex' | 'targetUrl'> = {},
+): QualityOption {
+  const height = cleanQualityHeight(rawHeight)
+  return {
+    id: extra.targetUrl
+      ? `${height}p`
+      : extra.levelIndex !== undefined
+        ? `level_${extra.levelIndex}_${height}_${bitrate}`
+        : `${height}_${bitrate}`,
+    label: `${height}p`,
+    height,
+    width: width > 0 ? width : Math.round((height * 16) / 9),
+    bitrate,
+    badge: qualityBadge(height),
+    ...extra,
+  }
+}
+
+function dedupeQualities(items: QualityOption[]): QualityOption[] {
+  const seen = new Set<number>()
+  return [...items]
+    .sort((a, b) => b.height - a.height)
+    .filter((item) => {
+      if (item.height <= 0 || seen.has(item.height)) return false
+      seen.add(item.height)
+      return true
+    })
+}
+
+function qualitySubtitle(quality: QualityOption, language: AppLanguage): string {
+  const parts = [`${quality.width}×${quality.height}`]
+  if (quality.bitrate >= 1_000_000) {
+    parts.push(`${(quality.bitrate / 1_000_000).toFixed(1)} Mbps`)
+  } else if (quality.bitrate > 0) {
+    parts.push(`${Math.round(quality.bitrate / 1000)} kbps`)
+  }
+  parts.push(qualityDescription(quality.height, language))
+  return parts.join(' • ')
+}
+
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs = 8000,
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, {
+      credentials: 'omit',
+      mode: 'cors',
+      signal: controller.signal,
+    })
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
+function parseMasterPlaylist(text: string, masterUrl: string): QualityOption[] {
+  const lines = text.split(/\r?\n/)
+  const parsed: QualityOption[] = []
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim()
+    if (!line.toUpperCase().startsWith('#EXT-X-STREAM-INF')) continue
+    const resolution = /RESOLUTION=(\d+)x(\d+)/i.exec(line)
+    const bandwidth = /(?:AVERAGE-)?BANDWIDTH=(\d+)/i.exec(line)
+    const width = resolution ? Number(resolution[1]) : 0
+    const height = resolution ? Number(resolution[2]) : 0
+    const shortSide = width > 0 && height > 0 ? Math.min(width, height) : height
+    let variantUri: string | null = null
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const next = lines[j].trim()
+      if (!next || next.startsWith('#')) continue
+      try {
+        variantUri = new URL(next, masterUrl).toString()
+      } catch {
+        variantUri = null
+      }
+      break
+    }
+    if (shortSide > 0 && variantUri) {
+      parsed.push(
+        makeQuality(shortSide, Math.max(width, height), bandwidth ? Number(bandwidth[1]) : 0, {
+          targetUrl: variantUri,
+        }),
+      )
+    }
+  }
+  return dedupeQualities(parsed)
+}
+
+// ShikhoPlayerManager.probeRealStreamQualities, adapted to browser fetch.
+// Android can send Shikho Referer/Origin/User-Agent headers; browsers forbid
+// setting those, so this only succeeds where the CDN's CORS policy already
+// allows the site (the same condition hls.js playback itself needs). Any
+// failure returns [] and playback is untouched.
+async function probeRealStreamQualities(
+  streamUrl: string,
+): Promise<QualityOption[]> {
+  const masterCandidates: string[] = []
+  if (streamUrl.includes('/stream_')) {
+    masterCandidates.push(
+      streamUrl.replace(/\/stream_\d+\/stream\.m3u8/, '/master.m3u8'),
+      streamUrl.replace(/\/stream_\d+\/stream\.m3u8/, '/playlist.m3u8'),
+    )
+  } else if (streamUrl.toLowerCase().includes('.m3u8')) {
+    masterCandidates.push(streamUrl)
+  }
+
+  for (const candidate of [...new Set(masterCandidates)]) {
+    try {
+      const response = await fetchWithTimeout(candidate)
+      if (!response.ok) continue
+      const body = await response.text()
+      if (body.includes('#EXT-X-STREAM-INF')) {
+        const parsed = parseMasterPlaylist(body, candidate)
+        if (parsed.length > 0) return parsed
+      }
+    } catch {
+      // CORS/network failure: fall through to sibling probing / no list.
+    }
+  }
+
+  if (streamUrl.includes('/stream_')) {
+    const tierHeights = [1080, 720, 480, 360, 240]
+    const verified = await Promise.all(
+      tierHeights.map(async (height, index) => {
+        const candidate = streamUrl.replace(
+          /\/stream_\d+\/stream\.m3u8/,
+          `/stream_${index}/stream.m3u8`,
+        )
+        try {
+          const response = await fetchWithTimeout(candidate)
+          const ok = response.ok
+          await response.body?.cancel().catch(() => undefined)
+          return ok
+            ? makeQuality(height, Math.round((height * 16) / 9), 0, {
+                targetUrl: candidate,
+              })
+            : null
+        } catch {
+          return null
+        }
+      }),
+    )
+    return dedupeQualities(
+      verified.filter((item): item is QualityOption => item !== null),
+    )
+  }
+  return []
+}
+
+// Closest hls.js mapping of ShikhoPlayerManager's ExoPlayer setup:
+// aggressive recorded-class LoadControl (65s..180s buffer, 60s back
+// buffer), 3.5 Mbps initial ABR estimate, 0.92 bandwidth fraction, and the
+// resilient load-error policy (16 retries, 250ms..2s delay). hls.js has no
+// exact equivalents for bufferForPlaybackMs / quality-increase timing, and
+// its byte cap is kept below ExoPlayer's 4x target to protect mobile RAM.
+function createHls(): Hls {
+  return new Hls({
+    enableWorker: true,
+    autoStartLoad: true,
+    startFragPrefetch: true,
+    testBandwidth: false,
+    lowLatencyMode: false,
+    capLevelToPlayerSize: false,
+    abrEwmaDefaultEstimate: 3_500_000,
+    abrBandWidthFactor: 0.92,
+    maxBufferLength: 180,
+    maxMaxBufferLength: 180,
+    maxBufferSize: 120 * 1000 * 1000,
+    backBufferLength: 60,
+    manifestLoadingTimeOut: 25_000,
+    manifestLoadingMaxRetry: 16,
+    manifestLoadingRetryDelay: 350,
+    manifestLoadingMaxRetryTimeout: 2_000,
+    levelLoadingTimeOut: 25_000,
+    levelLoadingMaxRetry: 16,
+    levelLoadingRetryDelay: 350,
+    levelLoadingMaxRetryTimeout: 2_000,
+    fragLoadingTimeOut: 25_000,
+    fragLoadingMaxRetry: 16,
+    fragLoadingRetryDelay: 350,
+    fragLoadingMaxRetryTimeout: 2_000,
+  })
+}
+
+function playbackErrorDetails(
+  language: AppLanguage,
+  httpCode?: number | null,
+): string {
+  if (httpCode === 404) {
+    return tr(
+      language,
+      'Video file not found on server (HTTP 404)',
+      'ভিডিও ফাইলটি সার্ভারে পাওয়া যায়নি (HTTP 404)',
+    )
+  }
+  if (httpCode === 403) {
+    return tr(
+      language,
+      'CDN access rejected (HTTP 403)',
+      'CDN অ্যাক্সেস রিজেক্টেড (HTTP 403)',
+    )
+  }
+  if (httpCode) {
+    return tr(
+      language,
+      `CDN network response error (HTTP ${httpCode})`,
+      `CDN নেটওয়ার্ক রেসপন্স ত্রুটি (HTTP ${httpCode})`,
+    )
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return tr(
+      language,
+      'No internet connection or CDN unreachable',
+      'ইন্টারনেট সংযোগ নেই বা CDN সার্ভারে পৌঁছানো যাচ্ছে না',
+    )
+  }
+  return tr(
+    language,
+    'The video could not be loaded. Please try again.',
+    'ভিডিও লোড করা যায়নি। আবার চেষ্টা করুন।',
+  )
+}
+
 export default function LessonPlayer({
   lesson,
   videoUrl,
@@ -203,42 +489,87 @@ export default function LessonPlayer({
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
-  const lastSavedSecondRef = useRef(-1)
+
   const [playing, setPlaying] = useState(false)
+  const [buffering, setBuffering] = useState(true)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
-  const [speed, setSpeed] = useState(1)
-  const [levels, setLevels] = useState<Array<{ index: number; height?: number }>>([])
-  const [selectedLevel, setSelectedLevel] = useState(-1)
-  const [error, setError] = useState('')
+  const [bufferedEnd, setBufferedEnd] = useState(0)
+  const [seekPreview, setSeekPreview] = useState<number | null>(null)
+  const [speed, setSpeedState] = useState(1)
+  const [temporaryFastForward, setTemporaryFastForward] = useState(false)
+  const [panel, setPanel] = useState<PlayerPanel>(null)
+  const [error, setError] = useState<PlaybackErrorState | null>(null)
   const [isSaved, setIsSaved] = useState(false)
   const [saveMessage, setSaveMessage] = useState('')
   const [audioOnly, setAudioOnly] = useState(false)
   const [muted, setMuted] = useState(false)
-  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null)
+  const [volume, setVolume] = useState(1)
+  const [controlsVisible, setControlsVisible] = useState(true)
+  const [controlsNonce, setControlsNonce] = useState(0)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [isPip, setIsPip] = useState(false)
+  const [resizeMode, setResizeMode] = useState<ResizeMode>('fit')
+  const [brightness, setBrightness] = useState(1)
+  const [screenLocked, setScreenLocked] = useState(false)
+  const [showUnlockPill, setShowUnlockPill] = useState(false)
+  const [resumeText, setResumeText] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const [doubleTap, setDoubleTap] = useState<{
+    side: 'left' | 'right'
+    seconds: number
+  } | null>(null)
+  const [gestureHud, setGestureHud] = useState<{
+    mode: 'brightness' | 'volume'
+    level: number
+  } | null>(null)
   const [activeSlideIndex, setActiveSlideIndex] = useState<number | null>(null)
   const [activeTopic, setActiveTopic] = useState<TopicFullItem | null>(null)
-  const audioContextRef = useRef<AudioContext | null>(null)
-  const mediaSourceRef = useRef<MediaElementAudioSourceNode | null>(null)
-  const hasPlayedRef = useRef(false)
-  // Android candidateStreams + currentStreamIndex + bypass-cache retry.
+  const [currentLevelIndex, setCurrentLevelIndex] = useState(-1)
+  const [retryNonce, setRetryNonce] = useState(0)
+  const [probeRequestedBase, setProbeRequestedBase] = useState<string | null>(null)
+
+  // Android candidateStreams + currentStreamIndex, keyed by lesson so a
+  // lesson change never briefly plays the previous lesson's fallback index.
   const candidateStreams = useMemo(() => {
     const raw = lessonCandidateStreamUrls(lesson)
     const list = videoUrl && !raw.includes(videoUrl) ? [videoUrl, ...raw] : raw
-    return [...new Set(list)]
+    return [...new Set(list.filter((url) => url?.trim()))]
   }, [lesson, videoUrl])
-  const [streamIndex, setStreamIndex] = useState(0)
-  const [retryNonce, setRetryNonce] = useState(0)
-  const bypassedRef = useRef(false)
-  const activeStreamUrl =
+  const [streamSelection, setStreamSelection] = useState<{
+    lessonId: string
+    index: number
+    overrideUrl: string | null
+  }>({ lessonId: lesson.id, index: 0, overrideUrl: null })
+  const streamIndex =
+    streamSelection.lessonId === lesson.id ? streamSelection.index : 0
+  const qualityOverrideUrl =
+    streamSelection.lessonId === lesson.id ? streamSelection.overrideUrl : null
+  const baseStreamUrl =
     candidateStreams[streamIndex] ?? candidateStreams[0] ?? videoUrl
-  useEffect(() => {
-    setStreamIndex(0)
-    bypassedRef.current = false
-  }, [lesson.id])
-  useEffect(() => {
-    bypassedRef.current = false
-  }, [activeStreamUrl])
+  const activeStreamUrl = qualityOverrideUrl ?? baseStreamUrl
+
+  const [qualityState, setQualityState] = useState<{
+    baseUrl: string | null
+    items: QualityOption[]
+  }>({ baseUrl: null, items: [] })
+  const qualities =
+    qualityState.baseUrl === baseStreamUrl ? qualityState.items : []
+  const [qualitySelection, setQualitySelection] = useState<{
+    lessonId: string
+    id: string
+  }>({ lessonId: lesson.id, id: 'auto' })
+  const selectedQualityId =
+    qualitySelection.lessonId === lesson.id ? qualitySelection.id : 'auto'
+  const selectedQuality =
+    qualities.find((quality) => quality.id === selectedQualityId) ?? null
+  const currentAutoQuality =
+    qualities.find((quality) => quality.levelIndex === currentLevelIndex) ?? null
+  const qualityButtonLabel =
+    selectedQualityId === 'auto'
+      ? tr(language, 'Auto', 'অটো')
+      : (selectedQuality?.label ?? tr(language, 'Auto', 'অটো'))
+
   const videoKey = generateVideoKey(
     lesson.id,
     lesson.content_id,
@@ -247,114 +578,332 @@ export default function LessonPlayer({
   )
   const legacyVideoKey = lesson.content_id || lesson.live_class?.id || lesson.id
 
+  const languageRef = useRef(language)
+  const candidatesRef = useRef(candidateStreams)
+  const streamIndexRef = useRef(streamIndex)
+  const baseStreamUrlRef = useRef(baseStreamUrl)
+  const qualitiesRef = useRef(qualities)
+  const playingRef = useRef(playing)
+  const bufferingRef = useRef(buffering)
+  const errorRef = useRef(error)
+  const audioOnlyRef = useRef(audioOnly)
+  const speedRef = useRef(speed)
+  const panelRef = useRef(panel)
+  const seekPreviewRef = useRef(seekPreview)
+  // Keep handler/effect refs current without writing refs during render.
+  // Declared before the source effect so it runs first after each commit.
+  useEffect(() => {
+    languageRef.current = language
+    candidatesRef.current = candidateStreams
+    streamIndexRef.current = streamIndex
+    baseStreamUrlRef.current = baseStreamUrl
+    qualitiesRef.current = qualities
+    playingRef.current = playing
+    bufferingRef.current = buffering
+    errorRef.current = error
+    audioOnlyRef.current = audioOnly
+    speedRef.current = speed
+    panelRef.current = panel
+    seekPreviewRef.current = seekPreview
+  })
+
+  const bypassedUrlRef = useRef<string | null>(null)
+  const pendingLevelRef = useRef<number | null>(null)
+  const lastLessonRef = useRef<string | null>(null)
+  const lastPositionMsRef = useRef(0)
+  const pendingResumeMsRef = useRef(0)
+  const hasAutoResumedRef = useRef(false)
+  const resumeTimerRef = useRef<number | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+  const previousVolumeRef = useRef(1)
+  const wasPlayingBeforeHiddenRef = useRef(false)
+  const speedBeforeHoldRef = useRef(1)
+  // Android playWhenReady: true on every (re)prepare, false only when the
+  // user explicitly pauses, so a seek while paused never autoplays.
+  const wantPlayRef = useRef(true)
+  const temporaryFastRef = useRef(false)
+
+  const showToast = (message: string) => {
+    setToast(message)
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600)
+  }
+
+  const showControls = () => {
+    setControlsVisible(true)
+    setControlsNonce((value) => value + 1)
+  }
+
+  // Android controls auto-hide after 4s while playing (not while seeking
+  // or while a speed/quality panel is open). Any interaction bumps
+  // controlsNonce via showControls(), restarting the timer.
+  useEffect(() => {
+    if (!playing || !controlsVisible || panel || seekPreview !== null) return
+    const timer = window.setTimeout(() => setControlsVisible(false), 4000)
+    return () => window.clearTimeout(timer)
+  }, [playing, controlsVisible, controlsNonce, panel, seekPreview])
+
+  // Reset per-lesson UI (speed/volume/resize persist, matching Android
+  // remember{} state that is not keyed by lesson).
+  useEffect(() => {
+    setCurrentTime(0)
+    setDuration(0)
+    setBufferedEnd(0)
+    setSeekPreview(null)
+    setError(null)
+    setBuffering(Boolean(activeStreamUrl))
+    setAudioOnly(false)
+    setPanel(null)
+    setScreenLocked(false)
+    setShowUnlockPill(false)
+    setResumeText(null)
+    setBrightness(1)
+    setCurrentLevelIndex(-1)
+    setProbeRequestedBase(null)
+    bypassedUrlRef.current = null
+    pendingLevelRef.current = null
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lesson.id])
+
   useEffect(() => {
     const video = videoRef.current
-    if (!video || !activeStreamUrl) return
-    setError('')
-    setLevels([])
-    setSelectedLevel(-1)
-    lastSavedSecondRef.current = -1
+    if (!video || !activeStreamUrl) {
+      setBuffering(false)
+      return
+    }
+    if (lastLessonRef.current !== lesson.id) {
+      lastLessonRef.current = lesson.id
+      lastPositionMsRef.current = 0
+      pendingResumeMsRef.current = 0
+      hasAutoResumedRef.current = false
+    }
+
     let cancelled = false
-    let hasAutoResumed = false
+    let appliedTarget = false
+    let targetFromDb = false
+    let networkRecoveries = 0
+    let mediaRecoveries = 0
+    // Android target priority: last in-session position (>1s), then pending
+    // resume, then the saved progress if it is eligible for resume.
+    let targetMs =
+      lastPositionMsRef.current > 1000
+        ? lastPositionMsRef.current
+        : pendingResumeMsRef.current > 1000
+          ? pendingResumeMsRef.current
+          : 0
+
+    setError(null)
+    setBuffering(true)
+    setCurrentLevelIndex(-1)
+    wantPlayRef.current = true
+
+    const applyTarget = () => {
+      if (appliedTarget || targetMs <= 1000 || video.readyState < 1) return
+      const durationMs = Math.round((video.duration || 0) * 1000)
+      appliedTarget = true
+      if (durationMs > 0 && targetMs >= durationMs - 3000) return
+      if (Math.abs(video.currentTime * 1000 - targetMs) > 1500) {
+        video.currentTime = targetMs / 1000
+      }
+      setCurrentTime(targetMs / 1000)
+      lastPositionMsRef.current = targetMs
+      if (targetFromDb && !hasAutoResumedRef.current) {
+        hasAutoResumedRef.current = true
+        const timeFormatted = formatTime(targetMs / 1000, languageRef.current)
+        setResumeText(
+          tr(
+            languageRef.current,
+            `Resumed from ${timeFormatted}`,
+            `পূর্বের ${timeFormatted} মিনিট থেকে চলছে`,
+          ),
+        )
+        if (resumeTimerRef.current) window.clearTimeout(resumeTimerRef.current)
+        resumeTimerRef.current = window.setTimeout(() => setResumeText(null), 6000)
+      }
+    }
 
     const restoreProgress = async () => {
-      const saved =
-        (await db.videoPlaybackProgress.get(videoKey)) ??
-        (legacyVideoKey !== videoKey
-          ? await db.videoPlaybackProgress.get(legacyVideoKey)
-          : undefined)
-      if (cancelled || !saved || hasAutoResumed) return
-      // ProgressInfo.isEligibleForResume + STATE_READY seek guards.
-      const eligible =
-        saved.lastPositionMs > 5000 &&
-        (saved.totalDurationMs <= 0 ||
-          saved.lastPositionMs < saved.totalDurationMs - 10000) &&
-        !saved.isCompleted
-      if (!eligible) return
-      const targetMs = saved.lastPositionMs
-      const durationMs = Math.round((video.duration || 0) * 1000)
-      if (targetMs > 1000) {
-        hasAutoResumed = true
-        if (durationMs <= 0 || targetMs < durationMs - 3000) {
-          if (Math.abs(video.currentTime * 1000 - targetMs) > 1500) {
-            video.currentTime = targetMs / 1000
+      if (targetMs <= 1000) {
+        const saved =
+          (await db.videoPlaybackProgress.get(videoKey).catch(() => undefined)) ??
+          (legacyVideoKey !== videoKey
+            ? await db.videoPlaybackProgress.get(legacyVideoKey).catch(() => undefined)
+            : undefined)
+        if (cancelled || !saved) return
+        // ProgressInfo.isEligibleForResume: >5s, not within last 10s,
+        // not completed.
+        const eligible =
+          saved.lastPositionMs > 5000 &&
+          (saved.totalDurationMs <= 0 ||
+            saved.lastPositionMs < saved.totalDurationMs - 10000) &&
+          !saved.isCompleted
+        if (!eligible) return
+        targetMs = saved.lastPositionMs
+        pendingResumeMsRef.current = targetMs
+        targetFromDb = true
+      }
+      applyTarget()
+    }
+
+    const updateBuffered = () => {
+      try {
+        let end = 0
+        for (let i = 0; i < video.buffered.length; i += 1) {
+          if (
+            video.currentTime >= video.buffered.start(i) - 0.5 &&
+            video.currentTime <= video.buffered.end(i)
+          ) {
+            end = video.buffered.end(i)
+            break
           }
+          end = Math.max(end, video.buffered.end(i))
         }
+        setBufferedEnd(end)
+      } catch {
+        // Buffered ranges are best-effort UI only.
       }
     }
-    const onLoadedMetadata = () => {
-      setDuration(video.duration || 0)
-      void restoreProgress()
-    }
-    const onCanPlay = () => {
-      // Android playWhenReady = true; browsers may reject autoplay.
-      void video.play().catch(() => undefined)
-    }
-    const onVideoError = () => {
-      handleStreamError()
-    }
-    video.addEventListener('loadedmetadata', onLoadedMetadata)
-    video.addEventListener('canplay', onCanPlay, { once: true })
-    video.addEventListener('error', onVideoError)
 
-    const handleStreamError = () => {
+    const handleStreamError = (httpCode?: number | null) => {
       if (cancelled) return
-      if (streamIndex + 1 < candidateStreams.length) {
-        setStreamIndex(streamIndex + 1)
+      const positionMs = Math.round(video.currentTime * 1000)
+      if (positionMs > 1000) lastPositionMsRef.current = positionMs
+      // 1. Next candidate stream URL. 2. One bypass-cache style retry of
+      // the same URL. 3. Diagnostic error overlay with manual Retry.
+      if (streamIndexRef.current + 1 < candidatesRef.current.length) {
+        setStreamSelection({
+          lessonId: lesson.id,
+          index: streamIndexRef.current + 1,
+          overrideUrl: null,
+        })
+        setQualitySelection({ lessonId: lesson.id, id: 'auto' })
         return
       }
-      if (!bypassedRef.current && activeStreamUrl) {
-        bypassedRef.current = true
+      if (bypassedUrlRef.current !== activeStreamUrl) {
+        bypassedUrlRef.current = activeStreamUrl
         setRetryNonce((value) => value + 1)
         return
       }
-      setError(
-        tr(
-          language,
-          'The video could not be loaded. Please try again.',
-          'ভিডিও লোড করা যায়নি। আবার চেষ্টা করুন।',
-        ),
-      )
+      setBuffering(false)
+      setPlaying(false)
+      setControlsVisible(true)
+      setError({
+        title: tr(languageRef.current, 'Playback Error', 'প্লেব্যাক এরর'),
+        details: playbackErrorDetails(languageRef.current, httpCode),
+      })
     }
 
+    const onLoadedMetadata = () => {
+      setDuration(video.duration || 0)
+      updateBuffered()
+      applyTarget()
+    }
+    const onCanPlay = () => {
+      setBuffering(false)
+      applyTarget()
+      // Android playWhenReady = true; browsers may reject autoplay with
+      // sound, in which case the centre Play button remains available.
+      if (!wantPlayRef.current) return
+      void video.play().catch(() => {
+        setBuffering(false)
+        setControlsVisible(true)
+      })
+    }
+    const onPlaying = () => {
+      setBuffering(false)
+      setError(null)
+    }
+    const onWaiting = () => setBuffering(true)
+    const onProgress = () => updateBuffered()
+    const onVideoError = () => {
+      // hls.js reports its own fatal errors; the element error event is
+      // for native HLS / progressive sources.
+      if (hlsRef.current) return
+      handleStreamError(null)
+    }
+    video.addEventListener('loadedmetadata', onLoadedMetadata)
+    video.addEventListener('canplay', onCanPlay)
+    video.addEventListener('playing', onPlaying)
+    video.addEventListener('waiting', onWaiting)
+    video.addEventListener('stalled', onWaiting)
+    video.addEventListener('progress', onProgress)
+    video.addEventListener('error', onVideoError)
+    void restoreProgress()
+
     if (isHlsUrl(activeStreamUrl) && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true })
+      const hls = createHls()
       hlsRef.current = hls
       hls.loadSource(activeStreamUrl)
       hls.attachMedia(video)
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        // extractQualitiesFromTracks: distinct normalized heights,
-        // descending; Auto is the -1 entry rendered first.
-        const seen = new Set<number>()
-        const extracted: Array<{ index: number; height?: number }> = []
-        hls.levels.forEach((level, index) => {
-          const shortSide =
-            level.width > 0 && level.height > 0
-              ? Math.min(level.width, level.height)
-              : level.height
-          if (!shortSide || shortSide <= 0) return
-          const height = cleanQualityHeight(shortSide)
-          if (seen.has(height)) return
-          seen.add(height)
-          extracted.push({ index, height })
-        })
-        extracted.sort((a, b) => (b.height ?? 0) - (a.height ?? 0))
-        setLevels(extracted)
+        const extracted = dedupeQualities(
+          hls.levels.flatMap((level, index) => {
+            const shortSide =
+              level.width > 0 && level.height > 0
+                ? Math.min(level.width, level.height)
+                : level.height
+            return shortSide > 0
+              ? [
+                  makeQuality(shortSide, Math.max(level.width, level.height), level.bitrate || 0, {
+                    levelIndex: index,
+                  }),
+                ]
+              : []
+          }),
+        )
+        // Android onTracksChanged: replace when >1 quality is known,
+        // otherwise only fill an empty list (keeps probed target-URL
+        // qualities when a single variant is playing).
+        if (extracted.length > 1 || qualitiesRef.current.length === 0) {
+          setQualityState({ baseUrl: baseStreamUrlRef.current, items: extracted })
+        }
+        if (extracted.length <= 1) {
+          setProbeRequestedBase(baseStreamUrlRef.current)
+        }
+        if (pendingLevelRef.current !== null) {
+          hls.nextLevel = pendingLevelRef.current
+          pendingLevelRef.current = null
+        }
+      })
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+        setCurrentLevelIndex(data.level)
       })
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal) return
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad()
-        else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError()
-        else handleStreamError()
+        if (!data.fatal || cancelled) return
+        const httpCode = data.response?.code ?? null
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 2) {
+          // hls.js has already retried the load itself (16x policy above);
+          // restart loading twice before falling back to the next
+          // candidate, instead of looping startLoad() forever.
+          networkRecoveries += 1
+          setBuffering(true)
+          window.setTimeout(() => {
+            if (!cancelled) hls.startLoad(video.currentTime)
+          }, Math.min(2000, networkRecoveries * 350))
+          return
+        }
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 1) {
+          mediaRecoveries += 1
+          setBuffering(true)
+          hls.recoverMediaError()
+          return
+        }
+        handleStreamError(httpCode)
       })
     } else {
+      // Native HLS (Safari) or progressive MP4/WebM/etc.
       video.src = activeStreamUrl
+      video.load()
     }
 
     return () => {
       cancelled = true
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('canplay', onCanPlay)
+      video.removeEventListener('playing', onPlaying)
+      video.removeEventListener('waiting', onWaiting)
+      video.removeEventListener('stalled', onWaiting)
+      video.removeEventListener('progress', onProgress)
       video.removeEventListener('error', onVideoError)
       hlsRef.current?.destroy()
       hlsRef.current = null
@@ -362,16 +911,39 @@ export default function LessonPlayer({
       video.load()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeStreamUrl, candidateStreams.length, language, legacyVideoKey, retryNonce, streamIndex, videoKey])
+  }, [activeStreamUrl, lesson.id, retryNonce, videoKey])
+
+  // Probe real qualities when the manifest itself does not expose them:
+  // direct stream_N variants, single-level manifests, or native HLS.
+  useEffect(() => {
+    if (!baseStreamUrl || qualities.length > 1) return
+    const needsProbe =
+      baseStreamUrl.includes('/stream_') ||
+      !Hls.isSupported() ||
+      probeRequestedBase === baseStreamUrl
+    if (!needsProbe || !isHlsUrl(baseStreamUrl)) return
+    let cancelled = false
+    void probeRealStreamQualities(baseStreamUrl).then((probed) => {
+      if (cancelled || probed.length <= 1) return
+      if (qualitiesRef.current.length <= 1) {
+        setQualityState({ baseUrl: baseStreamUrl, items: probed })
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [baseStreamUrl, probeRequestedBase, qualities.length])
 
   useEffect(() => {
-    if (videoRef.current) videoRef.current.playbackRate = speed
-  }, [speed])
+    const video = videoRef.current
+    if (video && !temporaryFastRef.current) video.playbackRate = speed
+  }, [speed, activeStreamUrl])
 
   // Android LessonDetailPlayerScreen LaunchedEffect(lesson.id)
-  useEffect(() => { if (lesson?.id) recordLessonActivity() }, [lesson?.id])
+  useEffect(() => {
+    if (lesson?.id) recordLessonActivity()
+  }, [lesson?.id])
 
-  // Android LessonDetailPlayerScreen: savedDao.isItemSaved(lesson.id)
   useEffect(() => {
     let cancelled = false
     void isSavedItem(lesson.id).then((saved) => {
@@ -382,21 +954,12 @@ export default function LessonPlayer({
     }
   }, [lesson.id])
 
-  useEffect(
-    () => () => {
-      void audioContextRef.current?.close().catch(() => undefined)
-      audioContextRef.current = null
-      mediaSourceRef.current = null
-    },
-    [],
-  )
-
   const saveProgress = async () => {
     const video = videoRef.current
     if (!video) return
     const totalDurationMs = Math.round((video.duration || duration || 0) * 1000)
     const lastPositionMs = Math.round(video.currentTime * 1000)
-    // Caller saves only when position > 2000ms; manager ignores < 2000ms.
+    // Android caller saves only when position > 2000ms.
     if (lastPositionMs <= 2000) return
     const isCompleted =
       totalDurationMs > 0 &&
@@ -411,7 +974,6 @@ export default function LessonPlayer({
       lessonId: lesson.id,
       title: titleForSave,
       subjectName: subjectNameForSave,
-      // Android saveCurrentProgress courseId = lesson.phase_id.
       courseId: lesson.phase_id ?? null,
       phaseId: phaseId ?? lesson.phase_id ?? null,
       subjectCode: subjectCode ?? lesson.subject_id ?? lesson.live_class?.subject_id ?? null,
@@ -421,7 +983,7 @@ export default function LessonPlayer({
       lastPositionMs,
       totalDurationMs,
       // Web Home/Courses consumers read percentage as 0..100 (Android
-      // Room stores a 0..1 fraction; see report).
+      // Room stores a 0..1 fraction).
       percentage:
         totalDurationMs > 0
           ? Math.min(100, Math.max(0, (lastPositionMs / totalDurationMs) * 100))
@@ -442,91 +1004,504 @@ export default function LessonPlayer({
       markLessonCompletedInCache(lesson.id)
     }
   }
+  const saveProgressRef = useRef(saveProgress)
+  useEffect(() => {
+    saveProgressRef.current = saveProgress
+  })
 
-  // Periodic save every 2s while playing + save on unmount (Android
-  // 500ms loop tick%4 and dispose save).
+  // Persist every 2s while playing; save on pause/end (handlers below),
+  // on lesson change/unmount, and when the page is hidden.
   useEffect(() => {
     if (!playing) return
     const timer = window.setInterval(() => {
-      void saveProgress()
+      void saveProgressRef.current()
     }, 2000)
     return () => window.clearInterval(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, videoKey])
-  const saveProgressRef = useRef(saveProgress)
-  saveProgressRef.current = saveProgress
-  useEffect(
-    () => () => {
-      void saveProgressRef.current()
-    },
-    [],
-  )
+  useEffect(() => {
+    const save = saveProgressRef.current
+    return () => {
+      void save()
+    }
+  }, [videoKey])
 
-  // Attach a WebAudio analyser only from a user play gesture and only when
-  // the media is same-origin or HLS/MSE (blob:) — createMediaElementSource
-  // on cross-origin media without CORS would silence playback, so those
-  // streams keep the ambient fallback animation and untouched audio.
-  const initAnalyser = () => {
-    const video = videoRef.current
-    if (!video || mediaSourceRef.current) {
-      void audioContextRef.current?.resume().catch(() => undefined)
-      return
-    }
-    const src = video.currentSrc || videoUrl || ''
-    const safeSource =
-      src.startsWith('blob:') ||
-      (() => {
-        try {
-          return new URL(src, window.location.href).origin === window.location.origin
-        } catch {
-          return false
+  // Android lifecycle: pause on background unless audio-only or PiP,
+  // resume on foreground if it was playing. Plus network recovery:
+  // when connectivity returns during an error/stall, re-prepare and
+  // resume from the last position.
+  useEffect(() => {
+    const onVisibility = () => {
+      const video = videoRef.current
+      if (!video) return
+      if (document.visibilityState === 'hidden') {
+        void saveProgressRef.current()
+        if (!audioOnlyRef.current && !document.pictureInPictureElement) {
+          wasPlayingBeforeHiddenRef.current = !video.paused
+          video.pause()
         }
-      })()
-    if (!safeSource) return
-    try {
-      const context = new AudioContext()
-      const source = context.createMediaElementSource(video)
-      const node = context.createAnalyser()
-      node.fftSize = 256
-      node.smoothingTimeConstant = 0.78
-      source.connect(node)
-      node.connect(context.destination)
-      audioContextRef.current = context
-      mediaSourceRef.current = source
-      setAnalyser(node)
-      void context.resume().catch(() => undefined)
-    } catch {
-      // Analyser unavailable: audio keeps playing normally, bars fall back.
-      audioContextRef.current = null
-      mediaSourceRef.current = null
-      setAnalyser(null)
+      } else if (wasPlayingBeforeHiddenRef.current && !audioOnlyRef.current) {
+        wasPlayingBeforeHiddenRef.current = false
+        void video.play().catch(() => undefined)
+      }
     }
-  }
+    const onPageHide = () => void saveProgressRef.current()
+    const onOnline = () => {
+      if (errorRef.current || (bufferingRef.current && !playingRef.current)) {
+        showToast(
+          tr(
+            languageRef.current,
+            'Back online, resuming class...',
+            'ইন্টারনেট পুনরায় সংযুক্ত হয়েছে, ক্লাস চালু হচ্ছে...',
+          ),
+        )
+        setError(null)
+        bypassedUrlRef.current = activeStreamUrl
+        setRetryNonce((value) => value + 1)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('online', onOnline)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('online', onOnline)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStreamUrl])
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      const active = Boolean(document.fullscreenElement)
+      setIsFullscreen(active)
+      if (!active) {
+        setScreenLocked(false)
+        setShowUnlockPill(false)
+        try {
+          screen.orientation?.unlock()
+        } catch {
+          // Orientation unlock is best-effort.
+        }
+      }
+      showControls()
+    }
+    const onPipChange = () => {
+      setIsPip(Boolean(document.pictureInPictureElement))
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    document.addEventListener('enterpictureinpicture', onPipChange)
+    document.addEventListener('leavepictureinpicture', onPipChange)
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange)
+      document.removeEventListener('enterpictureinpicture', onPipChange)
+      document.removeEventListener('leavepictureinpicture', onPipChange)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const togglePlay = async () => {
     const video = videoRef.current
-    if (!video) return
-    if (video.paused) {
-      initAnalyser()
-      hasPlayedRef.current = true
-      await video.play()
-    } else video.pause()
+    if (!video || screenLocked) return
+    showControls()
+    if (video.paused || video.ended) {
+      wantPlayRef.current = true
+      if (video.ended) video.currentTime = 0
+      await video.play().catch(() => undefined)
+    } else {
+      wantPlayRef.current = false
+      video.pause()
+    }
+  }
+
+  const applyVolume = (next: number) => {
+    const video = videoRef.current
+    const clamped = Math.min(1, Math.max(0, next))
+    setVolume(clamped)
+    if (video) {
+      video.volume = clamped
+      video.muted = clamped === 0
+      setMuted(video.muted)
+    }
+    if (clamped > 0) previousVolumeRef.current = clamped
   }
 
   const toggleMute = () => {
     const video = videoRef.current
     if (!video) return
-    video.muted = !video.muted
-    setMuted(video.muted)
+    if (video.muted || video.volume === 0) {
+      const restore = previousVolumeRef.current > 0 ? previousVolumeRef.current : 1
+      video.muted = false
+      applyVolume(restore)
+      showToast(tr(language, '🔊 Sound unmuted', '🔊 সাউন্ড চালু করা হয়েছে'))
+    } else {
+      previousVolumeRef.current = video.volume > 0 ? video.volume : 1
+      video.muted = true
+      setMuted(true)
+      showToast(tr(language, '🔇 Sound muted', '🔇 সাউন্ড বন্ধ করা হয়েছে'))
+    }
+    showControls()
+  }
+
+  const seekTo = (seconds: number) => {
+    const video = videoRef.current
+    if (!video) return
+    const max = Number.isFinite(video.duration) && video.duration > 0
+      ? video.duration
+      : Math.max(seconds, 0)
+    const target = Math.min(max, Math.max(0, seconds))
+    const wasEnded = video.ended
+    video.currentTime = target
+    setCurrentTime(target)
+    lastPositionMsRef.current = Math.round(target * 1000)
+    if (wasEnded && target < max) void video.play().catch(() => undefined)
+    showControls()
   }
 
   const seekBy = (seconds: number) => {
     const video = videoRef.current
     if (!video) return
-    video.currentTime = Math.max(
-      0,
-      Math.min(video.duration || Number.MAX_SAFE_INTEGER, video.currentTime + seconds),
+    seekTo(video.currentTime + seconds)
+  }
+
+  const restartFromBeginning = async () => {
+    const video = videoRef.current
+    if (!video) return
+    seekTo(0)
+    lastPositionMsRef.current = 0
+    pendingResumeMsRef.current = 0
+    setResumeText(null)
+    await db.videoPlaybackProgress.delete(videoKey).catch(() => undefined)
+    showToast(tr(language, 'Playing from beginning', 'শুরু থেকে প্লে করা হচ্ছে'))
+  }
+
+  const setSpeed = (next: number) => {
+    const clamped = Math.min(3, Math.max(0.25, Math.round(next * 100) / 100))
+    setSpeedState(clamped)
+    const video = videoRef.current
+    if (video && !temporaryFastRef.current) video.playbackRate = clamped
+  }
+
+  const selectQuality = (quality: QualityOption | null) => {
+    const video = videoRef.current
+    if (video && video.currentTime > 1) {
+      lastPositionMsRef.current = Math.round(video.currentTime * 1000)
+    }
+    setPanel(null)
+    showControls()
+    if (!quality) {
+      setQualitySelection({ lessonId: lesson.id, id: 'auto' })
+      if (qualityOverrideUrl) {
+        // Return to the adaptive master/base stream for true Auto.
+        setStreamSelection({ lessonId: lesson.id, index: streamIndex, overrideUrl: null })
+      } else if (hlsRef.current) {
+        hlsRef.current.nextLevel = -1
+      }
+      return
+    }
+    setQualitySelection({ lessonId: lesson.id, id: quality.id })
+    if (quality.levelIndex !== undefined) {
+      if (qualityOverrideUrl) {
+        pendingLevelRef.current = quality.levelIndex
+        setStreamSelection({ lessonId: lesson.id, index: streamIndex, overrideUrl: null })
+      } else if (hlsRef.current) {
+        // nextLevel switches at the next fragment (seamless, like an
+        // ExoPlayer track override) instead of flushing the buffer.
+        hlsRef.current.nextLevel = quality.levelIndex
+      }
+    } else if (quality.targetUrl && quality.targetUrl !== activeStreamUrl) {
+      setStreamSelection({
+        lessonId: lesson.id,
+        index: streamIndex,
+        overrideUrl: quality.targetUrl,
+      })
+    }
+  }
+
+  const retryPlayback = () => {
+    const video = videoRef.current
+    if (video && video.currentTime > 1) {
+      lastPositionMsRef.current = Math.round(video.currentTime * 1000)
+    }
+    setError(null)
+    setBuffering(true)
+    bypassedUrlRef.current = baseStreamUrl
+    setStreamSelection({ lessonId: lesson.id, index: 0, overrideUrl: null })
+    setQualitySelection({ lessonId: lesson.id, id: 'auto' })
+    setRetryNonce((value) => value + 1)
+  }
+
+  const toggleFullscreen = async () => {
+    const container = containerRef.current
+    const video = videoRef.current
+    showControls()
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen()
+        return
+      }
+      if (container?.requestFullscreen) {
+        await container.requestFullscreen()
+        // Android fullscreen forces sensor-landscape; browsers only allow
+        // orientation lock inside fullscreen and may still refuse.
+        try {
+          await screen.orientation?.lock('landscape')
+        } catch {
+          // Keep fullscreen without orientation lock.
+        }
+        return
+      }
+      const webkitVideo = video as
+        | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+        | null
+      webkitVideo?.webkitEnterFullscreen?.()
+    } catch {
+      showToast(
+        tr(language, 'Fullscreen is not available', 'ফুলস্ক্রিন পাওয়া যাচ্ছে না'),
+      )
+    }
+  }
+
+  const togglePip = async () => {
+    const video = videoRef.current
+    if (!video) return
+    showControls()
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture()
+        return
+      }
+      if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
+        await video.requestPictureInPicture()
+        return
+      }
+      const webkitVideo = video as HTMLVideoElement & {
+        webkitSetPresentationMode?: (mode: string) => void
+        webkitSupportsPresentationMode?: (mode: string) => boolean
+      }
+      if (webkitVideo.webkitSupportsPresentationMode?.('picture-in-picture')) {
+        webkitVideo.webkitSetPresentationMode?.('picture-in-picture')
+        return
+      }
+      throw new Error('PiP unsupported')
+    } catch {
+      showToast(
+        tr(
+          language,
+          'Picture-in-picture is not available in this browser',
+          'এই ব্রাউজারে পিকচার-ইন-পিকচার পাওয়া যাচ্ছে না',
+        ),
+      )
+    }
+  }
+
+  const cycleResizeMode = () => {
+    const next: ResizeMode =
+      resizeMode === 'fit' ? 'zoom' : resizeMode === 'zoom' ? 'fill' : 'fit'
+    setResizeMode(next)
+    showToast(
+      next === 'fit'
+        ? tr(language, 'Video Size: Fit Screen (16:9)', 'ভিডিও সাইজ: ফিট স্ক্রিন (১৬:৯)')
+        : next === 'zoom'
+          ? tr(language, 'Video Size: Zoom & Fill', 'ভিডিও সাইজ: জুম ও ফিল স্ক্রিন')
+          : tr(language, 'Video Size: Full Screen Stretch', 'ভিডিও সাইজ: ফুল স্ক্রিন স্ট্রেচ'),
     )
+    showControls()
+  }
+
+  const toggleAudioOnly = () => {
+    const next = !audioOnly
+    setAudioOnly(next)
+    showToast(
+      next
+        ? tr(
+            language,
+            'Audio mode enabled! You can listen with screen off. 🎧',
+            'অডিও মোড চালু হয়েছে! এখন স্ক্রিন বন্ধ করলেও লেকচার শুনতে পারবেন। 🎧',
+          )
+        : tr(language, 'Switched back to Video mode', 'ভিডিও মোডে ফিরে আসা হয়েছে'),
+    )
+    showControls()
+  }
+
+  // --- Touch / mouse gestures (PlayerControlsOverlay) ---
+  const pointerRef = useRef<{
+    id: number
+    startX: number
+    startY: number
+    startBrightness: number
+    startVolume: number
+    gestured: boolean
+    holdFired: boolean
+  } | null>(null)
+  const holdTimerRef = useRef<number | null>(null)
+  const singleTapTimerRef = useRef<number | null>(null)
+  const lastTapRef = useRef<{ time: number; side: 'left' | 'center' | 'right' }>({
+    time: 0,
+    side: 'center',
+  })
+  const doubleTapTimerRef = useRef<number | null>(null)
+  const gestureHudTimerRef = useRef<number | null>(null)
+  const unlockTimerRef = useRef<number | null>(null)
+
+  const stopTemporaryFastForward = () => {
+    if (!temporaryFastRef.current) return
+    temporaryFastRef.current = false
+    setTemporaryFastForward(false)
+    const video = videoRef.current
+    if (video) video.playbackRate = speedBeforeHoldRef.current
+  }
+
+  const onGesturePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Pointer capture is best-effort.
+    }
+    const rect = containerRef.current?.getBoundingClientRect()
+    pointerRef.current = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startBrightness: brightness,
+      startVolume: muted ? 0 : volume,
+      gestured: false,
+      holdFired: false,
+    }
+    if (screenLocked) return
+    if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current)
+    // Press & hold 400ms -> temporary 2x (Android), restored on release.
+    holdTimerRef.current = window.setTimeout(() => {
+      const video = videoRef.current
+      if (!video || video.paused || screenLocked) return
+      if (pointerRef.current) pointerRef.current.holdFired = true
+      speedBeforeHoldRef.current = speedRef.current
+      temporaryFastRef.current = true
+      setTemporaryFastForward(true)
+      video.playbackRate = 2
+      navigator.vibrate?.(10)
+    }, 400)
+    void rect
+  }
+
+  const onGesturePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const pointer = pointerRef.current
+    const container = containerRef.current
+    if (!pointer || pointer.id !== event.pointerId || !container) return
+    // Fullscreen vertical swipe: left half brightness, right half volume.
+    if (!isFullscreen || screenLocked || audioOnly) return
+    const rect = container.getBoundingClientRect()
+    const dy = event.clientY - pointer.startY
+    if (!pointer.gestured && Math.abs(dy) < 24) return
+    const relativeY = (pointer.startY - rect.top) / Math.max(rect.height, 1)
+    if (relativeY < 0.12 || relativeY > 0.88) return
+    pointer.gestured = true
+    if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current)
+    stopTemporaryFastForward()
+    const delta = -dy / Math.max(rect.height * 0.65, 220)
+    if (pointer.startX - rect.left < rect.width / 2) {
+      const level = Math.min(1, Math.max(0.02, pointer.startBrightness + delta))
+      setBrightness(level)
+      setGestureHud({ mode: 'brightness', level })
+    } else {
+      const level = Math.min(1, Math.max(0, pointer.startVolume + delta))
+      applyVolume(level)
+      setGestureHud({ mode: 'volume', level })
+    }
+  }
+
+  const onGesturePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    const pointer = pointerRef.current
+    pointerRef.current = null
+    if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current)
+    const wasHold = pointer?.holdFired
+    stopTemporaryFastForward()
+    if (!pointer || pointer.id !== event.pointerId || wasHold) return
+    if (pointer.gestured) {
+      if (gestureHudTimerRef.current) window.clearTimeout(gestureHudTimerRef.current)
+      gestureHudTimerRef.current = window.setTimeout(() => setGestureHud(null), 900)
+      return
+    }
+    if (screenLocked) {
+      setShowUnlockPill(true)
+      if (unlockTimerRef.current) window.clearTimeout(unlockTimerRef.current)
+      unlockTimerRef.current = window.setTimeout(() => setShowUnlockPill(false), 3500)
+      return
+    }
+    const rect = containerRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const ratio = (event.clientX - rect.left) / Math.max(rect.width, 1)
+    const side = ratio < 0.38 ? 'left' : ratio > 0.62 ? 'right' : 'center'
+    const now = performance.now()
+    const isDoubleTap =
+      now - lastTapRef.current.time < 300 && lastTapRef.current.side === side
+    lastTapRef.current = { time: now, side }
+    if (isDoubleTap) {
+      if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current)
+      navigator.vibrate?.(10)
+      if (side === 'center') {
+        void togglePlay()
+      } else {
+        seekBy(side === 'left' ? -SEEK_STEP_SECONDS : SEEK_STEP_SECONDS)
+        setDoubleTap((current) => ({
+          side,
+          seconds:
+            current && current.side === side
+              ? Math.min(120, current.seconds + SEEK_STEP_SECONDS)
+              : SEEK_STEP_SECONDS,
+        }))
+        if (doubleTapTimerRef.current) window.clearTimeout(doubleTapTimerRef.current)
+        doubleTapTimerRef.current = window.setTimeout(() => setDoubleTap(null), 750)
+      }
+      return
+    }
+    if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current)
+    singleTapTimerRef.current = window.setTimeout(() => {
+      if (controlsVisible && playingRef.current && !panelRef.current) {
+        setControlsVisible(false)
+      } else {
+        showControls()
+      }
+    }, 260)
+  }
+
+  const onPlayerKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement
+    if (
+      target.closest('input, select, textarea, [contenteditable="true"]')
+    ) {
+      return
+    }
+    const key = event.key.toLowerCase()
+    if ((key === ' ' || key === 'enter') && target.closest('button')) return
+    if (screenLocked) return
+    if (key === ' ' || key === 'k') {
+      event.preventDefault()
+      void togglePlay()
+    } else if (key === 'arrowleft' || key === 'j') {
+      event.preventDefault()
+      seekBy(-SEEK_STEP_SECONDS)
+    } else if (key === 'arrowright' || key === 'l') {
+      event.preventDefault()
+      seekBy(SEEK_STEP_SECONDS)
+    } else if (key === 'arrowup') {
+      event.preventDefault()
+      applyVolume((muted ? 0 : volume) + 0.1)
+      showControls()
+    } else if (key === 'arrowdown') {
+      event.preventDefault()
+      applyVolume((muted ? 0 : volume) - 0.1)
+      showControls()
+    } else if (key === 'm') {
+      toggleMute()
+    } else if (key === 'f') {
+      void toggleFullscreen()
+    } else if (key === 'i') {
+      void togglePip()
+    } else if (key === 'home' || key === '0') {
+      event.preventDefault()
+      seekTo(0)
+    }
   }
 
   const teacher = lesson.live_class?.teacher ?? lesson.live_class?.instructor
@@ -535,8 +1510,6 @@ export default function LessonPlayer({
   const subjectName = lesson.subject_name ?? lesson.live_class?.subject_name ?? ''
 
   const slideItems = useMemo<SlideViewerItem[]>(() => {
-    // LessonDocumentsSection: allAttachments, primary = first PDF-like
-    // else first, extras after; fallback resolved slide when none.
     const all = lessonAllAttachments(lesson, language)
     const source = all.length ? all : attachments
     const pdfLike = (attachment: LessonAttachmentItem) =>
@@ -569,7 +1542,6 @@ export default function LessonPlayer({
     return items
   }, [attachments, language, lesson, slideUrl])
 
-  // Android LessonDetailHeader onToggleSave: id = lesson.id, TYPE_CLASS.
   const toggleSaveClass = async () => {
     if (!lesson.id) return
     const nowSaved = await toggleSavedItem({
@@ -604,59 +1576,94 @@ export default function LessonPlayer({
   }
 
   const openSlide = (index: number) => {
-    // Android pauses the player while the slide viewer is open.
+    wantPlayRef.current = false
     videoRef.current?.pause()
     setActiveSlideIndex(index)
   }
 
+  const displayTime = seekPreview ?? currentTime
+  const playedFraction = duration > 0 ? Math.min(1, displayTime / duration) : 0
+  const bufferedFraction =
+    duration > 0 ? Math.min(1, Math.max(playedFraction, bufferedEnd / duration)) : 0
+  const controlsShown =
+    controlsVisible || !playing || panel !== null || Boolean(error)
+  const resizeLabel =
+    resizeMode === 'fit'
+      ? tr(language, 'Fit', 'ফিট')
+      : resizeMode === 'zoom'
+        ? tr(language, 'Zoom', 'জুম')
+        : tr(language, 'Fill', 'ফুল')
+  const pipSupported =
+    typeof document !== 'undefined' &&
+    (document.pictureInPictureEnabled ||
+      typeof HTMLVideoElement !== 'undefined')
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       <div
-        className="group relative overflow-hidden rounded-[2rem] bg-black shadow-2xl shadow-sky-950/25"
-        onKeyDown={(event) => {
-          if (event.key === ' ' || event.key.toLowerCase() === 'k') {
-            event.preventDefault()
-            void togglePlay()
-          } else if (event.key === 'ArrowLeft' || event.key.toLowerCase() === 'j') seekBy(-10)
-          else if (event.key === 'ArrowRight' || event.key.toLowerCase() === 'l') seekBy(10)
-          else if (event.key.toLowerCase() === 'f') {
-            void containerRef.current?.requestFullscreen()
-          }
+        aria-label={lesson.title ?? tr(language, 'Lesson player', 'লেসন প্লেয়ার')}
+        className={`group relative w-full overflow-hidden bg-black shadow-2xl shadow-sky-950/25 outline-none ${
+          isFullscreen
+            ? 'h-full rounded-none'
+            : 'aspect-video rounded-[1.25rem] sm:rounded-[2rem]'
+        }`}
+        onContextMenu={(event) => event.preventDefault()}
+        onKeyDown={onPlayerKeyDown}
+        onMouseMove={() => {
+          if (!controlsVisible) showControls()
         }}
         ref={containerRef}
         tabIndex={0}
       >
         {activeStreamUrl ? (
           <video
-            className="aspect-video w-full bg-black"
+            className={`absolute inset-0 h-full w-full bg-black ${
+              resizeMode === 'fit'
+                ? 'object-contain'
+                : resizeMode === 'zoom'
+                  ? 'object-cover'
+                  : 'object-fill'
+            }`}
             controls={false}
+            disablePictureInPicture={false}
+            muted={muted}
             onEnded={() => {
               setPlaying(false)
+              setBuffering(false)
+              setControlsVisible(true)
               void saveProgress()
             }}
             onPause={() => {
               setPlaying(false)
               void saveProgress()
             }}
-            muted={muted}
             onPlay={() => {
-              hasPlayedRef.current = true
               setPlaying(true)
+              showControls()
             }}
-            onVolumeChange={(event) => setMuted(event.currentTarget.muted)}
             onTimeUpdate={(event) => {
-              setCurrentTime(event.currentTarget.currentTime)
+              const video = event.currentTarget
+              if (seekPreview === null) setCurrentTime(video.currentTime)
+              if (video.currentTime > 1) {
+                lastPositionMsRef.current = Math.round(video.currentTime * 1000)
+              }
+            }}
+            onVolumeChange={(event) => {
+              setMuted(event.currentTarget.muted)
+              setVolume(event.currentTarget.volume)
             }}
             playsInline
+            preload="auto"
             ref={videoRef}
+            style={{ filter: `brightness(${brightness})` }}
           />
         ) : (
-          <div className="grid aspect-video place-items-center p-8 text-center text-white">
+          <div className="absolute inset-0 grid place-items-center p-6 text-center text-white sm:p-8">
             <div>
-              <p className="font-display text-2xl font-extrabold">
+              <p className="font-display text-xl font-extrabold sm:text-2xl">
                 {tr(language, 'Video is not available yet', 'ভিডিও এখনো পাওয়া যায়নি')}
               </p>
-              <p className="mt-2 text-white/70">
+              <p className="mt-2 text-sm text-white/70 sm:text-base">
                 {tr(
                   language,
                   'The server did not return a playable recording for this lesson.',
@@ -667,12 +1674,11 @@ export default function LessonPlayer({
           </div>
         )}
 
-        {audioOnly && activeStreamUrl && (
+        {audioOnly && activeStreamUrl && !error && (
           <AmbientAudioVisualizer
-            analyser={analyser}
             isMuted={muted}
             isPlaying={playing}
-            onExitAudioMode={() => setAudioOnly(false)}
+            onExitAudioMode={toggleAudioOnly}
             onToggleMute={toggleMute}
             onTogglePlayPause={() => void togglePlay()}
             subjectName={subjectName}
@@ -680,141 +1686,671 @@ export default function LessonPlayer({
           />
         )}
 
+        {/* Gesture layer: tap toggles controls, double-tap sides seek
+            10s (accumulating), centre double-tap play/pause, hold = 2x,
+            fullscreen vertical swipe = brightness / volume. */}
+        {activeStreamUrl && !audioOnly && !error && (
+          <div
+            aria-hidden="true"
+            className={`absolute inset-0 z-20 ${isFullscreen ? 'touch-none' : 'touch-pan-y'}`}
+            onPointerCancel={() => {
+              pointerRef.current = null
+              if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current)
+              stopTemporaryFastForward()
+            }}
+            onPointerDown={onGesturePointerDown}
+            onPointerMove={onGesturePointerMove}
+            onPointerUp={onGesturePointerUp}
+          />
+        )}
+
         {watermark && (
-          <div className="pointer-events-none absolute right-4 top-4 z-20 rounded-full bg-black/35 px-3 py-1 text-xs font-bold text-white/80 backdrop-blur">
+          <div className="pointer-events-none absolute right-3 top-3 z-20 max-w-[42%] truncate rounded-full bg-black/35 px-2.5 py-1 text-[10px] font-bold text-white/80 backdrop-blur sm:right-4 sm:top-4 sm:px-3 sm:text-xs">
             {watermark}
           </div>
         )}
 
-        {activeStreamUrl && (
-          <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-4 pt-12 text-white transition sm:opacity-0 sm:group-hover:opacity-100">
-            <input
-              aria-label={tr(language, 'Seek', 'ভিডিওর অবস্থান')}
-              className="w-full accent-[#38BDF8]"
-              max={duration || 0}
-              min={0}
-              onChange={(event) => {
-                const value = Number(event.target.value)
-                if (videoRef.current) videoRef.current.currentTime = value
-                setCurrentTime(value)
-              }}
-              step={0.1}
-              type="range"
-              value={Math.min(currentTime, duration || currentTime)}
-            />
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <button
-                aria-label={playing ? 'Pause' : 'Play'}
-                className="grid h-10 w-10 place-items-center rounded-full bg-white text-slate-950"
-                onClick={() => void togglePlay()}
-                type="button"
-              >
-                {playing ? <Pause size={19} /> : <Play className="ml-0.5" size={19} />}
-              </button>
-              <button
-                aria-label="Back 10 seconds"
-                className="grid h-10 w-10 place-items-center rounded-full bg-white/15"
-                onClick={() => seekBy(-10)}
-                type="button"
-              >
-                <RotateCcw size={18} />
-              </button>
-              <button
-                aria-label="Forward 10 seconds"
-                className="grid h-10 w-10 place-items-center rounded-full bg-white/15"
-                onClick={() => seekBy(10)}
-                type="button"
-              >
-                <RotateCw size={18} />
-              </button>
-              <span className="text-sm font-bold">
-                {formatTime(currentTime, language)} / {formatTime(duration, language)}
-              </span>
-              <span className="flex-1" />
-              <select
-                aria-label={tr(language, 'Playback speed', 'প্লেব্যাক স্পিড')}
-                className="rounded-full bg-white/15 px-3 py-2 text-sm font-bold outline-none"
-                onChange={(event) => setSpeed(Number(event.target.value))}
-                value={speed}
-              >
-                {SPEEDS.map((value) => (
-                  <option className="text-slate-950" key={value} value={value}>
-                    {value}×
-                  </option>
-                ))}
-              </select>
-              <input
-                aria-label={tr(language, 'Playback speed slider', 'প্লেব্যাক স্পিড স্লাইডার')}
-                className="w-20 accent-[#38BDF8]"
-                max={3}
-                min={0.25}
-                onChange={(event) => setSpeed(Number(event.target.value))}
-                step={0.05}
-                type="range"
-                value={speed}
+        {temporaryFastForward && (
+          <div className="pointer-events-none absolute left-1/2 top-14 z-30 -translate-x-1/2 rounded-full border border-[#38BDF8]/80 bg-black/85 px-4 py-1.5 text-xs font-bold text-white shadow-lg">
+            {tr(language, '2X Speed', '2X স্পিড')}
+          </div>
+        )}
+
+        {doubleTap && (
+          <div
+            className={`pointer-events-none absolute top-1/2 z-30 -translate-y-1/2 rounded-[20px] border border-white/25 bg-black/75 px-5 py-3.5 text-center text-white ${
+              doubleTap.side === 'left' ? 'left-6 sm:left-12' : 'right-6 sm:right-12'
+            }`}
+          >
+            {doubleTap.side === 'left' ? (
+              <RotateCcw className="mx-auto" size={30} />
+            ) : (
+              <RotateCw className="mx-auto" size={30} />
+            )}
+            <p className="mt-1 text-xs font-bold">
+              {doubleTap.side === 'left' ? '-' : '+'}
+              {toLocalizedDigits(doubleTap.seconds, language)}
+              {language === 'bn' ? ' সেকেন্ড' : 's'}
+            </p>
+          </div>
+        )}
+
+        {gestureHud && (
+          <div className="pointer-events-none absolute left-1/2 top-16 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-white/20 bg-[#071120]/90 px-4 py-2 text-white shadow-lg">
+            {gestureHud.mode === 'brightness' ? (
+              <Sun className="text-amber-300" size={18} />
+            ) : gestureHud.level === 0 ? (
+              <VolumeX className="text-[#38BDF8]" size={18} />
+            ) : (
+              <Volume2 className="text-[#38BDF8]" size={18} />
+            )}
+            <span className="h-1.5 w-24 overflow-hidden rounded-full bg-white/20">
+              <span
+                className={`block h-full rounded-full ${gestureHud.mode === 'brightness' ? 'bg-amber-300' : 'bg-[#38BDF8]'}`}
+                style={{ width: `${Math.round(gestureHud.level * 100)}%` }}
               />
-              <span className="text-xs font-bold">
-                {toLocalizedDigits(speed.toFixed(2), language)}×
+            </span>
+            <span className="text-xs font-extrabold">
+              {toLocalizedDigits(Math.round(gestureHud.level * 100), language)}%
+            </span>
+          </div>
+        )}
+
+        {screenLocked && showUnlockPill && (
+          <button
+            className="absolute left-1/2 top-4 z-40 -translate-x-1/2 rounded-full border border-amber-500 bg-[#0F172A]/90 px-4 py-2 text-xs font-bold text-white shadow-lg"
+            onClick={() => {
+              setScreenLocked(false)
+              setShowUnlockPill(false)
+              showToast(tr(language, 'Screen unlocked', 'স্ক্রিন আনলক হয়েছে'))
+              showControls()
+            }}
+            type="button"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <LockOpen className="text-amber-500" size={16} />
+              {tr(language, 'Tap to unlock', 'আনলক করতে ট্যাপ করুন')}
+            </span>
+          </button>
+        )}
+
+        {buffering && activeStreamUrl && !error && !screenLocked && (
+          <div className="pointer-events-none absolute inset-0 z-30 grid place-items-center">
+            <div className="flex flex-col items-center gap-3">
+              <span
+                aria-label={tr(language, 'Loading class...', 'ক্লাস লোড হচ্ছে...')}
+                className="grid h-14 w-14 place-items-center rounded-full border border-white/25 bg-black/60 sm:h-16 sm:w-16"
+                role="status"
+              >
+                <span className="h-7 w-7 animate-spin rounded-full border-[3px] border-white/25 border-t-white" />
               </span>
-              {levels.length > 0 && (
-                <select
-                  aria-label={tr(language, 'Video quality', 'ভিডিও কোয়ালিটি')}
-                  className="rounded-full bg-white/15 px-3 py-2 text-sm font-bold outline-none"
-                  onChange={(event) => {
-                    const level = Number(event.target.value)
-                    setSelectedLevel(level)
-                    if (hlsRef.current) hlsRef.current.currentLevel = level
-                  }}
-                  value={selectedLevel}
-                >
-                  <option className="text-slate-950" value={-1}>
-                    {tr(language, 'Auto', 'অটো (Auto)')}
-                  </option>
-                  {levels.map((level) => (
-                    <option className="text-slate-950" key={level.index} value={level.index}>
-                      {level.height ? `${level.height}p` : `Quality ${level.index + 1}`}
-                    </option>
-                  ))}
-                </select>
+              {duration === 0 && (
+                <span className="rounded-full bg-black/55 px-3 py-1 text-xs font-semibold text-white">
+                  {tr(language, 'Loading class...', 'ক্লাস লোড হচ্ছে...')}
+                </span>
               )}
-              <button
-                aria-label={tr(language, 'Audio mode', 'অডিও মোড')}
-                aria-pressed={audioOnly}
-                className={`grid h-10 w-10 place-items-center rounded-full ${audioOnly ? 'bg-[#0284C7] text-white' : 'bg-white/15'}`}
-                onClick={() => {
-                  if (!audioOnly && hasPlayedRef.current) initAnalyser()
-                  setAudioOnly((current) => !current)
-                }}
-                type="button"
-              >
-                <Headphones size={18} />
-              </button>
-              <button
-                aria-label="Fullscreen"
-                className="grid h-10 w-10 place-items-center rounded-full bg-white/15"
-                onClick={() => void containerRef.current?.requestFullscreen()}
-                type="button"
-              >
-                <Maximize size={18} />
-              </button>
             </div>
+          </div>
+        )}
+
+        {error && activeStreamUrl && (
+          <div className="absolute inset-0 z-40 grid place-items-center bg-[#0F172A]/90 p-4 text-center text-white sm:p-6">
+            <div className="max-w-md">
+              <MonitorPlay className="mx-auto text-amber-400" size={38} />
+              <p className="mt-3 text-base font-bold sm:text-lg">{error.title}</p>
+              <p className="mt-1.5 text-xs leading-relaxed text-white/85 sm:text-sm">
+                {error.details}
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#2563EB] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#1D4ED8]"
+                  onClick={retryPlayback}
+                  type="button"
+                >
+                  <RefreshCw size={16} />
+                  {tr(language, 'Retry', 'পুনরায় চেষ্টা')}
+                </button>
+                {slideItems.length > 0 && (
+                  <button
+                    className="inline-flex items-center gap-1.5 rounded-[10px] border border-white/45 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10"
+                    onClick={() => openSlide(0)}
+                    type="button"
+                  >
+                    <FileText size={16} />
+                    {tr(
+                      language,
+                      'Read Lecture Slides & Notes',
+                      'লেকচার স্লাইড ও নোটস পড়ুন',
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeStreamUrl && !error && !screenLocked && (
+          <>
+            {/* Top bar */}
+            <div
+              className={`absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-3 pb-8 pt-3 text-white transition-opacity duration-200 sm:px-4 sm:pt-4 ${
+                controlsShown ? 'opacity-100' : 'pointer-events-none opacity-0'
+              }`}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-start gap-3 pr-[44%] sm:pr-48">
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-bold leading-tight sm:text-[15px]">
+                    {lesson.title || tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
+                  </p>
+                  {subjectName && (
+                    <p className="mt-0.5 truncate text-[11px] font-semibold text-white/70">
+                      {subjectName}
+                      {lesson.chapter_name ? ` • ${lesson.chapter_name}` : ''}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:justify-end">
+                {isFullscreen && (
+                  <button
+                    aria-label={tr(language, 'Lock screen', 'স্ক্রিন লক')}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1.5 text-[11px] font-bold transition hover:bg-white/25"
+                    onClick={() => {
+                      setScreenLocked(true)
+                      setPanel(null)
+                      setShowUnlockPill(true)
+                      if (unlockTimerRef.current) window.clearTimeout(unlockTimerRef.current)
+                      unlockTimerRef.current = window.setTimeout(
+                        () => setShowUnlockPill(false),
+                        3500,
+                      )
+                    }}
+                    type="button"
+                  >
+                    <Lock size={14} />
+                    <span className="hidden min-[420px]:inline">
+                      {tr(language, 'Lock', 'লক')}
+                    </span>
+                  </button>
+                )}
+                <button
+                  aria-label={tr(language, 'Aspect ratio', 'ভিডিও সাইজ')}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1.5 text-[11px] font-bold transition hover:bg-white/25"
+                  onClick={cycleResizeMode}
+                  type="button"
+                >
+                  <Proportions size={14} />
+                  {resizeLabel}
+                </button>
+                <button
+                  aria-expanded={panel === 'quality'}
+                  aria-label={tr(language, 'Quality', 'কোয়ালিটি')}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold transition ${
+                    panel === 'quality' ? 'bg-[#0284C7]' : 'bg-white/15 hover:bg-white/25'
+                  }`}
+                  onClick={() => {
+                    setPanel(panel === 'quality' ? null : 'quality')
+                    showControls()
+                  }}
+                  type="button"
+                >
+                  <MonitorPlay size={14} />
+                  {qualityButtonLabel}
+                </button>
+                <button
+                  aria-expanded={panel === 'speed'}
+                  aria-label={tr(language, 'Playback speed', 'প্লেব্যাক স্পিড')}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold transition ${
+                    panel === 'speed' ? 'bg-[#0284C7]' : 'bg-white/15 hover:bg-white/25'
+                  }`}
+                  onClick={() => {
+                    setPanel(panel === 'speed' ? null : 'speed')
+                    showControls()
+                  }}
+                  type="button"
+                >
+                  <Gauge size={14} />
+                  {toLocalizedDigits(formatSpeed(speed), language)}
+                </button>
+                {pipSupported && (
+                  <button
+                    aria-label="PiP"
+                    aria-pressed={isPip}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold transition ${
+                      isPip ? 'bg-[#0284C7]' : 'bg-white/15 hover:bg-white/25'
+                    }`}
+                    onClick={() => void togglePip()}
+                    type="button"
+                  >
+                    <PictureInPicture2 size={14} />
+                    PiP
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Centre transport */}
+            {!audioOnly && (
+              <div
+                className={`absolute left-1/2 top-1/2 z-30 flex -translate-x-1/2 -translate-y-1/2 items-center gap-5 transition-opacity duration-200 sm:gap-9 ${
+                  controlsShown ? 'opacity-100' : 'pointer-events-none opacity-0'
+                }`}
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <button
+                  aria-label={tr(language, 'Rewind 10 seconds', '১০ সেকেন্ড পেছনে')}
+                  className="grid h-12 w-12 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition hover:bg-black/65 sm:h-14 sm:w-14"
+                  onClick={() => seekBy(-SEEK_STEP_SECONDS)}
+                  type="button"
+                >
+                  <RotateCcw size={24} />
+                </button>
+                <button
+                  aria-label={
+                    playing
+                      ? tr(language, 'Pause', 'পজ')
+                      : tr(language, 'Play', 'প্লে')
+                  }
+                  className="grid h-16 w-16 place-items-center rounded-full bg-white text-slate-950 shadow-xl transition hover:scale-[1.04] sm:h-[72px] sm:w-[72px]"
+                  onClick={() => void togglePlay()}
+                  type="button"
+                >
+                  {playing ? (
+                    <Pause size={34} />
+                  ) : (
+                    <Play className="ml-1" size={34} />
+                  )}
+                </button>
+                <button
+                  aria-label={tr(language, 'Forward 10 seconds', '১০ সেকেন্ড সামনে')}
+                  className="grid h-12 w-12 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition hover:bg-black/65 sm:h-14 sm:w-14"
+                  onClick={() => seekBy(SEEK_STEP_SECONDS)}
+                  type="button"
+                >
+                  <RotateCw size={24} />
+                </button>
+              </div>
+            )}
+
+            {/* Speed / quality panels */}
+            {panel && (
+              <div
+                className="absolute inset-x-3 bottom-28 z-40 max-h-[68%] overflow-y-auto rounded-3xl border border-white/15 bg-slate-950/95 p-4 text-white shadow-2xl backdrop-blur sm:inset-x-auto sm:bottom-24 sm:right-4 sm:w-[24rem]"
+                onPointerDown={(event) => event.stopPropagation()}
+                role="dialog"
+                aria-label={
+                  panel === 'speed'
+                    ? tr(language, 'Playback Speed', 'প্লেব্যাক স্পিড')
+                    : tr(language, 'Video Quality', 'ভিডিও কোয়ালিটি')
+                }
+              >
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-display text-base font-extrabold">
+                      {panel === 'speed'
+                        ? tr(language, 'Playback Speed', 'প্লেব্যাক স্পিড')
+                        : tr(language, 'Video Quality', 'ভিডিও কোয়ালিটি')}
+                    </p>
+                    {panel === 'quality' && (
+                      <p className="text-[11px] font-semibold text-white/60">
+                        {tr(
+                          language,
+                          'Select streaming quality',
+                          'স্ট্রিমিং কোয়ালিটি নির্বাচন করুন',
+                        )}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    aria-label={tr(language, 'Close', 'বন্ধ করুন')}
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/10 transition hover:bg-white/20"
+                    onClick={() => setPanel(null)}
+                    type="button"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                {panel === 'speed' ? (
+                  <div>
+                    <p className="mx-auto w-fit rounded-2xl border border-[#38BDF8]/30 bg-[#0284C7]/15 px-6 py-1.5 font-display text-3xl font-extrabold text-[#38BDF8]">
+                      {toLocalizedDigits(speed.toFixed(2), language)}x
+                    </p>
+                    <div className="mt-3 grid grid-cols-4 gap-1.5">
+                      {[-0.1, -0.05, 0.05, 0.1].map((delta) => (
+                        <button
+                          className="rounded-lg border border-white/20 px-1 py-1.5 text-[11px] font-bold transition hover:bg-white/10"
+                          key={delta}
+                          onClick={() => setSpeed(speed + delta)}
+                          type="button"
+                        >
+                          {delta > 0 ? `+${delta.toFixed(2)}` : delta.toFixed(2)}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      aria-label={tr(language, 'Playback speed slider', 'প্লেব্যাক স্পিড স্লাইডার')}
+                      className="mt-3 w-full accent-[#38BDF8]"
+                      max={3}
+                      min={0.25}
+                      onChange={(event) => setSpeed(Number(event.target.value))}
+                      step={0.05}
+                      type="range"
+                      value={speed}
+                    />
+                    <p className="mt-2 text-xs font-semibold text-white/60">
+                      {tr(language, 'Presets:', 'দ্রুত নির্বাচন:')}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {SPEEDS.map((preset) => {
+                        const selected = Math.abs(speed - preset) < 0.02
+                        return (
+                          <button
+                            aria-pressed={selected}
+                            className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                              selected
+                                ? 'bg-[#0284C7] text-white'
+                                : 'bg-white/10 text-white/85 hover:bg-white/20'
+                            }`}
+                            key={preset}
+                            onClick={() => setSpeed(preset)}
+                            type="button"
+                          >
+                            {preset}x
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <button
+                      className="mt-4 w-full rounded-xl bg-[#0284C7] py-2.5 text-sm font-bold transition hover:bg-[#0369A1]"
+                      onClick={() => setPanel(null)}
+                      type="button"
+                    >
+                      {tr(language, 'Done', 'সম্পন্ন')}
+                    </button>
+                  </div>
+                ) : qualities.length === 0 ? (
+                  <p className="rounded-2xl bg-white/5 p-3 text-sm text-white/75">
+                    {tr(
+                      language,
+                      'Auto quality active (or only one stream available)',
+                      'অটো রেজোলিউশন চলছে (বা একটিই কোয়ালিটি রয়েছে)',
+                    )}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <button
+                      aria-pressed={selectedQualityId === 'auto'}
+                      className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                        selectedQualityId === 'auto'
+                          ? 'border-[#38BDF8] bg-[#0284C7]/15'
+                          : 'border-white/10 bg-white/5 hover:bg-white/10'
+                      }`}
+                      onClick={() => selectQuality(null)}
+                      type="button"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-extrabold">
+                            {tr(language, 'Auto', 'অটো (Auto)')}
+                          </span>
+                          <span className="rounded-md bg-[#0284C7] px-1.5 py-0.5 text-[10px] font-extrabold">
+                            AUTO
+                          </span>
+                          {selectedQualityId === 'auto' && currentAutoQuality && (
+                            <span className="text-[11px] font-bold text-[#38BDF8]">
+                              {currentAutoQuality.label}
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] text-white/60">
+                          {tr(
+                            language,
+                            'Best resolution for your network',
+                            'ইন্টারনেট স্পিড অনুযায়ী সেরা রেজুলেশন',
+                          )}
+                        </span>
+                      </span>
+                      {selectedQualityId === 'auto' && (
+                        <Check className="shrink-0 text-[#38BDF8]" size={18} />
+                      )}
+                    </button>
+                    {qualities.map((quality) => {
+                      const selected = selectedQualityId === quality.id
+                      return (
+                        <button
+                          aria-pressed={selected}
+                          className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                            selected
+                              ? 'border-[#38BDF8] bg-[#0284C7]/15'
+                              : 'border-white/10 bg-white/5 hover:bg-white/10'
+                          }`}
+                          key={quality.id}
+                          onClick={() => selectQuality(quality)}
+                          type="button"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-extrabold">
+                                {quality.label}
+                              </span>
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                  selected
+                                    ? 'bg-[#0284C7] text-white'
+                                    : 'bg-[#0284C7]/20 text-[#38BDF8]'
+                                }`}
+                              >
+                                {quality.badge}
+                              </span>
+                              {selected && (
+                                <span className="rounded-md bg-[#0284C7]/25 px-1.5 py-0.5 text-[10px] font-bold text-[#38BDF8]">
+                                  {tr(language, 'Active', 'সক্রিয়')}
+                                </span>
+                              )}
+                            </span>
+                            <span className="mt-0.5 block truncate text-[11px] text-white/60">
+                              {qualitySubtitle(quality, language)}
+                            </span>
+                          </span>
+                          {selected && (
+                            <Check className="shrink-0 text-[#38BDF8]" size={18} />
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Bottom bar */}
+            <div
+              className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 pb-3 pt-10 text-white transition-opacity duration-200 sm:px-4 sm:pb-4 ${
+                controlsShown ? 'opacity-100' : 'pointer-events-none opacity-0'
+              }`}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              {resumeText && (
+                <div className="mx-auto mb-2 flex w-fit max-w-full items-center gap-2 rounded-full border border-[#38BDF8]/80 bg-[#07152B]/95 py-1.5 pl-3.5 pr-1.5 text-xs font-medium shadow-lg">
+                  <span className="truncate">{resumeText}</span>
+                  <button
+                    className="shrink-0 rounded-[10px] bg-[#0284C7]/40 px-2.5 py-1 text-[11px] font-bold transition hover:bg-[#0284C7]/60"
+                    onClick={() => void restartFromBeginning()}
+                    type="button"
+                  >
+                    {tr(language, '↺ Restart', '↺ শুরু থেকে')}
+                  </button>
+                </div>
+              )}
+              {seekPreview !== null && (
+                <div className="mx-auto mb-1.5 w-fit rounded-xl border border-[#38BDF8] bg-[#0F172A]/95 px-3 py-1 text-[13px] font-bold shadow-lg">
+                  {formatTime(seekPreview, language)} / {formatTime(duration, language)}
+                </div>
+              )}
+              <div className="relative flex h-8 items-center">
+                <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-white/20">
+                  <div
+                    className="absolute inset-y-0 left-0 bg-[#38BDF8]/55"
+                    style={{ width: `${bufferedFraction * 100}%` }}
+                  />
+                  <div
+                    className="absolute inset-y-0 left-0 bg-[#38BDF8]"
+                    style={{ width: `${playedFraction * 100}%` }}
+                  />
+                </div>
+                <input
+                  aria-label={tr(language, 'Seek', 'ভিডিওর অবস্থান')}
+                  className="relative w-full accent-[#38BDF8]"
+                  max={duration || 0}
+                  min={0}
+                  onBlur={() => {
+                    if (seekPreviewRef.current !== null) {
+                      seekTo(seekPreviewRef.current)
+                      setSeekPreview(null)
+                    }
+                  }}
+                  onChange={(event) => setSeekPreview(Number(event.target.value))}
+                  onKeyUp={(event) => {
+                    seekTo(Number(event.currentTarget.value))
+                    setSeekPreview(null)
+                  }}
+                  onPointerUp={(event) => {
+                    seekTo(Number(event.currentTarget.value))
+                    setSeekPreview(null)
+                  }}
+                  step={0.1}
+                  type="range"
+                  value={Math.min(displayTime, duration || displayTime)}
+                />
+              </div>
+              <div className="mt-1 flex items-center gap-1.5 sm:gap-2">
+                <span className="hidden items-center gap-1.5 sm:flex">
+                  <button
+                    aria-label={
+                      playing
+                        ? tr(language, 'Pause', 'পজ')
+                        : tr(language, 'Play', 'প্লে')
+                    }
+                    className="grid h-10 w-10 place-items-center rounded-full bg-white text-slate-950 transition hover:scale-[1.04]"
+                    onClick={() => void togglePlay()}
+                    type="button"
+                  >
+                    {playing ? <Pause size={19} /> : <Play className="ml-0.5" size={19} />}
+                  </button>
+                  <button
+                    aria-label={tr(language, 'Rewind 10 seconds', '১০ সেকেন্ড পেছনে')}
+                    className="grid h-10 w-10 place-items-center rounded-full bg-white/15 transition hover:bg-white/25"
+                    onClick={() => seekBy(-SEEK_STEP_SECONDS)}
+                    type="button"
+                  >
+                    <RotateCcw size={18} />
+                  </button>
+                  <button
+                    aria-label={tr(language, 'Forward 10 seconds', '১০ সেকেন্ড সামনে')}
+                    className="grid h-10 w-10 place-items-center rounded-full bg-white/15 transition hover:bg-white/25"
+                    onClick={() => seekBy(SEEK_STEP_SECONDS)}
+                    type="button"
+                  >
+                    <RotateCw size={18} />
+                  </button>
+                </span>
+                <span className="whitespace-nowrap text-xs font-semibold sm:text-sm sm:font-bold">
+                  {formatTime(displayTime, language)} / {formatTime(duration, language)}
+                </span>
+                <span className="flex-1" />
+                {currentTime > 15 && (
+                  <button
+                    aria-label={tr(language, 'Restart from beginning', 'শুরু থেকে দেখুন')}
+                    className="hidden items-center gap-1 rounded-lg bg-white/15 px-2 py-1.5 text-[10px] font-bold transition hover:bg-white/25 min-[420px]:inline-flex"
+                    onClick={() => void restartFromBeginning()}
+                    type="button"
+                  >
+                    <RotateCcw size={13} />
+                    {tr(language, 'Restart', 'শুরু থেকে')}
+                  </button>
+                )}
+                <button
+                  aria-label={
+                    muted
+                      ? tr(language, 'Unmute', 'সাউন্ড অন করুন')
+                      : tr(language, 'Mute', 'সাউন্ড অফ করুন')
+                  }
+                  aria-pressed={muted}
+                  className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition sm:h-10 sm:w-10 ${
+                    muted ? 'bg-red-500/85' : 'bg-white/15 hover:bg-white/25'
+                  }`}
+                  onClick={toggleMute}
+                  type="button"
+                >
+                  {muted || volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
+                </button>
+                <input
+                  aria-label={tr(language, 'Volume', 'ভলিউম')}
+                  className="hidden w-20 accent-[#38BDF8] lg:block"
+                  max={1}
+                  min={0}
+                  onChange={(event) => applyVolume(Number(event.target.value))}
+                  step={0.05}
+                  type="range"
+                  value={muted ? 0 : volume}
+                />
+                <button
+                  aria-label={
+                    audioOnly
+                      ? tr(language, 'Back to video mode', 'ভিডিও মোডে ফিরুন')
+                      : tr(language, 'Audio-only mode', 'শুধুমাত্র অডিও শুনুন')
+                  }
+                  aria-pressed={audioOnly}
+                  className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition sm:h-10 sm:w-10 ${
+                    audioOnly ? 'bg-[#0284C7] text-white' : 'bg-white/15 hover:bg-white/25'
+                  }`}
+                  onClick={toggleAudioOnly}
+                  type="button"
+                >
+                  <Headphones size={18} />
+                </button>
+                <button
+                  aria-label={
+                    isFullscreen
+                      ? tr(language, 'Exit fullscreen', 'ছোট স্ক্রিন')
+                      : tr(language, 'Fullscreen', 'বড় স্ক্রিন')
+                  }
+                  aria-pressed={isFullscreen}
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/15 transition hover:bg-white/25 sm:h-10 sm:w-10"
+                  onClick={() => void toggleFullscreen()}
+                  type="button"
+                >
+                  {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {toast && (
+          <div className="pointer-events-none absolute bottom-24 left-1/2 z-40 w-max max-w-[92%] -translate-x-1/2 rounded-full bg-black/85 px-4 py-2 text-center text-xs font-bold text-white shadow-lg sm:bottom-28">
+            {toast}
           </div>
         )}
       </div>
 
-      {error && <p className="font-bold text-rose-500">{error}</p>}
-
-      <div className="surface rounded-[2rem] p-6 shadow-sm">
-        <p className="text-sm font-extrabold uppercase tracking-wide text-[#0284C7]">
+      <div className="surface rounded-[1.5rem] p-4 shadow-sm sm:rounded-[2rem] sm:p-6">
+        <p className="text-xs font-extrabold uppercase tracking-wide text-[#0284C7] sm:text-sm">
           {subjectName}
           {lesson.chapter_name ? ` • ${lesson.chapter_name}` : ''}
         </p>
         <div className="mt-2 flex items-start gap-3">
-          <h3 className="font-display min-w-0 flex-1 text-2xl font-extrabold leading-snug">
+          <h3 className="font-display min-w-0 flex-1 text-xl font-extrabold leading-snug sm:text-2xl">
             {lesson.title ?? tr(language, 'Lesson', 'লেসন')}
           </h3>
           <button
-            aria-label={isSaved ? tr(language, 'Remove bookmark', 'সংরক্ষণ থেকে সরান') : tr(language, 'Save class', 'ক্লাস সংরক্ষণ করুন')}
+            aria-label={
+              isSaved
+                ? tr(language, 'Remove bookmark', 'সংরক্ষণ থেকে সরান')
+                : tr(language, 'Save class', 'ক্লাস সংরক্ষণ করুন')
+            }
             aria-pressed={isSaved}
             className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition ${isSaved ? 'bg-amber-500/15 text-amber-500' : 'bg-sky-500/10 text-[#0284C7] hover:bg-sky-500/15'}`}
             onClick={() => void toggleSaveClass()}
@@ -831,16 +2367,20 @@ export default function LessonPlayer({
         {teacherName && (
           <div className="mt-5 flex items-center gap-3">
             {teacherAvatar ? (
-              <img alt="" className="h-12 w-12 rounded-full object-cover" src={teacherAvatar} />
+              <img
+                alt=""
+                className="h-12 w-12 shrink-0 rounded-full object-cover"
+                src={teacherAvatar}
+              />
             ) : (
-              <span className="grid h-12 w-12 place-items-center rounded-full bg-sky-500/15 font-display font-extrabold text-[#0284C7]">
+              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-sky-500/15 font-display font-extrabold text-[#0284C7]">
                 {teacherName.slice(0, 1)}
               </span>
             )}
-            <div>
-              <p className="font-extrabold">{teacherName}</p>
+            <div className="min-w-0">
+              <p className="truncate font-extrabold">{teacherName}</p>
               {teacher?.university_degree?.length ? (
-                <p className="muted text-sm">
+                <p className="muted truncate text-sm">
                   {teacher.university_degree.join(', ')}
                 </p>
               ) : null}
@@ -850,8 +2390,8 @@ export default function LessonPlayer({
       </div>
 
       {slideItems.length > 0 && (
-        <div className="surface rounded-[2rem] p-6 shadow-sm">
-          <h4 className="font-display text-xl font-extrabold">
+        <div className="surface rounded-[1.5rem] p-4 shadow-sm sm:rounded-[2rem] sm:p-6">
+          <h4 className="font-display text-lg font-extrabold sm:text-xl">
             {tr(language, 'Lecture slides and attachments', 'লেকচার স্লাইড ও অ্যাটাচমেন্ট')}
           </h4>
           <div className="mt-4 space-y-3">
@@ -874,13 +2414,9 @@ export default function LessonPlayer({
 
       {topicVideos.some(topicHasValidVideo) && (
         <div>
-          <h4 className="font-display mb-4 text-xl font-extrabold">
+          <h4 className="font-display mb-4 text-lg font-extrabold sm:text-xl">
             {tr(language, 'Animated topic lessons', 'অ্যানিমেটেড টপিক লেসন')} (
-            {toLocalizedDigits(
-              topicVideos.filter(topicHasValidVideo).length,
-              language,
-            )}
-            )
+            {toLocalizedDigits(topicVideos.filter(topicHasValidVideo).length, language)})
           </h4>
           {activeTopic &&
             (() => {
@@ -888,11 +2424,10 @@ export default function LessonPlayer({
                 item.playback_url?.trim(),
               )
               return video?.playback_url ? (
-                <div className="mb-4 overflow-hidden rounded-[1.5rem] bg-black">
+                <div className="mb-4 overflow-hidden rounded-[1.25rem] bg-black sm:rounded-[1.5rem]">
                   <TopicVideoPlayer url={video.playback_url} />
                   <p className="p-4 font-extrabold text-white">
-                    {activeTopic.name ??
-                      tr(language, 'Animated Lesson', 'অ্যানিমেটেড লেসন')}
+                    {activeTopic.name ?? tr(language, 'Animated Lesson', 'অ্যানিমেটেড লেসন')}
                   </p>
                 </div>
               ) : null
@@ -904,26 +2439,28 @@ export default function LessonPlayer({
               )
               return (
                 <article
-                  className="surface overflow-hidden rounded-[1.5rem] shadow-sm"
+                  className="surface overflow-hidden rounded-[1.25rem] shadow-sm sm:rounded-[1.5rem]"
                   key={topic.id ?? index}
                 >
                   {video?.video_thumbnail_url?.[0] && (
                     <img
                       alt=""
-                      className="h-40 w-full object-cover"
+                      className="h-36 w-full object-cover sm:h-40"
+                      loading="lazy"
                       src={video.video_thumbnail_url[0]}
                     />
                   )}
                   <div className="p-4">
-                    <h5 className="font-extrabold">
+                    <h5 className="font-extrabold leading-snug">
                       {topic.no != null
                         ? `${toLocalizedDigits(topic.no, language)}. `
                         : ''}
-                      {topic.name ??
-                        tr(language, 'Animated Lesson', 'অ্যানিমেটেড লেসন')}
+                      {topic.name ?? tr(language, 'Animated Lesson', 'অ্যানিমেটেড লেসন')}
                     </h5>
                     {topic.description && (
-                      <p className="muted mt-1 text-sm">{topic.description}</p>
+                      <p className="muted mt-1 line-clamp-2 text-sm">
+                        {topic.description}
+                      </p>
                     )}
                     {video?.playback_url && (
                       <button
@@ -956,25 +2493,54 @@ export default function LessonPlayer({
   )
 }
 
+// Animated lessons repeat (Android REPEAT_MODE_ONE for ANIMATED) and use
+// the same ShikhoPlayerManager HLS configuration / bounded recovery.
 function TopicVideoPlayer({ url }: { url: string }) {
   const ref = useRef<HTMLVideoElement>(null)
   useEffect(() => {
     const video = ref.current
     if (!video) return
     let hls: Hls | null = null
+    let cancelled = false
+    let networkRecoveries = 0
+    let mediaRecoveries = 0
     if (isHlsUrl(url) && Hls.isSupported()) {
-      hls = new Hls({ enableWorker: true })
+      hls = createHls()
       hls.loadSource(url)
       hls.attachMedia(video)
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal || cancelled || !hls) return
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 2) {
+          networkRecoveries += 1
+          hls.startLoad(video.currentTime)
+        } else if (
+          data.type === Hls.ErrorTypes.MEDIA_ERROR &&
+          mediaRecoveries < 1
+        ) {
+          mediaRecoveries += 1
+          hls.recoverMediaError()
+        }
+      })
     } else {
       video.src = url
+      video.load()
     }
     void video.play().catch(() => undefined)
     return () => {
+      cancelled = true
       hls?.destroy()
       video.removeAttribute('src')
       video.load()
     }
   }, [url])
-  return <video className="aspect-video w-full" controls playsInline ref={ref} />
+  return (
+    <video
+      className="aspect-video w-full bg-black"
+      controls
+      loop
+      playsInline
+      preload="auto"
+      ref={ref}
+    />
+  )
 }

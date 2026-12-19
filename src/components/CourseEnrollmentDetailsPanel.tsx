@@ -145,7 +145,7 @@ export default function CourseEnrollmentDetailsPanel({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--canvas)] text-[var(--text)]">
-      <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
+      <div className="mx-auto w-full min-w-0 max-w-3xl px-3 py-5 sm:px-6 sm:py-6">
         <div className="flex items-center gap-3">
           <button
             aria-label={tr(language, 'Back', 'পিছনে')}
@@ -155,7 +155,7 @@ export default function CourseEnrollmentDetailsPanel({
           >
             <ArrowLeft size={20} />
           </button>
-          <h2 className="font-display text-xl font-extrabold">
+          <h2 className="font-display min-w-0 break-words text-xl font-extrabold">
             {tr(language, 'Enrollments', 'কোর্স ভর্তি')}
           </h2>
         </div>
@@ -286,14 +286,14 @@ function EnrollmentProgramCard({
     : tr(language, 'Course', 'কোর্স')
 
   return (
-    <section className="surface rounded-[20px] p-[18px] shadow-sm">
+    <section className="surface min-w-0 rounded-[20px] p-4 shadow-sm sm:p-[18px]">
       <button
         aria-expanded={isExpanded}
         className="flex w-full items-center gap-3.5 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]"
         onClick={() => setIsExpanded((value) => !value)}
         type="button"
       >
-        <span className="relative grid h-[62px] w-[110px] shrink-0 place-items-center overflow-hidden rounded-xl bg-gradient-to-br from-[#500F1F] to-[#8B1A2F] px-1 text-center text-xs font-extrabold text-white">
+        <span className="relative grid h-[52px] w-[92px] shrink-0 sm:h-[62px] sm:w-[110px] place-items-center overflow-hidden rounded-xl bg-gradient-to-br from-[#500F1F] to-[#8B1A2F] px-1 text-center text-xs font-extrabold text-white">
           {item.bannerUrl ? (
             <img
               alt={item.title}
@@ -304,7 +304,7 @@ function EnrollmentProgramCard({
             <span className="line-clamp-2">{badgeLabel}</span>
           )}
         </span>
-        <span className="font-display line-clamp-2 flex-1 text-base font-extrabold leading-[22px]">
+        <span className="font-display line-clamp-2 min-w-0 flex-1 break-words text-base font-extrabold leading-[22px]">
           {item.title}
         </span>
         {isExpanded ? (
@@ -327,12 +327,12 @@ function EnrollmentProgramCard({
                 }`}
                 key={`${phase.title}-${index}`}
               >
-                <span className="flex-1 text-[15px] font-semibold">
+                <span className="min-w-0 flex-1 break-words text-[15px] font-semibold">
                   {phase.title}
                 </span>
                 {/* Android EnrollmentProgramCard always shows this capsule
                     for every listed phase of an unlocked program. */}
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#16A34A] px-2.5 py-1 text-xs font-extrabold text-white">
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#16A34A] px-2.5 py-1 text-xs font-extrabold text-white">
                   <LockKeyholeOpen size={13} />
                   {tr(language, 'Enrolled', 'ভর্তি হয়েছো')}
                 </span>
@@ -342,10 +342,10 @@ function EnrollmentProgramCard({
 
           <div className="mt-1.5 border-t border-slate-500/25" />
           <div className="mt-3.5 flex items-center justify-between gap-3">
-            <span className="muted text-[15px] font-extrabold">
+            <span className="muted min-w-0 break-words text-[15px] font-extrabold">
               {tr(language, 'Valid Until', 'ভর্তির মেয়াদ')}
             </span>
-            <span className="text-sm font-extrabold text-[#16A34A] dark:text-[#4ADE80]">
+            <span className="min-w-0 break-words text-right text-sm font-extrabold text-[#16A34A] dark:text-[#4ADE80]">
               {item.expiryDate}
             </span>
           </div>
@@ -370,11 +370,11 @@ function EnrollmentProgramCard({
               </p>
               {detail.totalPrice > 0 && (
                 <button
-                  className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#4ADE80] px-3 py-2.5 text-sm font-extrabold text-[#064E3B] transition hover:brightness-105"
+                  className="mt-2.5 flex w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-[#4ADE80] px-3 py-2.5 text-center text-sm font-extrabold text-[#064E3B] transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                   onClick={onPayDue}
                   type="button"
                 >
-                  <WalletCards size={16} />
+                  <WalletCards className="shrink-0" size={16} />
                   {tr(
                     language,
                     `Buy Full Course (${formatTakaBn(detail.totalPrice, language)})`,
@@ -388,7 +388,7 @@ function EnrollmentProgramCard({
           {hasActiveInstallmentDue && (
             <div className="mt-4 rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3.5">
               <div className="flex items-center justify-between gap-2 text-sm font-extrabold">
-                <span className="truncate text-emerald-600 dark:text-emerald-300">
+                <span className="min-w-0 truncate text-emerald-600 dark:text-emerald-300">
                   {tr(
                     language,
                     `Paid: ${formatTakaBn(detail.paidAmount, language)} / ${formatTakaBn(detail.totalPrice, language)}`,
@@ -416,7 +416,7 @@ function EnrollmentProgramCard({
                   style={{ width: `${progress * 100}%` }}
                 />
               </div>
-              <p className="mt-2.5 text-xs font-semibold text-amber-700 dark:text-amber-200">
+              <p className="mt-2.5 break-words text-xs font-semibold leading-relaxed text-amber-700 dark:text-amber-200">
                 {tr(
                   language,
                   `Next installment: ${formatTakaBn(nextAmount, language)}`,
@@ -430,7 +430,7 @@ function EnrollmentProgramCard({
                   )}
               </p>
               {remainingTimeText && (
-                <span className="mt-1.5 inline-block rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-xs font-extrabold text-amber-700 dark:text-amber-200">
+                <span className="mt-1.5 inline-block max-w-full break-words rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-xs font-extrabold text-amber-700 dark:text-amber-200">
                   {tr(
                     language,
                     `Time left: ${remainingTimeText}`,
@@ -439,7 +439,7 @@ function EnrollmentProgramCard({
                 </span>
               )}
               {detail.rejectionReason && (
-                <p className="mt-1.5 text-xs font-extrabold text-rose-500 dark:text-rose-300">
+                <p className="mt-1.5 break-words text-xs font-extrabold text-rose-500 dark:text-rose-300">
                   {tr(
                     language,
                     `Installment rejected: ${detail.rejectionReason}`,
@@ -448,7 +448,7 @@ function EnrollmentProgramCard({
                 </p>
               )}
               {detail.hasPendingInstallmentPayment ? (
-                <p className="mt-2.5 rounded-[10px] bg-amber-500/25 px-2.5 py-2 text-center text-xs font-extrabold text-amber-800 dark:text-amber-100">
+                <p className="mt-2.5 break-words rounded-[10px] bg-amber-500/25 px-2.5 py-2 text-center text-xs font-extrabold text-amber-800 dark:text-amber-100">
                   {tr(
                     language,
                     `Verifying installment payment (TrxID: ${detail.pendingInstallmentTxId})`,
@@ -457,11 +457,11 @@ function EnrollmentProgramCard({
                 </p>
               ) : (
                 <button
-                  className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#FBBF24] px-3 py-2.5 text-sm font-extrabold text-[#0F172A] transition hover:brightness-105"
+                  className="mt-2.5 flex w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-[#FBBF24] px-3 py-2.5 text-center text-sm font-extrabold text-[#0F172A] transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                   onClick={onPayDue}
                   type="button"
                 >
-                  <WalletCards size={16} />
+                  <WalletCards className="shrink-0" size={16} />
                   {tr(
                     language,
                     `Pay Next Installment (${formatTakaBn(nextAmount, language)})`,
