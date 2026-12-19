@@ -47,6 +47,7 @@ import {
   type StudentLessonItem,
 } from '../lib/lessons'
 import { tr, usePreferences } from '../lib/preferences'
+import SlideViewerDialog from './SlideViewerDialog'
 
 type LiveUiState =
   | { kind: 'Loading' }
@@ -880,11 +881,26 @@ export default function LiveClassPanel({
         )}
 
       {activeSlide && (
-        <SlideDialog
-          attachment={activeSlide}
-          language={language}
+        <SlideViewerDialog
+          initialIndex={Math.max(
+            attachments.findIndex(
+              (attachment) => attachmentUrl(attachment) === attachmentUrl(activeSlide),
+            ),
+            0,
+          )}
+          items={attachments.flatMap((attachment) => {
+            const url = attachmentUrl(attachment)
+            return url
+              ? [{ url, title: attachment.title || attachment.name || null }]
+              : []
+          })}
           onClose={() => setActiveSlide(null)}
+          onIndexChange={(index) => {
+            const next = attachments[index]
+            if (next) setActiveSlide(next)
+          }}
           title={`${title} - ${tr(language, 'Lecture Slide', 'লেকচার স্লাইড')}`}
+          watermark={watermark || effectiveName}
         />
       )}
 
@@ -1193,53 +1209,6 @@ function LiveVideoPlayer({
         >
           <Maximize size={19} />
         </button>
-      </div>
-    </div>
-  )
-}
-
-function SlideDialog({
-  attachment,
-  title,
-  language,
-  onClose,
-}: {
-  attachment: LessonAttachmentItem
-  title: string
-  language: 'bn' | 'en'
-  onClose: () => void
-}) {
-  const url = attachmentUrl(attachment) ?? ''
-  const isImage = /\.(png|jpe?g|webp|gif)(\?|$)/i.test(url)
-  return (
-    <div className="fixed inset-0 z-[75] grid place-items-center bg-slate-950/80 p-3 backdrop-blur sm:p-6">
-      <div className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-[1.75rem] bg-[#0B1426] ring-1 ring-white/15">
-        <div className="flex items-center justify-between gap-4 p-5">
-          <h4 className="font-display min-w-0 truncate text-xl font-extrabold">
-            {attachment.title || attachment.name || title}
-          </h4>
-          <button
-            aria-label={tr(language, 'Close slide', 'স্লাইড বন্ধ করুন')}
-            className="shrink-0 rounded-full bg-white/10 p-2.5"
-            onClick={onClose}
-            type="button"
-          >
-            <X size={19} />
-          </button>
-        </div>
-        {isImage ? (
-          <img alt={title} className="min-h-0 flex-1 object-contain" src={url} />
-        ) : (
-          <iframe className="h-[76vh] w-full bg-white" src={url} title={title} />
-        )}
-        <a
-          className="m-5 mt-4 text-center font-extrabold text-[#38BDF8] underline"
-          href={url}
-          rel="noreferrer"
-          target="_blank"
-        >
-          {tr(language, 'Open in new tab', 'নতুন ট্যাবে খুলুন')}
-        </a>
       </div>
     </div>
   )

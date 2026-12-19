@@ -45,7 +45,11 @@ export default function CourseCommercePanel({
   const [error, setError] = useState('')
   const [selectedPlanId, setSelectedPlanId] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('')
-  const [senderMobile, setSenderMobile] = useState(phone ?? '')
+  // Android payment sheet: sender defaults to lastSenderMobile, else the
+  // account phone.
+  const [senderMobile, setSenderMobile] = useState(
+    detail.lastSenderMobile || phone || '',
+  )
   const [amount, setAmount] = useState('')
   const [transactionId, setTransactionId] = useState('')
   const [copied, setCopied] = useState('')
@@ -56,22 +60,35 @@ export default function CourseCommercePanel({
     detail.paymentMethods.find((method) => method.code === paymentMethod) ??
     detail.paymentMethods[0]
 
+  // Android CoursePurchasePaymentBottomSheet: a subsequent installment is
+  // completedInstallments > 0 with a remaining due; the suggested amount is
+  // the next installment capped at the due (or the whole due), and the
+  // preselected plan is the enrollment's active plan.
+  const isSubsequentInstallment =
+    detail.completedInstallments > 0 && detail.dueAmount > 0
+  const suggestedAmount = isSubsequentInstallment
+    ? detail.nextInstallmentAmount > 0
+      ? Math.min(detail.nextInstallmentAmount, detail.dueAmount)
+      : detail.dueAmount
+    : (selectedPlan?.firstAmount ?? 0)
+
   useEffect(() => {
-    if (!selectedPlanId && detail.plans[0]) setSelectedPlanId(detail.plans[0].planId)
+    if (!selectedPlanId && detail.plans[0]) {
+      setSelectedPlanId(
+        detail.plans.find((plan) => plan.planId === detail.activePlanId)
+          ?.planId ?? detail.plans[0].planId,
+      )
+    }
     if (!paymentMethod && detail.paymentMethods[0]) {
       setPaymentMethod(detail.paymentMethods[0].code)
     }
-  }, [detail.paymentMethods, detail.plans, paymentMethod, selectedPlanId])
+  }, [detail.activePlanId, detail.paymentMethods, detail.plans, paymentMethod, selectedPlanId])
 
   useEffect(() => {
     if (!amount && selectedPlan) {
-      const dueInstallment =
-        detail.state === 'INSTALLMENT_OVERDUE' || detail.paidAmount > 0
-          ? detail.nextInstallmentAmount
-          : 0
-      setAmount(String(Math.round(dueInstallment || selectedPlan.firstAmount || 0)))
+      setAmount(String(Math.round(suggestedAmount || 0)))
     }
-  }, [amount, detail.nextInstallmentAmount, detail.paidAmount, detail.state, selectedPlan])
+  }, [amount, selectedPlan, suggestedAmount])
 
   const run = async (action: () => Promise<string>) => {
     setBusy(true)
@@ -92,7 +109,14 @@ export default function CourseCommercePanel({
     detail.state === 'APPROVED_TO_BUY' ||
     detail.state === 'PAYMENT_REJECTED' ||
     detail.state === 'INSTALLMENT_OVERDUE' ||
-    (detail.state === 'ACTIVE' && detail.dueAmount > 0)
+    (detail.state === 'ACTIVE' && detail.dueAmount > 0) ||
+    // Android enrolled banner: "Buy Full Course" during an active trial
+    // opens this same payment sheet.
+    (detail.isTrialCurrentlyActive && detail.totalPrice > 0)
+  // Android hides the pay entry while an installment payment is verifying
+  // (the overdue sheet entry stays available).
+  const showPendingInstallmentNotice =
+    detail.hasPendingInstallmentPayment && detail.state === 'ACTIVE'
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-end bg-slate-950/60 p-0 backdrop-blur-sm sm:place-items-center sm:p-6">
@@ -100,7 +124,11 @@ export default function CourseCommercePanel({
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-sm font-extrabold uppercase tracking-wide text-[#0284C7]">
-              {tr(language, 'Course access', 'কোর্সে অ্যাক্সেস')}
+              {canPay
+                ? isSubsequentInstallment
+                  ? tr(language, 'Pay Next Installment', 'পরবর্তী কিস্তি দিন')
+                  : tr(language, 'Course Payment', 'কোর্স পেমেন্ট')
+                : tr(language, 'Course access', 'কোর্সে অ্যাক্সেস')}
             </p>
             <h3 className="font-display mt-1 text-2xl font-extrabold leading-snug">{programTitle}</h3>
           </div>
@@ -214,7 +242,17 @@ export default function CourseCommercePanel({
           </button>
         )}
 
-        {canPay && (
+        {showPendingInstallmentNotice && (
+          <div className="mt-6 rounded-[1.5rem] bg-amber-500/15 p-5 text-center font-bold">
+            {tr(
+              language,
+              `Verifying installment payment (TrxID: ${detail.pendingInstallmentTxId})`,
+              `পরবর্তী কিস্তির পেমেন্ট যাচাই চলছে (TrxID: ${detail.pendingInstallmentTxId})`,
+            )}
+          </div>
+        )}
+
+        {canPay && !showPendingInstallmentNotice && (
           <div className="mt-7 space-y-6">
             <div>
               <h4 className="font-display text-lg font-extrabold">
@@ -231,7 +269,18 @@ export default function CourseCommercePanel({
                     key={plan.planId}
                     onClick={() => {
                       setSelectedPlanId(plan.planId)
-                      setAmount(String(Math.round(plan.firstAmount)))
+                      // Android initialSuggestedAmount: subsequent
+                      // installments keep the due-based amount regardless
+                      // of the selected plan.
+                      setAmount(
+                        String(
+                          Math.round(
+                            isSubsequentInstallment
+                              ? suggestedAmount
+                              : plan.firstAmount,
+                          ),
+                        ),
+                      )
                     }}
                     type="button"
                   >

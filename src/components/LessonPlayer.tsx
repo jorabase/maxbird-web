@@ -1,6 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Hls from 'hls.js'
-import { FileText, Maximize, Pause, Play, RotateCcw, RotateCw } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  Bookmark,
+  BookmarkCheck,
+  FileText,
+  Headphones,
+  Maximize,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+} from 'lucide-react'
 import { db } from '../lib/db'
 import {
   attachmentUrl,
@@ -9,7 +20,10 @@ import {
   type TopicFullItem,
 } from '../lib/lessons'
 import { tr, usePreferences } from '../lib/preferences'
-import { recordLessonActivity } from '../lib/gamification'
+import { recordLessonActivity, recordSavedOrQuizActivity } from '../lib/gamification'
+import { buildClassContentJson, isSavedItem, toggleSavedItem } from '../lib/savedItems'
+import SlideViewerDialog, { type SlideViewerItem } from './SlideViewerDialog'
+import AmbientAudioVisualizer from './AmbientAudioVisualizer'
 
 interface LessonPlayerProps {
   lesson: StudentLessonItem
@@ -52,6 +66,7 @@ export default function LessonPlayer({
   watermark,
 }: LessonPlayerProps) {
   const { language } = usePreferences()
+  const queryClient = useQueryClient()
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
@@ -63,6 +78,15 @@ export default function LessonPlayer({
   const [levels, setLevels] = useState<Array<{ index: number; height?: number }>>([])
   const [selectedLevel, setSelectedLevel] = useState(-1)
   const [error, setError] = useState('')
+  const [isSaved, setIsSaved] = useState(false)
+  const [saveMessage, setSaveMessage] = useState('')
+  const [audioOnly, setAudioOnly] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null)
+  const [activeSlideIndex, setActiveSlideIndex] = useState<number | null>(null)
+  const audioContextRef = useRef<AudioContext | null>(null)
+  const mediaSourceRef = useRef<MediaElementAudioSourceNode | null>(null)
+  const hasPlayedRef = useRef(false)
   const videoKey = lesson.content_id || lesson.live_class?.id || lesson.id
 
   useEffect(() => {
@@ -131,6 +155,26 @@ export default function LessonPlayer({
   // Android LessonDetailPlayerScreen LaunchedEffect(lesson.id)
   useEffect(() => { if (lesson?.id) recordLessonActivity() }, [lesson?.id])
 
+  // Android LessonDetailPlayerScreen: savedDao.isItemSaved(lesson.id)
+  useEffect(() => {
+    let cancelled = false
+    void isSavedItem(lesson.id).then((saved) => {
+      if (!cancelled) setIsSaved(saved)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [lesson.id])
+
+  useEffect(
+    () => () => {
+      void audioContextRef.current?.close().catch(() => undefined)
+      audioContextRef.current = null
+      mediaSourceRef.current = null
+    },
+    [],
+  )
+
   const saveProgress = async (completed = false) => {
     const video = videoRef.current
     if (!video) return
@@ -158,11 +202,62 @@ export default function LessonPlayer({
     })
   }
 
+  // Attach a WebAudio analyser only from a user play gesture and only when
+  // the media is same-origin or HLS/MSE (blob:) — createMediaElementSource
+  // on cross-origin media without CORS would silence playback, so those
+  // streams keep the ambient fallback animation and untouched audio.
+  const initAnalyser = () => {
+    const video = videoRef.current
+    if (!video || mediaSourceRef.current) {
+      void audioContextRef.current?.resume().catch(() => undefined)
+      return
+    }
+    const src = video.currentSrc || videoUrl || ''
+    const safeSource =
+      src.startsWith('blob:') ||
+      (() => {
+        try {
+          return new URL(src, window.location.href).origin === window.location.origin
+        } catch {
+          return false
+        }
+      })()
+    if (!safeSource) return
+    try {
+      const context = new AudioContext()
+      const source = context.createMediaElementSource(video)
+      const node = context.createAnalyser()
+      node.fftSize = 256
+      node.smoothingTimeConstant = 0.78
+      source.connect(node)
+      node.connect(context.destination)
+      audioContextRef.current = context
+      mediaSourceRef.current = source
+      setAnalyser(node)
+      void context.resume().catch(() => undefined)
+    } catch {
+      // Analyser unavailable: audio keeps playing normally, bars fall back.
+      audioContextRef.current = null
+      mediaSourceRef.current = null
+      setAnalyser(null)
+    }
+  }
+
   const togglePlay = async () => {
     const video = videoRef.current
     if (!video) return
-    if (video.paused) await video.play()
-    else video.pause()
+    if (video.paused) {
+      initAnalyser()
+      hasPlayedRef.current = true
+      await video.play()
+    } else video.pause()
+  }
+
+  const toggleMute = () => {
+    const video = videoRef.current
+    if (!video) return
+    video.muted = !video.muted
+    setMuted(video.muted)
   }
 
   const seekBy = (seconds: number) => {
@@ -178,6 +273,59 @@ export default function LessonPlayer({
   const teacherName =
     teacher?.name || [teacher?.first_name, teacher?.last_name].filter(Boolean).join(' ')
   const teacherAvatar = teacher?.marketing_avatar || teacher?.avatar
+  const subjectName = lesson.subject_name || lesson.live_class?.subject_name || ''
+  const chapterLabel = chapterName || lesson.chapter_name || lesson.live_class?.chapter_name || ''
+
+  const slideItems = useMemo<SlideViewerItem[]>(() => {
+    const items = attachments.flatMap((attachment) => {
+      const url = attachmentUrl(attachment)
+      return url
+        ? [{ url, title: attachment.title || attachment.name || null }]
+        : []
+    })
+    if (slideUrl && !items.some((item) => item.url === slideUrl)) {
+      items.push({ url: slideUrl, title: null })
+    }
+    return items
+  }, [attachments, slideUrl])
+
+  // Android LessonDetailHeader onToggleSave: id = lesson.id, TYPE_CLASS.
+  const toggleSaveClass = async () => {
+    if (!lesson.id) return
+    const nowSaved = await toggleSavedItem({
+      id: lesson.id,
+      type: 'CLASS',
+      title: lesson.title || tr(language, 'Class Lecture', 'ক্লাস লেকচার'),
+      subtitle:
+        [subjectName, chapterLabel].filter((part) => part?.trim()).join(' • ') || null,
+      contentJson: buildClassContentJson({
+        lessonId: lesson.id,
+        streamUrl: videoUrl,
+        teacherName: teacherName || null,
+        chapterName: chapterLabel || null,
+        subjectName: subjectName || null,
+      }),
+      timestamp: Date.now(),
+    })
+    setIsSaved(nowSaved)
+    if (nowSaved) recordSavedOrQuizActivity()
+    setSaveMessage(
+      nowSaved
+        ? tr(language, 'Class saved', 'ক্লাসটি সফলভাবে সংরক্ষিত হয়েছে')
+        : tr(language, 'Removed from saved', 'সংরক্ষণ থেকে সরানো হয়েছে'),
+    )
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['saved-items'] }),
+      queryClient.invalidateQueries({ queryKey: ['home-local-progress'] }),
+      queryClient.invalidateQueries({ queryKey: ['gamification-stats'] }),
+    ])
+  }
+
+  const openSlide = (index: number) => {
+    // Android pauses the player while the slide viewer is open.
+    videoRef.current?.pause()
+    setActiveSlideIndex(index)
+  }
 
   return (
     <div className="space-y-5">
@@ -208,7 +356,12 @@ export default function LessonPlayer({
               setPlaying(false)
               void saveProgress(false)
             }}
-            onPlay={() => setPlaying(true)}
+            muted={muted}
+            onPlay={() => {
+              hasPlayedRef.current = true
+              setPlaying(true)
+            }}
+            onVolumeChange={(event) => setMuted(event.currentTarget.muted)}
             onTimeUpdate={(event) => {
               const video = event.currentTarget
               setCurrentTime(video.currentTime)
@@ -238,14 +391,27 @@ export default function LessonPlayer({
           </div>
         )}
 
+        {audioOnly && videoUrl && (
+          <AmbientAudioVisualizer
+            analyser={analyser}
+            isMuted={muted}
+            isPlaying={playing}
+            onExitAudioMode={() => setAudioOnly(false)}
+            onToggleMute={toggleMute}
+            onTogglePlayPause={() => void togglePlay()}
+            subjectName={subjectName}
+            title={lesson.title || tr(language, 'Recorded Class', 'রেকর্ডকৃত ক্লাস')}
+          />
+        )}
+
         {watermark && (
-          <div className="pointer-events-none absolute right-4 top-4 rounded-full bg-black/35 px-3 py-1 text-xs font-bold text-white/80 backdrop-blur">
+          <div className="pointer-events-none absolute right-4 top-4 z-20 rounded-full bg-black/35 px-3 py-1 text-xs font-bold text-white/80 backdrop-blur">
             {watermark}
           </div>
         )}
 
         {videoUrl && (
-          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-4 pt-12 text-white transition sm:opacity-0 sm:group-hover:opacity-100">
+          <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-4 pt-12 text-white transition sm:opacity-0 sm:group-hover:opacity-100">
             <input
               aria-label={tr(language, 'Seek', 'ভিডিওর অবস্থান')}
               className="w-full accent-[#38BDF8]"
@@ -323,6 +489,18 @@ export default function LessonPlayer({
                 </select>
               )}
               <button
+                aria-label={tr(language, 'Audio mode', 'অডিও মোড')}
+                aria-pressed={audioOnly}
+                className={`grid h-10 w-10 place-items-center rounded-full ${audioOnly ? 'bg-[#0284C7] text-white' : 'bg-white/15'}`}
+                onClick={() => {
+                  if (!audioOnly && hasPlayedRef.current) initAnalyser()
+                  setAudioOnly((current) => !current)
+                }}
+                type="button"
+              >
+                <Headphones size={18} />
+              </button>
+              <button
                 aria-label="Fullscreen"
                 className="grid h-10 w-10 place-items-center rounded-full bg-white/15"
                 onClick={() => void containerRef.current?.requestFullscreen()}
@@ -342,9 +520,25 @@ export default function LessonPlayer({
           {lesson.subject_name || lesson.live_class?.subject_name || ''}
           {lesson.chapter_name ? ` • ${lesson.chapter_name}` : ''}
         </p>
-        <h3 className="font-display mt-2 text-2xl font-extrabold leading-snug">
-          {lesson.title || tr(language, 'Lesson', 'লেসন')}
-        </h3>
+        <div className="mt-2 flex items-start gap-3">
+          <h3 className="font-display min-w-0 flex-1 text-2xl font-extrabold leading-snug">
+            {lesson.title || tr(language, 'Lesson', 'লেসন')}
+          </h3>
+          <button
+            aria-label={isSaved ? tr(language, 'Remove bookmark', 'সংরক্ষণ থেকে সরান') : tr(language, 'Save class', 'ক্লাস সংরক্ষণ করুন')}
+            aria-pressed={isSaved}
+            className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition ${isSaved ? 'bg-amber-500/15 text-amber-500' : 'bg-sky-500/10 text-[#0284C7] hover:bg-sky-500/15'}`}
+            onClick={() => void toggleSaveClass()}
+            type="button"
+          >
+            {isSaved ? <BookmarkCheck size={21} /> : <Bookmark size={21} />}
+          </button>
+        </div>
+        {saveMessage && (
+          <p className="mt-3 rounded-2xl bg-sky-500/10 px-4 py-2 text-sm font-bold text-[#0369A1] dark:text-sky-300">
+            {saveMessage}
+          </p>
+        )}
         {teacherName && (
           <div className="mt-5 flex items-center gap-3">
             {teacherAvatar ? (
@@ -364,43 +558,25 @@ export default function LessonPlayer({
         )}
       </div>
 
-      {(slideUrl || attachments.length > 0) && (
+      {slideItems.length > 0 && (
         <div className="surface rounded-[2rem] p-6 shadow-sm">
           <h4 className="font-display text-xl font-extrabold">
             {tr(language, 'Lecture slides and attachments', 'লেকচার স্লাইড ও অ্যাটাচমেন্ট')}
           </h4>
           <div className="mt-4 space-y-3">
-            {attachments.map((attachment, index) => {
-              const url = attachmentUrl(attachment)
-              if (!url) return null
-              return (
-                <a
-                  className="flex items-center gap-3 rounded-2xl bg-sky-500/10 p-4 font-bold transition hover:bg-sky-500/15"
-                  href={url}
-                  key={`${url}-${index}`}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  <FileText className="shrink-0 text-[#0284C7]" />
-                  <span className="min-w-0 flex-1 truncate">
-                    {attachment.title ||
-                      attachment.name ||
-                      tr(language, 'Lecture Slide (PDF)', 'লেকচার স্লাইড (PDF)')}
-                  </span>
-                </a>
-              )
-            })}
-            {slideUrl && !attachments.some((item) => attachmentUrl(item) === slideUrl) && (
-              <a
-                className="flex items-center gap-3 rounded-2xl bg-sky-500/10 p-4 font-bold transition hover:bg-sky-500/15"
-                href={slideUrl}
-                rel="noreferrer"
-                target="_blank"
+            {slideItems.map((item, index) => (
+              <button
+                className="flex w-full items-center gap-3 rounded-2xl bg-sky-500/10 p-4 text-left font-bold transition hover:bg-sky-500/15"
+                key={`${item.url}-${index}`}
+                onClick={() => openSlide(index)}
+                type="button"
               >
                 <FileText className="shrink-0 text-[#0284C7]" />
-                {tr(language, 'Lecture Slide (PDF)', 'লেকচার স্লাইড (PDF)')}
-              </a>
-            )}
+                <span className="min-w-0 flex-1 truncate">
+                  {item.title || tr(language, 'Lecture Slide (PDF)', 'লেকচার স্লাইড (PDF)')}
+                </span>
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -447,6 +623,16 @@ export default function LessonPlayer({
             })}
           </div>
         </div>
+      )}
+      {activeSlideIndex !== null && slideItems.length > 0 && (
+        <SlideViewerDialog
+          initialIndex={activeSlideIndex}
+          items={slideItems}
+          onClose={() => setActiveSlideIndex(null)}
+          onIndexChange={setActiveSlideIndex}
+          title={tr(language, 'Lecture Slide (PDF)', 'লেকচার স্লাইড (PDF)')}
+          watermark={watermark}
+        />
       )}
     </div>
   )

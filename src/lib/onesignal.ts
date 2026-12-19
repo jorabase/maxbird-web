@@ -59,6 +59,7 @@ const APP_ID_CACHE_TTL_MS = 12 * 60 * 60 * 1000
 const SDK_URL = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js'
 
 let sdkPromise: Promise<OneSignalSdk> | null = null
+let loadedSdk: OneSignalSdk | null = null
 let initializedAppId = ''
 interface NormalizedIdentity {
   phone: string
@@ -103,7 +104,7 @@ function loadSdk(): Promise<OneSignalSdk> {
   if (sdkPromise) return sdkPromise
   sdkPromise = new Promise((resolve, reject) => {
     window.OneSignalDeferred = window.OneSignalDeferred ?? []
-    window.OneSignalDeferred.push((oneSignal) => resolve(oneSignal))
+    window.OneSignalDeferred.push((oneSignal) => { loadedSdk = oneSignal; resolve(oneSignal) })
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${SDK_URL}"]`)
     if (existing) return
     const script = document.createElement('script')
@@ -198,16 +199,50 @@ export async function initOneSignal(identity: OneSignalIdentity): Promise<OneSig
 }
 
 export function getOneSignalStatus(oneSignal?: OneSignalSdk): OneSignalStatus {
+  const sdk = oneSignal ?? loadedSdk ?? undefined
   const supported = 'Notification' in window && 'serviceWorker' in navigator
   return {
     supported,
     configured: Boolean(initializedAppId || localStorage.getItem(APP_ID_CACHE_KEY)),
     permission: supported ? Notification.permission : 'unsupported',
-    optedIn: oneSignal?.User.PushSubscription.optedIn === true,
+    optedIn: sdk?.User.PushSubscription.optedIn === true,
     subscriptionId:
-      oneSignal?.User.PushSubscription.id?.trim() || localStorage.getItem(PLAYER_ID_KEY) || '',
+      sdk?.User.PushSubscription.id?.trim() || localStorage.getItem(PLAYER_ID_KEY) || '',
     externalId: externalIdFor(currentIdentity),
   }
+}
+
+/**
+ * Browser-permission request for the notification settings panel. This is
+ * not an on/off toggle: granting permission auto-subscribes exactly like
+ * initOneSignal() does, and there is no opt-out control on the website.
+ */
+export async function requestNotificationPermissionAndSubscribe(): Promise<OneSignalStatus> {
+  if (!('Notification' in window)) return getOneSignalStatus()
+  try {
+    if (loadedSdk && initializedAppId) {
+      const granted = await loadedSdk.Notifications.requestPermission()
+      if (granted) {
+        await loadedSdk.User.PushSubscription.optIn().catch(() => undefined)
+        await applyIdentity(loadedSdk).catch(() => undefined)
+      }
+    } else {
+      await Notification.requestPermission()
+      if (Notification.permission === 'granted') {
+        return initOneSignal({
+          phone: currentIdentity.phone,
+          userId: currentIdentity.userId,
+          studentName: currentIdentity.studentName,
+        })
+      }
+    }
+  } catch (error) {
+    return {
+      ...getOneSignalStatus(),
+      error: error instanceof Error ? error.message : 'Permission request failed',
+    }
+  }
+  return getOneSignalStatus()
 }
 
 export async function logoutOneSignal(): Promise<void> {

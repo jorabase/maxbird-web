@@ -1,7 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bookmark, BookmarkCheck, ExternalLink, FileText, NotebookTabs, X } from 'lucide-react'
+import { Bookmark, BookmarkCheck, FileText, NotebookTabs, X } from 'lucide-react'
 import { db } from '../lib/db'
+import { buildNoteContentJson } from '../lib/savedItems'
+import SlideViewerDialog from './SlideViewerDialog'
+import { slideDownloadId } from '../lib/slideViewer'
 import { tr, usePreferences } from '../lib/preferences'
 import {
   loadChapterSmartNotes,
@@ -36,6 +39,7 @@ export default function SmartNotesPanel({
   const [selectedTitle, setSelectedTitle] = useState('')
   const [attachments, setAttachments] = useState<SmartNoteAttachment[]>([])
   const [activeAttachment, setActiveAttachment] = useState<SmartNoteAttachment | null>(null)
+  const [showSlideViewer, setShowSlideViewer] = useState(false)
   const [message, setMessage] = useState('')
 
   const chapterQuery = useQuery({
@@ -93,12 +97,16 @@ export default function SmartNotesPanel({
   const loading = tab === 'chapter' ? chapterQuery.isLoading : subjectQuery.isLoading
   const error = tab === 'chapter' ? chapterQuery.error : subjectQuery.error
 
+  const noteSaveId = (attachment: SmartNoteAttachment) =>
+    `note_${slideDownloadId(attachment.url ?? '', attachment.title || selectedTitle || 'Smart Note')}`
+
   const saveAttachment = async (attachment: SmartNoteAttachment) => {
     if (!attachment.url) return
-    const id = `note_${attachment.id || attachment.url}`
-    const existing = await db.savedItems.get(id)
+    const id = noteSaveId(attachment)
+    const legacyId = `note_${attachment.id || attachment.url}`
+    const existing = (await db.savedItems.get(id)) ?? (await db.savedItems.get(legacyId))
     if (existing) {
-      await db.savedItems.delete(id)
+      await db.savedItems.bulkDelete([id, legacyId])
       setMessage(tr(language, 'Removed from saved items', 'আইটেমটি সংরক্ষণ থেকে মুছে ফেলা হয়েছে'))
     } else {
       await db.savedItems.put({
@@ -106,7 +114,12 @@ export default function SmartNotesPanel({
         type: 'NOTE',
         title: attachment.title || selectedTitle || tr(language, 'Smart Note', 'স্মার্ট নোট'),
         subtitle: [subjectTitle, chapterName].filter(Boolean).join(' • '),
-        contentJson: JSON.stringify(attachment),
+        contentJson: buildNoteContentJson({
+          url: attachment.url,
+          pdfTitle: attachment.title || selectedTitle,
+          chapterName,
+          subjectName: subjectTitle,
+        }),
         timestamp: Date.now(),
       })
       setMessage(tr(language, 'Item saved', 'আইটেমটি সংরক্ষিত হয়েছে'))
@@ -235,22 +248,23 @@ export default function SmartNotesPanel({
           {activeAttachment?.url && (
             <>
               <div className="mt-4 flex flex-wrap gap-3">
-                <a
-                  className="ghost-btn inline-flex items-center gap-2"
-                  href={activeAttachment.url}
-                  rel="noreferrer"
-                  target="_blank"
+                <button
+                  className="primary-btn inline-flex items-center gap-2"
+                  onClick={() => setShowSlideViewer(true)}
+                  type="button"
                 >
-                  <ExternalLink size={17} />
-                  {tr(language, 'Open in new tab', 'নতুন ট্যাবে খুলুন')}
-                </a>
+                  <FileText size={17} />
+                  {tr(language, 'Open PDF', 'PDF খুলুন')}
+                </button>
                 <button
                   className="ghost-btn inline-flex items-center gap-2"
                   onClick={() => void saveAttachment(activeAttachment)}
                   type="button"
                 >
                   {(savedQuery.data ?? []).some(
-                    (item) => item.id === `note_${activeAttachment.id || activeAttachment.url}`,
+                    (item) =>
+                      item.id === noteSaveId(activeAttachment) ||
+                      item.id === `note_${activeAttachment.id || activeAttachment.url}`,
                   ) ? (
                     <BookmarkCheck size={17} />
                   ) : (
@@ -262,14 +276,39 @@ export default function SmartNotesPanel({
               {activeAttachment.description && (
                 <p className="muted mt-3">{activeAttachment.description}</p>
               )}
-              <iframe
-                className="mt-4 h-[72vh] w-full rounded-[1.5rem] border border-slate-500/15 bg-white"
-                src={activeAttachment.url}
-                title={activeAttachment.title || selectedTitle}
-              />
+              <button
+                className="mt-4 grid h-44 w-full place-items-center rounded-[1.5rem] border border-dashed border-sky-500/30 bg-sky-500/5 font-extrabold text-[#0284C7] transition hover:bg-sky-500/10"
+                onClick={() => setShowSlideViewer(true)}
+                type="button"
+              >
+                <span className="flex flex-col items-center gap-2">
+                  <FileText size={34} />
+                  {activeAttachment.title || selectedTitle}
+                  <span className="text-sm">{tr(language, 'Tap to read', 'পড়তে ট্যাপ করুন')}</span>
+                </span>
+              </button>
             </>
           )}
         </div>
+      )}
+      {showSlideViewer && activeAttachment?.url && (
+        <SlideViewerDialog
+          initialIndex={Math.max(
+            attachments.findIndex((attachment) => attachment.url === activeAttachment.url),
+            0,
+          )}
+          items={attachments.flatMap((attachment) =>
+            attachment.url
+              ? [{ url: attachment.url, title: attachment.title || selectedTitle }]
+              : [],
+          )}
+          onClose={() => setShowSlideViewer(false)}
+          onIndexChange={(index) => {
+            const next = attachments.filter((attachment) => attachment.url)[index]
+            if (next) setActiveAttachment(next)
+          }}
+          title={selectedTitle}
+        />
       )}
     </section>
   )

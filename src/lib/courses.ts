@@ -184,6 +184,16 @@ export interface CourseCommerceDetail {
   canStartFreeTrial: boolean
   nextDueDate: string | null
   nextInstallmentAmount: number
+  // CourseCommerceItemState fields used by the enrolled-course due banner and
+  // the payment sheet's subsequent-installment branch (Android parity).
+  activePlanId: string
+  totalInstallments: number
+  completedInstallments: number
+  pendingInstallmentTxId: string
+  pendingInstallmentAmount: number
+  hasPendingInstallmentPayment: boolean
+  lastSenderMobile: string
+  isTrialCurrentlyActive: boolean
 }
 
 export function extractPassingYear(raw?: string | null): string | null {
@@ -343,23 +353,448 @@ export async function fetchAcademicPrograms(input: {
   }
 }
 
-export async function fetchCourseCommerceStatus(input: {
+// ---------------------------------------------------------------------------
+// Cached commerce snapshot fallback — port of CourseCommerceRepository.kt
+// getCachedSnapshot()/saveCachedSnapshot()/clearCache(), the payment-settings
+// 12h cache, the 45s fetch debounce, doesRowBelongToStudent() row filtering
+// and the sanitizeAndAddEnrollmentRow() status reset.
+//
+// Browser-local only (localStorage), keyed to the same account exactly like
+// Android's EncryptedSharedPreferences cache: the snapshot is returned only
+// when the stored cache key `${normPhone}_${userId}` matches the signed-in
+// account, and every unlock check re-applies Android's parse-time rules
+// (hijacked-request reset, trial expiry, installment overdue) at read time,
+// so the cache can never unlock beyond what Android's fallback would.
+// ---------------------------------------------------------------------------
+
+const COMMERCE_SNAPSHOT_KEY = 'maxbird_web_course_commerce_snapshot_json'
+const COMMERCE_SNAPSHOT_UID_KEY = 'maxbird_web_course_commerce_for_uid'
+const PAYMENT_SETTINGS_KEY = 'maxbird_web_course_payment_settings_json'
+const PAYMENT_SETTINGS_AT_KEY = 'maxbird_web_course_payment_settings_fetched_at'
+// Android PAYMENT_SETTINGS_CACHE_TTL_MS (12 hours). The commerce snapshot
+// itself has no TTL in Android; neither does this port.
+const PAYMENT_SETTINGS_CACHE_TTL_MS = 12 * 60 * 60 * 1000
+// Android COMMERCE_DEBOUNCE_MS: 45s session debounce / call coalescing.
+const COMMERCE_DEBOUNCE_MS = 45_000
+
+interface CommerceAccount {
+  normPhone: string
+  userId: string
+  accountKey: string
+  cacheKey: string
+  isLoggedIn: boolean
+}
+
+// Android resolveStudentAccount(): accountKey is the 11-digit phone, or the
+// Shikho userId if the phone is not loaded yet; cacheKey is phone_userId.
+function resolveCommerceAccount(input: {
   phone?: string | null
   userId: string
-}): Promise<CommerceSnapshot> {
+}): CommerceAccount {
   const normPhone = normalizePhone(input.phone)
-  const accountKey = normPhone || input.userId
+  const userId = (input.userId ?? '').trim()
+  return {
+    normPhone,
+    userId,
+    accountKey: normPhone || userId,
+    cacheKey: `${normPhone}_${userId}`,
+    isLoggedIn: Boolean(normPhone || userId),
+  }
+}
+
+let lastCommerceSnapshot: CommerceSnapshot | null = null
+let lastCommerceCacheKey = ''
+let lastCommerceFetchedAtMs = 0
+let inMemoryPaymentSettingsJson: string | null = null
+let inMemoryPaymentSettingsFetchedAtMs = 0
+
+function storageGet(key: string): string | null {
   try {
-    return await shikhoApi.supabaseRpc<CommerceSnapshot>('get_student_course_commerce_status', {
-      p_device_id: getWebDeviceId(),
-      p_shikho_account_key: accountKey,
-      p_shikho_user_id: input.userId || accountKey,
-      p_user_phone: normPhone,
-    })
+    return localStorage.getItem(key)
   } catch {
-    // Android falls back to its cached snapshot when commerce fetch fails.
-    // Web has no cached snapshot yet, so the safe state is no unlocked course.
+    return null
+  }
+}
+
+function storageSet(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    /* browser-local cache only; a failed write just means no fallback */
+  }
+}
+
+function storageRemove(key: string) {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    /* ignore */
+  }
+}
+
+// Android clearCache(): drops the snapshot + its account key and the
+// in-memory debounce state. Payment settings are intentionally kept.
+export function clearCourseCommerceCache() {
+  lastCommerceSnapshot = null
+  lastCommerceCacheKey = ''
+  lastCommerceFetchedAtMs = 0
+  storageRemove(COMMERCE_SNAPSHOT_KEY)
+  storageRemove(COMMERCE_SNAPSHOT_UID_KEY)
+}
+
+function getCachedPaymentSettings(
+  allowExpired = false,
+): Record<string, unknown> | null {
+  try {
+    const nowMs = Date.now()
+    if (
+      inMemoryPaymentSettingsJson?.trim() &&
+      (allowExpired ||
+        (inMemoryPaymentSettingsFetchedAtMs > 0 &&
+          nowMs - inMemoryPaymentSettingsFetchedAtMs <
+            PAYMENT_SETTINGS_CACHE_TTL_MS))
+    ) {
+      return JSON.parse(inMemoryPaymentSettingsJson) as Record<string, unknown>
+    }
+    const savedJson = storageGet(PAYMENT_SETTINGS_KEY)?.trim()
+    const savedAt = Number(storageGet(PAYMENT_SETTINGS_AT_KEY) ?? 0)
+    if (
+      savedJson &&
+      savedJson.startsWith('{') &&
+      (allowExpired ||
+        (savedAt > 0 && nowMs - savedAt < PAYMENT_SETTINGS_CACHE_TTL_MS))
+    ) {
+      inMemoryPaymentSettingsJson = savedJson
+      inMemoryPaymentSettingsFetchedAtMs = savedAt
+      return JSON.parse(savedJson) as Record<string, unknown>
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function saveCachedPaymentSettings(settings: Record<string, unknown>) {
+  try {
+    const serialized = JSON.stringify(settings)
+    const nowMs = Date.now()
+    inMemoryPaymentSettingsJson = serialized
+    inMemoryPaymentSettingsFetchedAtMs = nowMs
+    storageSet(PAYMENT_SETTINGS_KEY, serialized)
+    storageSet(PAYMENT_SETTINGS_AT_KEY, String(nowMs))
+  } catch {
+    /* ignore */
+  }
+}
+
+function saveCachedCommerceSnapshot(snapshot: CommerceSnapshot, cacheKey: string) {
+  try {
+    storageSet(COMMERCE_SNAPSHOT_KEY, JSON.stringify(snapshot))
+    storageSet(COMMERCE_SNAPSHOT_UID_KEY, cacheKey)
+  } catch {
+    /* ignore */
+  }
+}
+
+// Android getCachedSnapshot(): empty unless signed in and the stored cache
+// key matches this exact account (case-insensitive), so one account's
+// snapshot never leaks to another account on the same browser.
+export function getCachedCourseCommerceSnapshot(input: {
+  phone?: string | null
+  userId: string
+}): CommerceSnapshot {
+  try {
+    const account = resolveCommerceAccount(input)
+    if (!account.isLoggedIn) return { enrollments: [], transactions: [] }
+    const cachedUid = storageGet(COMMERCE_SNAPSHOT_UID_KEY) ?? ''
+    if (!cachedUid.trim() || cachedUid.toLowerCase() !== account.cacheKey.toLowerCase()) {
+      return { enrollments: [], transactions: [] }
+    }
+    const raw = storageGet(COMMERCE_SNAPSHOT_KEY)
+    if (!raw) return { enrollments: [], transactions: [] }
+    const parsed = JSON.parse(raw) as CommerceSnapshot
+    if (!parsed || typeof parsed !== 'object') {
+      return { enrollments: [], transactions: [] }
+    }
+    return parsed
+  } catch {
     return { enrollments: [], transactions: [] }
+  }
+}
+
+function rowText(row: Record<string, unknown>, key: string): string {
+  const value = row[key]
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+// Android doesRowBelongToStudent(): strict phone / Shikho userId match,
+// never by device_id alone, so the same account works on any browser and a
+// different account on this browser never inherits courses.
+function doesRowBelongToStudent(
+  row: Record<string, unknown>,
+  account: CommerceAccount,
+): boolean {
+  if (!account.isLoggedIn) return false
+  const rowStudentPhone = normalizePhone(rowText(row, 'student_phone'))
+  const rowUserPhone = normalizePhone(rowText(row, 'user_phone'))
+  const rowAccountKeyRaw = rowText(row, 'shikho_account_key')
+  const rowStudentKeyRaw = rowText(row, 'student_key')
+  const rowUserIdRaw = rowText(row, 'shikho_user_id')
+  const rowDeviceIdRaw = rowText(row, 'device_id')
+
+  if (account.normPhone) {
+    const phones = [
+      rowStudentPhone,
+      rowUserPhone,
+      normalizePhone(rowAccountKeyRaw),
+      normalizePhone(rowStudentKeyRaw),
+      normalizePhone(rowUserIdRaw),
+      normalizePhone(rowDeviceIdRaw),
+    ]
+    if (phones.includes(account.normPhone)) return true
+  }
+
+  if (account.userId && account.userId.toLowerCase() !== 'guest') {
+    const rowHasDifferentPhone =
+      (Boolean(rowStudentPhone) &&
+        Boolean(account.normPhone) &&
+        rowStudentPhone !== account.normPhone) ||
+      (Boolean(rowUserPhone) &&
+        Boolean(account.normPhone) &&
+        rowUserPhone !== account.normPhone)
+    if (!rowHasDifferentPhone) {
+      const userId = account.userId.toLowerCase()
+      if (
+        rowUserIdRaw.toLowerCase() === userId ||
+        rowAccountKeyRaw.toLowerCase() === userId ||
+        rowStudentKeyRaw.toLowerCase() === userId
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+function cleanIso(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const clean = value.trim()
+  return clean && clean.toLowerCase() !== 'null' ? clean : null
+}
+
+// Android's hijacked/stale-request reset, shared by sanitizeAndAddEnrollmentRow
+// (fetch time) and parseEnrollmentItem (cache read time): an unpaid row whose
+// requested_at is newer than the last admin stamp, or an ACTIVE/APPROVED row
+// with no admin approval/unlock stamp and no live trial, is only REQUESTED.
+function needsStatusResetToRequested(
+  enrollment: CommerceEnrollment,
+  nowMs: number,
+): boolean {
+  const status = (enrollment.status || enrollment.access_status || '')
+    .trim()
+    .toUpperCase()
+  if (
+    !['ACTIVE', 'TRIAL_ACTIVE', 'APPROVED_TO_BUY', 'APPROVED_UNPAID'].includes(status)
+  ) {
+    return false
+  }
+  const paidAmount = commerceNumber(enrollment.paid_amount)
+  if (paidAmount > 0) return false
+  const requestedMs = parseTime(cleanIso(enrollment.requested_at))
+  const approvedMs = parseTime(cleanIso(enrollment.approved_at))
+  const unlockedMs = parseTime(cleanIso(enrollment.unlocked_at))
+  const trialStartedMs = parseTime(cleanIso(enrollment.trial_started_at))
+  const trialEndsMs = parseTime(
+    cleanIso(enrollment.trial_ends_at) || cleanIso(enrollment.trial_expires_at),
+  )
+  const latestAdminMs = Math.max(approvedMs ?? 0, unlockedMs ?? 0, trialStartedMs ?? 0)
+  return (
+    (requestedMs !== null &&
+      latestAdminMs > 0 &&
+      requestedMs > latestAdminMs + 2000) ||
+    (unlockedMs === null &&
+      approvedMs === null &&
+      (trialEndsMs === null || nowMs >= trialEndsMs))
+  )
+}
+
+// Android markOptimisticCourseRequested(): after a successful access request
+// the cached row becomes REQUESTED (paid/trial/approval stamps cleared) so
+// the UI reflects the request before the forced refresh lands.
+function markOptimisticCourseRequested(
+  account: CommerceAccount,
+  programId: string,
+  programTitle: string,
+) {
+  try {
+    if (!account.isLoggedIn) return
+    const cachedUid = storageGet(COMMERCE_SNAPSHOT_UID_KEY) ?? ''
+    const raw =
+      cachedUid === account.cacheKey ? storageGet(COMMERCE_SNAPSHOT_KEY) : null
+    const root: CommerceSnapshot =
+      raw?.trim().startsWith('{') ? (JSON.parse(raw) as CommerceSnapshot) : {}
+    const enrollments = [...(root.enrollments ?? [])]
+    const index = enrollments.findIndex((item) => item.program_id === programId)
+    if (index >= 0) {
+      const updated: CommerceEnrollment = {
+        ...enrollments[index],
+        status: 'REQUESTED',
+        access_status: 'REQUESTED',
+        paid_amount: 0,
+        trial_enabled: false,
+      }
+      delete updated.trial_ends_at
+      delete updated.trial_expires_at
+      delete updated.approved_at
+      delete updated.unlocked_at
+      enrollments[index] = updated
+    } else {
+      enrollments.push({
+        program_id: programId,
+        program_title: programTitle,
+        student_phone: account.normPhone,
+        user_phone: account.normPhone,
+        shikho_account_key: account.accountKey,
+        shikho_user_id: account.userId || account.accountKey,
+        status: 'REQUESTED',
+      })
+    }
+    saveCachedCommerceSnapshot({ ...root, enrollments }, account.cacheKey)
+  } catch {
+    /* ignore */
+  }
+}
+
+// Android getOrFetchPaymentSettings(): 12h cache first; on a failed REST
+// fetch the expired cache is still allowed (settings only, never unlocks).
+async function getOrFetchPaymentSettings(): Promise<Record<
+  string,
+  unknown
+> | null> {
+  const cached = getCachedPaymentSettings(false)
+  if (cached) return cached
+  try {
+    const rows = await shikhoApi.supabaseTable<Array<Record<string, unknown>>>(
+      'course_payment_settings',
+      '?select=*&limit=1',
+    )
+    if (Array.isArray(rows) && rows.length > 0 && rows[0]) {
+      saveCachedPaymentSettings(rows[0])
+      return rows[0]
+    }
+  } catch {
+    /* fall through to the expired-cache fallback below */
+  }
+  return getCachedPaymentSettings(true)
+}
+
+export async function fetchCourseCommerceStatus(
+  input: {
+    phone?: string | null
+    userId: string
+  },
+  options?: { forceRefresh?: boolean },
+): Promise<CommerceSnapshot> {
+  const account = resolveCommerceAccount(input)
+  if (!account.isLoggedIn) return { enrollments: [], transactions: [] }
+
+  const nowMs = Date.now()
+  if (
+    !options?.forceRefresh &&
+    lastCommerceSnapshot &&
+    lastCommerceCacheKey === account.cacheKey &&
+    nowMs - lastCommerceFetchedAtMs < COMMERCE_DEBOUNCE_MS
+  ) {
+    return lastCommerceSnapshot
+  }
+
+  try {
+    // Pre-populate payment_settings from the 12h cache (0 network calls);
+    // the RPC response overwrites it when it carries fresh settings.
+    const root: CommerceSnapshot = {}
+    const cachedSettings = getCachedPaymentSettings(false)
+    if (cachedSettings) root.payment_settings = cachedSettings
+
+    const rpc = await shikhoApi.supabaseRpc<CommerceSnapshot>(
+      'get_student_course_commerce_status',
+      {
+        p_device_id: getWebDeviceId(),
+        p_shikho_account_key: account.accountKey,
+        p_shikho_user_id: account.userId || account.accountKey,
+        p_user_phone: account.normPhone,
+      },
+    )
+    if (!rpc || typeof rpc !== 'object') {
+      throw new Error('Commerce status unavailable')
+    }
+
+    if (rpc.payment_settings && typeof rpc.payment_settings === 'object') {
+      root.payment_settings = rpc.payment_settings
+      saveCachedPaymentSettings(rpc.payment_settings)
+    }
+    if (Array.isArray(rpc.payment_methods)) {
+      root.payment_methods = rpc.payment_methods
+    }
+
+    // Android sanitizeAndAddEnrollmentRow(): keep only this student's rows,
+    // dedupe by row id, and reset hijacked/stale rows to REQUESTED before
+    // they are shown or cached.
+    const matchedEnrollments: CommerceEnrollment[] = []
+    const seenEnrollmentIds = new Set<string>()
+    for (const item of rpc.enrollments ?? []) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      if (!doesRowBelongToStudent(row, account)) continue
+      const rowId = rowText(row, 'id')
+      if (rowId) {
+        if (seenEnrollmentIds.has(rowId)) continue
+        seenEnrollmentIds.add(rowId)
+      }
+      const enrollment = { ...(item as CommerceEnrollment) }
+      if (needsStatusResetToRequested(enrollment, Date.now())) {
+        enrollment.status = 'REQUESTED'
+        enrollment.access_status = 'REQUESTED'
+      }
+      matchedEnrollments.push(enrollment)
+    }
+
+    const matchedTransactions: Array<Record<string, unknown>> = []
+    const seenTxIds = new Set<string>()
+    for (const tx of rpc.transactions ?? []) {
+      if (!tx || typeof tx !== 'object') continue
+      const row = tx as Record<string, unknown>
+      const enrollmentId = rowText(row, 'enrollment_id')
+      if (
+        doesRowBelongToStudent(row, account) ||
+        (enrollmentId && seenEnrollmentIds.has(enrollmentId))
+      ) {
+        const txId = rowText(row, 'id')
+        if (!txId || !seenTxIds.has(txId)) {
+          if (txId) seenTxIds.add(txId)
+          matchedTransactions.push(row)
+        }
+      }
+    }
+
+    // Only query course_payment_settings if neither the 12h cache nor the
+    // RPC provided it (Android getOrFetchPaymentSettings call site).
+    if (!root.payment_settings) {
+      const liveSettings = await getOrFetchPaymentSettings()
+      if (liveSettings) root.payment_settings = liveSettings
+    }
+
+    root.enrollments = matchedEnrollments
+    root.transactions = matchedTransactions
+    saveCachedCommerceSnapshot(root, account.cacheKey)
+    lastCommerceSnapshot = root
+    lastCommerceCacheKey = account.cacheKey
+    lastCommerceFetchedAtMs = Date.now()
+    return root
+  } catch {
+    // Android fetchCourseCommerceStatus(): any failure (RPC error, missing
+    // server config, exception) falls back to the cached snapshot for this
+    // exact account — never to an unlocked default.
+    return getCachedCourseCommerceSnapshot(input)
   }
 }
 
@@ -369,22 +804,250 @@ function parseTime(value?: string | null): number | null {
   return Number.isNaN(parsed) ? null : parsed
 }
 
+function enrollmentProgramId(enrollment: CommerceEnrollment): string {
+  return commerceText(enrollment.program_id) || commerceText(enrollment.course_id)
+}
+
+function enrollmentProgramTitle(enrollment: CommerceEnrollment): string {
+  return (
+    commerceText(enrollment.program_title) || commerceText(enrollment.course_title)
+  )
+}
+
+// Android parseEnrollmentItem() mappedState, including the hijacked-request
+// reset, trial-expiry and installment-overdue downgrades. Applied on every
+// read, so a cached snapshot ages exactly like Android's.
+function mappedCourseAccessState(
+  enrollment: CommerceEnrollment,
+  nowMs: number,
+): CourseAccessState {
+  const rawStatus = (
+    commerceText(enrollment.status) ||
+    commerceText(enrollment.access_status) ||
+    'REQUESTED'
+  ).toUpperCase()
+  const effectiveRawStatus = needsStatusResetToRequested(enrollment, nowMs)
+    ? 'REQUESTED'
+    : rawStatus
+  const paidAmount = commerceNumber(enrollment.paid_amount)
+  const totalPrice = commerceNumber(
+    enrollment.total_price,
+    commerceNumber(enrollment.total_fee),
+  )
+  const dueAmount = commerceNumber(
+    enrollment.due_amount,
+    Math.max(0, totalPrice - paidAmount),
+  )
+  const nextDueMs = parseTime(
+    cleanIso(enrollment.next_due_date) ||
+      cleanIso(enrollment.next_installment_due_at),
+  )
+  const trialEndsMs = parseTime(
+    cleanIso(enrollment.trial_ends_at) || cleanIso(enrollment.trial_expires_at),
+  )
+
+  switch (effectiveRawStatus) {
+    case 'REQUESTED':
+    case 'ACCESS_REQUESTED':
+    case 'PENDING_APPROVAL':
+      return 'ACCESS_REQUESTED'
+    case 'APPROVED_TO_BUY':
+    case 'APPROVED_UNPAID':
+    case 'TRIAL_EXPIRED':
+      return 'APPROVED_TO_BUY'
+    case 'TRIAL_ACTIVE':
+      return trialEndsMs !== null && nowMs < trialEndsMs
+        ? 'ACTIVE'
+        : 'APPROVED_TO_BUY'
+    case 'PAYMENT_PENDING':
+    case 'PENDING_VERIFICATION':
+      return 'PAYMENT_PENDING'
+    case 'PAYMENT_REJECTED':
+    case 'REJECTED':
+      return 'PAYMENT_REJECTED'
+    case 'ACTIVE':
+    case 'INSTALLMENT_ACTIVE':
+    case 'PARTIAL_PAID':
+      if (paidAmount <= 0 && trialEndsMs !== null && nowMs >= trialEndsMs) {
+        return 'APPROVED_TO_BUY'
+      }
+      if (
+        paidAmount > 0 &&
+        dueAmount > 0 &&
+        nextDueMs !== null &&
+        nowMs > nextDueMs
+      ) {
+        return 'INSTALLMENT_OVERDUE'
+      }
+      return 'ACTIVE'
+    case 'OVERDUE':
+    case 'INSTALLMENT_OVERDUE':
+      return 'INSTALLMENT_OVERDUE'
+    case 'REVOKED':
+    case 'BLOCKED':
+    case 'LOCKED_BLURRED':
+      return 'LOCKED_BLURRED'
+    default:
+      return 'LOCKED_BLURRED'
+  }
+}
+
+function trialEnabledFor(
+  enrollment: CommerceEnrollment,
+  nowMs: number,
+): boolean {
+  const rawStatus = (
+    commerceText(enrollment.status) || commerceText(enrollment.access_status)
+  ).toUpperCase()
+  const trialEndsMs = parseTime(
+    cleanIso(enrollment.trial_ends_at) || cleanIso(enrollment.trial_expires_at),
+  )
+  return (
+    enrollment.trial_enabled === true ||
+    rawStatus === 'TRIAL_ACTIVE' ||
+    (trialEndsMs !== null && nowMs < trialEndsMs) ||
+    commerceNumber(enrollment.trial_days, commerceNumber(enrollment.trial_days_granted)) > 0 ||
+    commerceNumber(enrollment.trial_hours) > 0
+  )
+}
+
+function isTrialCurrentlyActiveFor(
+  enrollment: CommerceEnrollment,
+  nowMs: number,
+): boolean {
+  const trialEndsMs = parseTime(
+    cleanIso(enrollment.trial_ends_at) || cleanIso(enrollment.trial_expires_at),
+  )
+  return (
+    trialEnabledFor(enrollment, nowMs) &&
+    mappedCourseAccessState(enrollment, nowMs) === 'ACTIVE' &&
+    commerceNumber(enrollment.paid_amount) <= 0 &&
+    trialEndsMs !== null &&
+    nowMs < trialEndsMs
+  )
+}
+
+function isTrialExpiredFor(
+  enrollment: CommerceEnrollment,
+  nowMs: number,
+): boolean {
+  const trialEndsMs = parseTime(
+    cleanIso(enrollment.trial_ends_at) || cleanIso(enrollment.trial_expires_at),
+  )
+  const isTrialUsed =
+    enrollment.is_trial_used === true ||
+    enrollment.trial_used === true ||
+    Boolean(cleanIso(enrollment.trial_started_at)) ||
+    (commerceText(enrollment.status) || commerceText(enrollment.access_status))
+      .toUpperCase() === 'TRIAL_EXPIRED' ||
+    (trialEndsMs !== null && nowMs >= trialEndsMs)
+  return (
+    commerceNumber(enrollment.paid_amount) <= 0 &&
+    ((trialEndsMs !== null && nowMs >= trialEndsMs) ||
+      (isTrialUsed &&
+        !isTrialCurrentlyActiveFor(enrollment, nowMs) &&
+        trialEndsMs !== null))
+  )
+}
+
+function isOverdueNowFor(enrollment: CommerceEnrollment, nowMs: number): boolean {
+  const mapped = mappedCourseAccessState(enrollment, nowMs)
+  if (mapped === 'INSTALLMENT_OVERDUE') return true
+  const paidAmount = commerceNumber(enrollment.paid_amount)
+  const totalPrice = commerceNumber(
+    enrollment.total_price,
+    commerceNumber(enrollment.total_fee),
+  )
+  const dueAmount = commerceNumber(
+    enrollment.due_amount,
+    Math.max(0, totalPrice - paidAmount),
+  )
+  const nextDueMs = parseTime(
+    cleanIso(enrollment.next_due_date) ||
+      cleanIso(enrollment.next_installment_due_at),
+  )
+  return (
+    mapped === 'ACTIVE' &&
+    paidAmount > 0 &&
+    dueAmount > 0 &&
+    nextDueMs !== null &&
+    nowMs > nextDueMs
+  )
+}
+
+// Android CourseCommerceItemState.effectiveState.
+function effectiveCourseAccessState(
+  enrollment: CommerceEnrollment,
+  nowMs: number,
+): CourseAccessState {
+  if (isOverdueNowFor(enrollment, nowMs)) return 'INSTALLMENT_OVERDUE'
+  if (isTrialCurrentlyActiveFor(enrollment, nowMs)) return 'ACTIVE'
+  const mapped = mappedCourseAccessState(enrollment, nowMs)
+  if (
+    mapped === 'ACTIVE' &&
+    commerceNumber(enrollment.paid_amount) <= 0 &&
+    isTrialExpiredFor(enrollment, nowMs)
+  ) {
+    return 'APPROVED_TO_BUY'
+  }
+  return mapped
+}
+
+// Android statePriority(): when several rows exist for one program, the
+// highest-priority effective state wins (parseSnapshotJson map building).
+function statePriority(state: CourseAccessState): number {
+  switch (state) {
+    case 'ACTIVE':
+      return 7
+    case 'PAYMENT_PENDING':
+      return 6
+    case 'INSTALLMENT_OVERDUE':
+      return 5
+    case 'APPROVED_TO_BUY':
+      return 4
+    case 'PAYMENT_REJECTED':
+      return 3
+    case 'ACCESS_REQUESTED':
+      return 2
+    case 'LOCKED_BLURRED':
+      return 1
+  }
+}
+
 export function commerceEnrollmentFor(
   snapshot: CommerceSnapshot | undefined,
   programId: string,
   titleBn?: string | null,
 ): CommerceEnrollment | undefined {
-  const enrollments = snapshot?.enrollments ?? []
+  const enrollments = (snapshot?.enrollments ?? []).filter(
+    (item) => item && enrollmentProgramId(item),
+  )
+  const nowMs = Date.now()
+  const pickBest = (rows: CommerceEnrollment[]) =>
+    rows.reduce<CommerceEnrollment | undefined>((best, row) => {
+      if (!best) return row
+      return statePriority(effectiveCourseAccessState(row, nowMs)) >=
+        statePriority(effectiveCourseAccessState(best, nowMs))
+        ? row
+        : best
+    }, undefined)
   return (
-    enrollments.find((item) => item.program_id === programId) ??
-    enrollments.find(
-      (item) =>
-        Boolean(titleBn?.trim()) &&
-        item.program_title?.trim().toLowerCase() === titleBn?.trim().toLowerCase(),
+    pickBest(enrollments.filter((item) => enrollmentProgramId(item) === programId)) ??
+    pickBest(
+      enrollments.filter(
+        (item) =>
+          Boolean(titleBn?.trim()) &&
+          enrollmentProgramTitle(item).toLowerCase() ===
+            titleBn?.trim().toLowerCase(),
+      ),
     )
   )
 }
 
+// Android CourseCommerceSnapshot.isCourseActivelyUnlocked() +
+// CourseCommerceItemState.isCurrentlyUnlockedForStudy: unlocked only for an
+// ACTIVE (non-overdue, trial-not-expired) enrollment. An overdue installment
+// locks immediately, including when the row came from the cached snapshot.
 export function isCourseActivelyUnlocked(
   snapshot: CommerceSnapshot | undefined,
   programId: string,
@@ -392,30 +1055,35 @@ export function isCourseActivelyUnlocked(
 ): boolean {
   const enrollment = commerceEnrollmentFor(snapshot, programId, titleBn)
   if (!enrollment) return false
-
-  const status = (enrollment.status || enrollment.access_status || '').trim().toUpperCase()
-  const paidAmount = Number(enrollment.paid_amount ?? 0)
-  const dueAmount = Number(enrollment.due_amount ?? 0)
-  const nextDueMillis = parseTime(enrollment.next_due_date)
-  const trialEndsMillis = parseTime(enrollment.trial_ends_at || enrollment.trial_expires_at)
-  const now = Date.now()
-
-  const trialCurrentlyActive =
-    enrollment.trial_enabled === true &&
-    status === 'ACTIVE' &&
-    paidAmount <= 0 &&
-    trialEndsMillis !== null &&
-    now < trialEndsMillis
-
-  if (trialCurrentlyActive) return true
-  if (status !== 'ACTIVE' && status !== 'TRIAL_ACTIVE' && status !== 'INSTALLMENT_ACTIVE') {
+  const nowMs = Date.now()
+  if (isOverdueNowFor(enrollment, nowMs)) return false
+  if (isTrialCurrentlyActiveFor(enrollment, nowMs)) return true
+  if (mappedCourseAccessState(enrollment, nowMs) !== 'ACTIVE') return false
+  if (
+    commerceNumber(enrollment.paid_amount) <= 0 &&
+    isTrialExpiredFor(enrollment, nowMs)
+  ) {
     return false
   }
-  if (paidAmount <= 0 && trialEndsMillis !== null && now >= trialEndsMillis) return false
-  if (dueAmount > 0 && nextDueMillis !== null && now > nextDueMillis) return false
+  const paidAmount = commerceNumber(enrollment.paid_amount)
+  const totalPrice = commerceNumber(
+    enrollment.total_price,
+    commerceNumber(enrollment.total_fee),
+  )
+  const dueAmount = commerceNumber(
+    enrollment.due_amount,
+    Math.max(0, totalPrice - paidAmount),
+  )
+  const nextDueMs = parseTime(
+    cleanIso(enrollment.next_due_date) ||
+      cleanIso(enrollment.next_installment_due_at),
+  )
+  if (dueAmount > 0 && nextDueMs !== null && nowMs > nextDueMs) return false
   return true
 }
 
+// Android CourseCommerceSnapshot.resolveCourseItemState(): the enrollment's
+// effective state, or LOCKED_BLURRED when there is no enrollment row.
 export function resolveCourseAccessState(
   snapshot: CommerceSnapshot | undefined,
   programId: string,
@@ -423,28 +1091,44 @@ export function resolveCourseAccessState(
 ): CourseAccessState {
   const enrollment = commerceEnrollmentFor(snapshot, programId, titleBn)
   if (!enrollment) return 'LOCKED_BLURRED'
-  if (isCourseActivelyUnlocked(snapshot, programId, titleBn)) return 'ACTIVE'
+  return effectiveCourseAccessState(enrollment, Date.now())
+}
 
-  const status = (enrollment.status || enrollment.access_status || '').trim().toUpperCase()
-  switch (status) {
-    case 'REQUESTED':
-    case 'ACCESS_REQUESTED':
-      return 'ACCESS_REQUESTED'
-    case 'APPROVED_TO_BUY':
-    case 'APPROVED_UNPAID':
-      return 'APPROVED_TO_BUY'
-    case 'PAYMENT_PENDING':
-    case 'PENDING':
-      return 'PAYMENT_PENDING'
-    case 'PAYMENT_REJECTED':
-    case 'REJECTED':
-      return 'PAYMENT_REJECTED'
-    case 'INSTALLMENT_OVERDUE':
-    case 'OVERDUE':
-      return 'INSTALLMENT_OVERDUE'
-    default:
-      return 'LOCKED_BLURRED'
+// CourseEnrollmentDetailsScreen.kt: exact GetEnrolledAcademicProgram query
+// and variables (batch_id / className / normalized group / vendor).
+export async function fetchEnrolledProgramsForEnrollmentDetails(input: {
+  batchId?: string | null
+  className?: string | null
+  group?: string | null
+  vendor?: string
+}): Promise<EnrolledProgram[]> {
+  const className = input.className?.trim() || null
+  const response = await shikhoApi.graphql<AcademicProgramData>(
+    'GetEnrolledAcademicProgram',
+    `query GetEnrolledAcademicProgram($batch_id: String, $className: AcademicProgramClassEnum, $group: StudyGroupTypeEnum, $vendor: VendorEnum) {
+      listAcademicProgramByEnrollment(batch_id: $batch_id, class: $className, group: $group, vendor: $vendor) {
+        enrolled_programs {
+          id
+          title_bn
+          banner_url
+          enrollment_details {
+            expiry_date
+            type
+          }
+        }
+      }
+    }`,
+    {
+      batch_id: input.batchId?.trim() || null,
+      className,
+      group: normalizeStudyGroupEnum(className, input.group),
+      vendor: input.vendor ?? 'BD',
+    },
+  )
+  if (response.errors?.length) {
+    throw new Error(response.errors.map((error) => error.message).filter(Boolean).join(', '))
   }
+  return response.data?.listAcademicProgramByEnrollment?.enrolled_programs ?? []
 }
 
 export async function fetchProgramPhases(programId: string): Promise<PhaseItem[]> {
@@ -884,6 +1568,24 @@ export function courseCommerceDetail(
   )
   const remainingInstallments = Math.max(1, totalInstallments - completedInstallments)
   const nextInstallmentAmountRaw = commerceNumber(enrollment?.next_installment_amount)
+  // Android parseSnapshotJson(): a PENDING transaction fills the pending
+  // installment fields when the enrollment row itself does not carry them.
+  const pendingTx = (snapshot?.transactions ?? []).find((tx) => {
+    if (!tx || typeof tx !== 'object') return false
+    const row = tx as Record<string, unknown>
+    if (rowText(row, 'status').toUpperCase() !== 'PENDING') return false
+    const enrollmentId = commerceText(enrollment?.id)
+    return (
+      (enrollmentId && rowText(row, 'enrollment_id') === enrollmentId) ||
+      rowText(row, 'program_id') === programId
+    )
+  }) as Record<string, unknown> | undefined
+  const pendingInstallmentTxId =
+    commerceText(enrollment?.pending_installment_tx_id) ||
+    (pendingTx ? rowText(pendingTx, 'transaction_id') : '')
+  const pendingInstallmentAmount =
+    commerceNumber(enrollment?.pending_installment_amount) ||
+    (pendingTx ? commerceNumber(pendingTx.amount) : 0)
   return {
     enrollment,
     state: resolveCourseAccessState(snapshot, programId, titleBn),
@@ -922,7 +1624,159 @@ export function courseCommerceDetail(
         : dueAmount > 0
           ? Math.round(dueAmount / remainingInstallments)
           : 0,
+    activePlanId:
+      commerceText(enrollment?.active_plan_id) ||
+      commerceText(enrollment?.selected_plan_id),
+    totalInstallments,
+    completedInstallments,
+    pendingInstallmentTxId,
+    pendingInstallmentAmount,
+    hasPendingInstallmentPayment:
+      Boolean(pendingInstallmentTxId) && pendingInstallmentAmount > 0,
+    lastSenderMobile: commerceText(enrollment?.last_sender_mobile),
+    isTrialCurrentlyActive: trialCurrentlyActive,
   }
+}
+
+// ---------------------------------------------------------------------------
+// Localized commerce text — ports of CourseCommerceItemState.formatTakaBn(),
+// getFormattedNextDueDateBn(), getRemainingDaysTextBn(),
+// getRemainingTrialTimeTextBn() and CourseEnrollmentDetailsScreen's
+// formatToLocalizedDate(). Digits follow AppLanguage.formatLocalizedDigits:
+// Bengali digits in Bangla mode, ASCII digits in English mode.
+// ---------------------------------------------------------------------------
+
+export function toLocalizedDigits(
+  input: string | number,
+  language: 'bn' | 'en',
+): string {
+  const text = String(input)
+  if (language === 'bn') {
+    return text.replace(/[0-9]/g, (digit) => '০১২৩৪৫৬৭৮৯'[Number(digit)])
+  }
+  return text.replace(/[০-৯]/g, (digit) =>
+    String('০১২৩৪৫৬৭৮৯'.indexOf(digit)),
+  )
+}
+
+export function formatTakaBn(amount: number, language: 'bn' | 'en'): string {
+  const rounded = Math.round(amount)
+  return `৳${toLocalizedDigits(rounded, language)}`
+}
+
+// CourseEnrollmentDetailsScreen.formatToLocalizedDate()
+export function formatEnrollmentExpiryDate(
+  dateString: string | null | undefined,
+  language: 'bn' | 'en',
+): string {
+  const fallback = language === 'bn' ? 'সক্রিয়' : 'Active'
+  if (!dateString?.trim()) return fallback
+  try {
+    const parts = dateString.split('T')[0].split('-')
+    if (parts.length !== 3) return fallback
+    const monthInt = Number.parseInt(parts[1], 10) || 12
+    const monthsBn = [
+      'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
+      'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর',
+    ]
+    const monthsEn = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ]
+    const monthName =
+      language === 'bn'
+        ? (monthsBn[monthInt - 1] ?? 'ডিসেম্বর')
+        : (monthsEn[monthInt - 1] ?? 'Dec')
+    const day = Number.parseInt(parts[2], 10)
+    const dayFormatted = toLocalizedDigits(
+      Number.isNaN(day) ? parts[2] : day,
+      language,
+    )
+    return `${dayFormatted} ${monthName}, ${toLocalizedDigits(parts[0], language)}`
+  } catch {
+    return fallback
+  }
+}
+
+// CourseCommerceItemState.getFormattedNextDueDateBn()
+export function formatNextDueDate(
+  iso: string | null | undefined,
+  language: 'bn' | 'en',
+): string {
+  if (!iso) return ''
+  try {
+    const parts = iso.split('T')[0].split('-')
+    if (parts.length !== 3) return iso
+    const months =
+      language === 'bn'
+        ? ['জানু', 'ফেব্রু', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টে', 'অক্টো', 'নভে', 'ডিসে']
+        : ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    const month = Math.min(12, Math.max(1, Number.parseInt(parts[1], 10) || 1))
+    const day = parts[2].replace(/^0+/, '') || '0'
+    return `${toLocalizedDigits(day, language)} ${months[month - 1]}, ${toLocalizedDigits(parts[0], language)}`
+  } catch {
+    return iso
+  }
+}
+
+// CourseCommerceItemState.getRemainingDaysTextBn()
+export function remainingDueTimeText(
+  nextDueDate: string | null | undefined,
+  language: 'bn' | 'en',
+): string {
+  const dueMs = parseTime(nextDueDate)
+  if (dueMs === null) return ''
+  const diff = dueMs - Date.now()
+  if (diff <= 0) return language === 'bn' ? 'মেয়াদ শেষ!' : 'Overdue'
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24))
+  const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60))
+  if (days > 0) {
+    return language === 'bn'
+      ? `${toLocalizedDigits(days, language)} দিন ${toLocalizedDigits(hours, language)} ঘণ্টা বাকি`
+      : `${days}d ${hours}h left`
+  }
+  const h = Math.max(1, hours)
+  return language === 'bn'
+    ? `${toLocalizedDigits(h, language)} ঘণ্টা বাকি`
+    : `${h}h left`
+}
+
+// CourseCommerceItemState.getRemainingTrialTimeTextBn()
+export function remainingTrialTimeText(
+  trialEndsAt: string | null | undefined,
+  language: 'bn' | 'en',
+): string {
+  const endMs = parseTime(trialEndsAt)
+  if (endMs === null) return ''
+  const diff = endMs - Date.now()
+  if (diff <= 0) return language === 'bn' ? 'ট্রায়ালের মেয়াদ শেষ!' : 'Trial expired'
+  const totalMinutes = Math.max(1, Math.floor(diff / (1000 * 60)))
+  const days = Math.floor(totalMinutes / (60 * 24))
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+  const mins = totalMinutes % 60
+  if (days > 0 && hours > 0) {
+    return language === 'bn'
+      ? `${toLocalizedDigits(days, language)} দিন ${toLocalizedDigits(hours, language)} ঘণ্টা বাকি`
+      : `${days}d ${hours}h left`
+  }
+  if (days > 0) {
+    return language === 'bn'
+      ? `${toLocalizedDigits(days, language)} দিন বাকি`
+      : `${days}d left`
+  }
+  if (hours > 0 && mins > 0) {
+    return language === 'bn'
+      ? `${toLocalizedDigits(hours, language)} ঘণ্টা ${toLocalizedDigits(mins, language)} মিনিট বাকি`
+      : `${hours}h ${mins}m left`
+  }
+  if (hours > 0) {
+    return language === 'bn'
+      ? `${toLocalizedDigits(hours, language)} ঘণ্টা বাকি`
+      : `${hours}h left`
+  }
+  return language === 'bn'
+    ? `${toLocalizedDigits(mins, language)} মিনিট বাকি`
+    : `${mins}m left`
 }
 
 interface CommerceActionResponse {
@@ -957,6 +1811,14 @@ export async function requestCoursePurchaseAccess(input: {
   )
   const explicitFailure = 'success' in response && response.success !== true
   if (!explicitFailure && (response.success === true || Boolean(response.status?.trim()))) {
+    // Android: markOptimisticCourseRequested() then a forced commerce
+    // refresh, so the cached snapshot matches the new REQUESTED state.
+    markOptimisticCourseRequested(
+      resolveCommerceAccount(input),
+      input.programId,
+      input.programTitle,
+    )
+    await fetchCourseCommerceStatus(input, { forceRefresh: true })
     return (
       response.message ||
       'অ্যাডমিনের কাছে এক্সেস রিকোয়েস্ট পাঠানো হয়েছে! অনুমোদন হলে এখানে দেখতে পাবেন।'
@@ -1009,6 +1871,9 @@ export async function submitCoursePaymentTransaction(input: {
     },
   )
   if (response.success === true) {
+    // Android submitCoursePaymentTransaction(): forced commerce refresh
+    // after success so pending/paid state and the cache are current.
+    await fetchCourseCommerceStatus(input, { forceRefresh: true })
     return (
       response.message ||
       'পেমেন্ট তথ্য সফলভাবে জমা হয়েছে! অ্যাডমিন যাচাই করলেই কোর্স আনলক হয়ে যাবে।'
@@ -1033,6 +1898,8 @@ export async function startCourseFreeTrial(input: {
     },
   )
   if (response.success === true) {
+    // Android startCourseFreeTrial(): forced commerce refresh after success.
+    await fetchCourseCommerceStatus(input, { forceRefresh: true })
     return response.message || 'অভিনন্দন! আপনার ফ্রি ট্রায়াল চালু হয়েছে। এখন ক্লাসগুলো ফ্রিতে দেখতে পারবেন।'
   }
   throw new Error(response.message || 'ফ্রি ট্রায়াল চালু করতে সমস্যা হয়েছে। পরে আবার চেষ্টা করুন।')

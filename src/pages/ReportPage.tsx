@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import {
   BarChart3,
@@ -29,7 +29,11 @@ import {
   fetchLeaderboard,
   fetchPerformanceTrend,
   fetchQuarterlyReport,
+  prefetchLeaderboard,
+  searchLeaderboard,
+  type LeaderboardUserItem,
 } from '../lib/report'
+import StudentProfileDialog from '../components/StudentProfileDialog'
 import { tr, usePreferences } from '../lib/preferences'
 import type { CourseProfile } from './CoursesPage'
 
@@ -50,9 +54,12 @@ function percent(value?: number | null): string {
 export default function ReportPage({
   profile,
   userId,
+  canViewProfiles = false,
 }: {
   profile?: CourseProfile
   userId: string
+  /** Server-verified can_view_profiles only (access.ts). Gates profile view. */
+  canViewProfiles?: boolean
 }) {
   const { language } = usePreferences()
   const [selectedProgramId, setSelectedProgramId] = useState('')
@@ -60,6 +67,10 @@ export default function ReportPage({
   const [selectedSubjectId, setSelectedSubjectId] = useState('ALL')
   const [metric, setMetric] = useState('class_completion')
   const [search, setSearch] = useState('')
+  const [searchResults, setSearchResults] = useState<LeaderboardUserItem[] | null>(null)
+  const [isSearching, setIsSearching] = useState(false)
+  const [cachedStudentCount, setCachedStudentCount] = useState(0)
+  const [selectedStudent, setSelectedStudent] = useState<LeaderboardUserItem | null>(null)
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
 
@@ -138,24 +149,55 @@ export default function ReportPage({
   const leaderboardItems = leaderboardQuery.data?.pages.flatMap((page) => page.data ?? []) ?? []
   const userRank = leaderboardQuery.data?.pages[0]?.user_rank
   const userMarks = leaderboardQuery.data?.pages[0]?.user_marks
-  const filteredLeaderboard = useMemo(() => {
-    const query = search.trim().toLowerCase()
-    if (!query) return leaderboardItems
-    return leaderboardItems.filter((item) =>
-      [
-        effectiveLeaderboardName(item),
-        effectiveLeaderboardCollege(item),
-        item.district,
-        item.division,
-        item.roll,
-        item.roll_no,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase()
-        .includes(query),
-    )
-  }, [leaderboardItems, search])
+  // Deep prefetch into Dexie for search (Android backgroundPrefetchLeaderboard),
+  // once the first leaderboard page has loaded.
+  const leaderboardLoaded = (leaderboardQuery.data?.pages[0]?.data?.length ?? 0) > 0
+  useEffect(() => {
+    if (!leaderboardLoaded || !selectedProgram?.id || !effectivePhaseId) return
+    let stopped = false
+    void prefetchLeaderboard({
+      programId: selectedProgram.id,
+      phaseId: effectivePhaseId,
+      subjectId: selectedSubjectId,
+      shouldStop: () => stopped,
+    }).then((count) => {
+      if (!stopped) setCachedStudentCount(count)
+    })
+    return () => {
+      stopped = true
+    }
+  }, [effectivePhaseId, leaderboardLoaded, selectedProgram?.id, selectedSubjectId])
+
+  // Search: local Dexie + loaded matches merged with debounced (250ms) server
+  // search, Android setSearchQuery(). Phone matches but is never displayed
+  // outside the can_view_profiles-gated profile dialog.
+  const loadedItemsRef = useRef(leaderboardItems)
+  useEffect(() => {
+    loadedItemsRef.current = leaderboardItems
+  })
+  useEffect(() => {
+    const query = search.trim()
+    if (!query || !selectedProgram?.id || !effectivePhaseId) {
+      setSearchResults(null)
+      setIsSearching(false)
+      return
+    }
+    setIsSearching(true)
+    const timer = window.setTimeout(async () => {
+      const results = await searchLeaderboard({
+        programId: selectedProgram.id,
+        phaseId: effectivePhaseId,
+        subjectId: selectedSubjectId,
+        query,
+        loadedItems: loadedItemsRef.current,
+      }).catch(() => [])
+      setSearchResults(results)
+      setIsSearching(false)
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [effectivePhaseId, search, selectedProgram?.id, selectedSubjectId])
+
+  const filteredLeaderboard = search.trim() ? (searchResults ?? []) : leaderboardItems
 
   if (!selectedProgram) {
     return (
@@ -439,6 +481,11 @@ export default function ReportPage({
               <Medal className="text-amber-500" />
               {tr(language, 'Leaderboard', 'লিডারবোর্ড')}
             </h3>
+            {cachedStudentCount > 0 && (
+              <p className="muted mt-1 text-sm font-bold">
+                {cachedStudentCount} {tr(language, 'students cached for search', 'শিক্ষার্থী সার্চের জন্য সংরক্ষিত')}
+              </p>
+            )}
             {(userRank != null || userMarks != null) && (
               <p className="muted mt-1 font-bold">
                 {tr(language, 'Your rank', 'আপনার র‍্যাংক')}: {userRank ?? '—'} • {tr(language, 'Marks', 'নম্বর')}: {userMarks ?? '—'}
@@ -450,15 +497,17 @@ export default function ReportPage({
             <input
               className="min-w-0 flex-1 bg-transparent font-semibold outline-none"
               onChange={(event) => setSearch(event.target.value)}
-              placeholder={tr(language, 'Search loaded students…', 'লোড হওয়া শিক্ষার্থী খুঁজুন…')}
+              placeholder={tr(language, 'Search by name, phone, or college...', 'নাম, মোবাইল বা কলেজ দিয়ে খুঁজুন...')}
               value={search}
             />
           </label>
         </div>
 
-        {leaderboardQuery.isLoading ? (
+        {leaderboardQuery.isLoading || isSearching ? (
           <div className="surface rounded-[2rem] p-8 text-center font-bold">
-            {tr(language, 'Loading leaderboard…', 'লিডারবোর্ড লোড হচ্ছে…')}
+            {isSearching
+              ? tr(language, 'Searching students…', 'শিক্ষার্থী খোঁজা হচ্ছে…')
+              : tr(language, 'Loading leaderboard…', 'লিডারবোর্ড লোড হচ্ছে…')}
           </div>
         ) : filteredLeaderboard.length ? (
           <div className="space-y-3">
@@ -470,8 +519,21 @@ export default function ReportPage({
                 <article
                   className={`surface flex items-center gap-4 rounded-[1.5rem] p-4 shadow-sm ${
                     isMe ? '!border-[#0284C7] bg-sky-500/10' : ''
-                  }`}
+                  } ${canViewProfiles ? 'cursor-pointer transition hover:-translate-y-0.5 hover:shadow-lg' : ''}`}
                   key={`${itemUserId || item.rank || index}-${index}`}
+                  onClick={canViewProfiles ? () => setSelectedStudent(item) : undefined}
+                  onKeyDown={
+                    canViewProfiles
+                      ? (event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault()
+                            setSelectedStudent(item)
+                          }
+                        }
+                      : undefined
+                  }
+                  role={canViewProfiles ? 'button' : undefined}
+                  tabIndex={canViewProfiles ? 0 : undefined}
                 >
                   <span
                     className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl font-display font-extrabold ${
@@ -510,8 +572,22 @@ export default function ReportPage({
           </div>
         ) : (
           <div className="surface rounded-[2rem] p-8 text-center font-bold">
-            {tr(language, 'No leaderboard data was returned.', 'লিডারবোর্ডের কোনো তথ্য পাওয়া যায়নি।')}
+            {search.trim()
+              ? tr(
+                  language,
+                  `No account found for "${search.trim()}". Check spelling or try searching with a phone number.`,
+                  `"${search.trim()}" দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি। বানান চেক করুন বা মোবাইল নম্বর দিয়ে খুঁজুন।`,
+                )
+              : tr(language, 'No leaderboard data was returned.', 'লিডারবোর্ডের কোনো তথ্য পাওয়া যায়নি।')}
           </div>
+        )}
+
+        {canViewProfiles && selectedStudent && (
+          <StudentProfileDialog
+            canViewProfiles={canViewProfiles}
+            item={selectedStudent}
+            onClose={() => setSelectedStudent(null)}
+          />
         )}
 
         {leaderboardQuery.hasNextPage && !search.trim() && (

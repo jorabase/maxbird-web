@@ -2,13 +2,16 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, BookOpen, CalendarClock, CheckCircle2, ChevronRight, LockKeyhole, PlayCircle, SlidersHorizontal, Sparkles } from 'lucide-react'
 import {
+  courseCommerceDetail,
   fetchAcademicPrograms,
   fetchAcademicSubjects,
   fetchCourseCommerceStatus,
   fetchPhaseWiseChapters,
   fetchProgramPhases,
   formatSyllabusBatchId,
+  formatTakaBn,
   isCourseActivelyUnlocked,
+  remainingTrialTimeText,
   resolveCourseAccessState,
   type AcademicChapter,
   type EnrolledProgram,
@@ -24,6 +27,9 @@ import {
 const LessonPlayer = lazy(() => import('../components/LessonPlayer'))
 const PracticeQuizPanel = lazy(() => import('../components/PracticeQuizPanel'))
 const CourseCommercePanel = lazy(() => import('../components/CourseCommercePanel'))
+const CourseEnrollmentDetailsPanel = lazy(
+  () => import('../components/CourseEnrollmentDetailsPanel'),
+)
 const SmartNotesPanel = lazy(() => import('../components/SmartNotesPanel'))
 const ChapterExamPanel = lazy(() => import('../components/ChapterExamPanel'))
 const AnimatedLessonsPanel = lazy(() => import('../components/AnimatedLessonsPanel'))
@@ -114,6 +120,7 @@ export default function CoursesPage({
   const [showChapterExam, setShowChapterExam] = useState(false)
   const [showAnimatedLessons, setShowAnimatedLessons] = useState(false)
   const [commerceProgram, setCommerceProgram] = useState<EnrolledProgram | null>(null)
+  const [showEnrollments, setShowEnrollments] = useState(false)
   const [modelTestDashboard, setModelTestDashboard] = useState<{
     programId: string; phaseId: string; subjectCode: string; subjectTitle: string; subjectColor?: string | null
   } | null>(null)
@@ -331,6 +338,29 @@ export default function CoursesPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeContext, activePrograms, programsQuery.isLoading, commerceQuery.isLoading])
 
+  const commercePanel = commerceProgram ? (
+    <Suspense fallback={null}>
+      <CourseCommercePanel
+        classCode={profile?.class?.code}
+        group={profile?.study_group}
+        onChanged={() => {
+          void commerceQuery.refetch()
+          void programsQuery.refetch()
+        }}
+        onClose={() => setCommerceProgram(null)}
+        phone={profile?.user?.phone}
+        programId={commerceProgram.id}
+        programTitle={programTitle(commerceProgram)}
+        snapshot={commerceQuery.data}
+        studentName={
+          [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
+          tr(language, 'Student', 'শিক্ষার্থী')
+        }
+        userId={userId}
+      />
+    </Suspense>
+  ) : null
+
   const routeChapterReal = selectedChapter
     ? chaptersQuery.data?.find(
         (chapter) => chapter.id === selectedChapter.id || chapter.chapter_id === selectedChapter.chapter_id,
@@ -404,13 +434,65 @@ export default function CoursesPage({
             <h2 className="font-display max-w-3xl text-4xl font-extrabold leading-tight">
               {programTitle(selectedProgram)}
             </h2>
-            <button
-              className="mt-5 inline-flex items-center gap-2 rounded-2xl bg-white/15 px-5 py-2.5 font-extrabold text-white backdrop-blur transition hover:bg-white/25"
-              onClick={() => setShowSubjectFilter(true)}
-              type="button"
-            >
-              <SlidersHorizontal size={18} /> {tr(language, 'Filter subjects', 'সাবজেক্ট সাজাও')}
-            </button>
+            <div className="mt-5 flex flex-wrap gap-2">
+              <button
+                className="inline-flex items-center gap-2 rounded-2xl bg-white/15 px-5 py-2.5 font-extrabold text-white backdrop-blur transition hover:bg-white/25"
+                onClick={() => setShowSubjectFilter(true)}
+                type="button"
+              >
+                <SlidersHorizontal size={18} /> {tr(language, 'Filter subjects', 'সাবজেক্ট সাজাও')}
+              </button>
+              {(() => {
+                const detail = courseCommerceDetail(
+                  commerceQuery.data,
+                  selectedProgram.id,
+                  selectedProgram.title_bn,
+                )
+                if (detail.isTrialCurrentlyActive && detail.totalPrice > 0) {
+                  return (
+                    <button
+                      className="inline-flex items-center gap-2 rounded-2xl bg-[#4ADE80] px-5 py-2.5 font-extrabold text-[#064E3B] transition hover:brightness-105"
+                      onClick={() => setCommerceProgram(selectedProgram)}
+                      type="button"
+                    >
+                      {tr(
+                        language,
+                        `Buy Full Course (${formatTakaBn(detail.totalPrice, language)})`,
+                        `পূর্ণ মেয়াদে কিনুন (${formatTakaBn(detail.totalPrice, language)})`,
+                      )}
+                    </button>
+                  )
+                }
+                if (!detail.isTrialCurrentlyActive && detail.dueAmount > 0) {
+                  const nextAmount =
+                    detail.nextInstallmentAmount > 0
+                      ? detail.nextInstallmentAmount
+                      : detail.dueAmount
+                  return detail.hasPendingInstallmentPayment ? (
+                    <span className="inline-flex items-center gap-2 rounded-2xl bg-amber-400/25 px-5 py-2.5 font-extrabold text-amber-100">
+                      {tr(
+                        language,
+                        `Verifying installment payment (TrxID: ${detail.pendingInstallmentTxId})`,
+                        `পরবর্তী কিস্তির পেমেন্ট যাচাই চলছে (TrxID: ${detail.pendingInstallmentTxId})`,
+                      )}
+                    </span>
+                  ) : (
+                    <button
+                      className="inline-flex items-center gap-2 rounded-2xl bg-[#FBBF24] px-5 py-2.5 font-extrabold text-[#0F172A] transition hover:brightness-105"
+                      onClick={() => setCommerceProgram(selectedProgram)}
+                      type="button"
+                    >
+                      {tr(
+                        language,
+                        `Pay Next Installment (${formatTakaBn(nextAmount, language)})`,
+                        `পরবর্তী কিস্তি দিন (${formatTakaBn(nextAmount, language)})`,
+                      )}
+                    </button>
+                  )
+                }
+                return null
+              })()}
+            </div>
           </div>
         </div>
 
@@ -1000,6 +1082,7 @@ export default function CoursesPage({
             )}
           </div>
         )}
+        {commercePanel}
         {showSubjectFilter && (
           <SubjectFilterDialog
             courseTitle={programTitle(selectedProgram)}
@@ -1027,14 +1110,24 @@ export default function CoursesPage({
 
   return (
     <section className="space-y-8">
-      <div>
-        <h2 className="font-display text-3xl font-extrabold">
-          {tr(language, 'My courses', 'আমার কোর্স')}
-        </h2>
-        <p className="muted mt-1">
-          {profile?.class?.display || className}
-          {batchId ? ` • ${batchId}` : ''}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-display text-3xl font-extrabold">
+            {tr(language, 'My courses', 'আমার কোর্স')}
+          </h2>
+          <p className="muted mt-1">
+            {profile?.class?.display || className}
+            {batchId ? ` • ${batchId}` : ''}
+          </p>
+        </div>
+        <button
+          className="ghost-btn inline-flex items-center gap-2"
+          onClick={() => setShowEnrollments(true)}
+          type="button"
+        >
+          <BookOpen size={18} />
+          {tr(language, 'Enrollments', 'কোর্স ভর্তি')}
+        </button>
       </div>
 
       {(programsQuery.isLoading || commerceQuery.isLoading) && (
@@ -1077,31 +1170,129 @@ export default function CoursesPage({
       )}
 
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-        {activePrograms.map((program) => (
-          <button
-            className="surface group overflow-hidden rounded-[2rem] text-left shadow-sm transition hover:-translate-y-1 hover:shadow-2xl"
-            key={program.id}
-            onClick={() => { setSelectedProgram(program); onRouteChange?.(courseHash(program.id)) }}
-            type="button"
-          >
-            {program.banner_url ? (
-              <img alt="" className="h-44 w-full object-cover" src={program.banner_url} />
-            ) : (
-              <div className="h-44 bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6]" />
-            )}
-            <div className="p-5">
-              <span className="rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-extrabold text-emerald-600 dark:text-emerald-300">
-                {accessLabel('ACTIVE', language)}
-              </span>
-              <h3 className="font-display mt-3 text-xl font-extrabold leading-snug">
-                {programTitle(program)}
-              </h3>
-              <p className="muted mt-2 text-sm">
-                {program.subjects?.length ?? 0} {tr(language, 'subjects', 'বিষয়')}
-              </p>
-            </div>
-          </button>
-        ))}
+        {activePrograms.map((program) => {
+          const detail = courseCommerceDetail(
+            commerceQuery.data,
+            program.id,
+            program.title_bn,
+          )
+          const nextAmount =
+            detail.nextInstallmentAmount > 0
+              ? detail.nextInstallmentAmount
+              : detail.dueAmount
+          const remainingTrial = remainingTrialTimeText(detail.trialEndsAt, language)
+          return (
+            <article
+              className="surface group overflow-hidden rounded-[2rem] shadow-sm transition hover:-translate-y-1 hover:shadow-2xl"
+              key={program.id}
+            >
+              <button
+                className="block w-full text-left"
+                onClick={() => { setSelectedProgram(program); onRouteChange?.(courseHash(program.id)) }}
+                type="button"
+              >
+                {program.banner_url ? (
+                  <img alt="" className="h-44 w-full object-cover" src={program.banner_url} />
+                ) : (
+                  <div className="h-44 bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6]" />
+                )}
+                <div className="p-5 pb-0">
+                  <span className="rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-extrabold text-emerald-600 dark:text-emerald-300">
+                    {detail.isTrialCurrentlyActive
+                      ? tr(language, 'Free Trial Active', 'ফ্রি ট্রায়াল চলমান')
+                      : accessLabel('ACTIVE', language)}
+                  </span>
+                  {!detail.isTrialCurrentlyActive && detail.dueAmount > 0 && (
+                    <span className="ml-2 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-extrabold text-amber-600 dark:text-amber-300">
+                      {tr(language, 'Installment', 'কিস্তি চলমান')}
+                    </span>
+                  )}
+                  {!detail.isTrialCurrentlyActive &&
+                    detail.dueAmount <= 0 &&
+                    detail.totalPrice > 0 && (
+                      <span className="ml-2 rounded-full bg-sky-500/15 px-3 py-1 text-xs font-extrabold text-sky-600 dark:text-sky-300">
+                        {tr(language, 'Paid in Full', 'পরিশোধিত')}
+                      </span>
+                    )}
+                  <h3 className="font-display mt-3 text-xl font-extrabold leading-snug">
+                    {programTitle(program)}
+                  </h3>
+                  <p className="muted mt-2 text-sm">
+                    {program.subjects?.length ?? 0} {tr(language, 'subjects', 'বিষয়')}
+                  </p>
+                </div>
+              </button>
+              <div className="p-5 pt-4">
+                {detail.isTrialCurrentlyActive ? (
+                  <>
+                    <p className="text-sm font-extrabold text-violet-600 dark:text-violet-300">
+                      {remainingTrial
+                        ? tr(
+                            language,
+                            `Free trial unlocked • ${remainingTrial}`,
+                            `ফ্রি ট্রায়ালে আনলক আছে • ${remainingTrial}`,
+                          )
+                        : tr(language, 'Free trial unlocked', 'ফ্রি ট্রায়ালে আনলক আছে')}
+                    </p>
+                    {detail.totalPrice > 0 && (
+                      <button
+                        className="mt-3 w-full rounded-xl bg-[#4ADE80] px-3 py-2.5 font-extrabold text-[#064E3B] transition hover:brightness-105"
+                        onClick={() => setCommerceProgram(program)}
+                        type="button"
+                      >
+                        {tr(
+                          language,
+                          `Buy Full Course (${formatTakaBn(detail.totalPrice, language)})`,
+                          `পূর্ণ মেয়াদে কিনুন (${formatTakaBn(detail.totalPrice, language)})`,
+                        )}
+                      </button>
+                    )}
+                  </>
+                ) : detail.dueAmount > 0 ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2 text-sm font-extrabold">
+                      <span className="truncate text-emerald-600 dark:text-emerald-300">
+                        {tr(
+                          language,
+                          `Paid: ${formatTakaBn(detail.paidAmount, language)} / ${formatTakaBn(detail.totalPrice, language)}`,
+                          `পরিশোধিত: ${formatTakaBn(detail.paidAmount, language)} / ${formatTakaBn(detail.totalPrice, language)}`,
+                        )}
+                      </span>
+                      <span className="shrink-0 text-rose-500 dark:text-rose-300">
+                        {tr(
+                          language,
+                          `Due: ${formatTakaBn(detail.dueAmount, language)}`,
+                          `বকেয়া: ${formatTakaBn(detail.dueAmount, language)}`,
+                        )}
+                      </span>
+                    </div>
+                    {detail.hasPendingInstallmentPayment ? (
+                      <p className="mt-3 rounded-[10px] bg-amber-500/20 px-2.5 py-2 text-center text-xs font-extrabold text-amber-700 dark:text-amber-200">
+                        {tr(
+                          language,
+                          `Verifying installment payment (TrxID: ${detail.pendingInstallmentTxId})`,
+                          `পরবর্তী কিস্তির পেমেন্ট যাচাই চলছে (TrxID: ${detail.pendingInstallmentTxId})`,
+                        )}
+                      </p>
+                    ) : (
+                      <button
+                        className="mt-3 w-full rounded-xl bg-[#FBBF24] px-3 py-2.5 font-extrabold text-[#0F172A] transition hover:brightness-105"
+                        onClick={() => setCommerceProgram(program)}
+                        type="button"
+                      >
+                        {tr(
+                          language,
+                          `Pay Next Installment (${formatTakaBn(nextAmount, language)})`,
+                          `পরবর্তী কিস্তি দিন (${formatTakaBn(nextAmount, language)})`,
+                        )}
+                      </button>
+                    )}
+                  </>
+                ) : null}
+              </div>
+            </article>
+          )
+        })}
       </div>
 
       {lockedPrograms.length > 0 && (
@@ -1163,20 +1354,20 @@ export default function CoursesPage({
         </div>
       )}
 
-      {commerceProgram && (
+      {commercePanel}
+
+      {showEnrollments && (
         <Suspense fallback={null}>
-          <CourseCommercePanel
-            classCode={profile?.class?.code}
+          <CourseEnrollmentDetailsPanel
+            batchId={batchId}
+            className={className}
             group={profile?.study_group}
             onChanged={() => {
               void commerceQuery.refetch()
               void programsQuery.refetch()
             }}
-            onClose={() => setCommerceProgram(null)}
+            onClose={() => setShowEnrollments(false)}
             phone={profile?.user?.phone}
-            programId={commerceProgram.id}
-            programTitle={programTitle(commerceProgram)}
-            snapshot={commerceQuery.data}
             studentName={
               [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
               tr(language, 'Student', 'শিক্ষার্থী')

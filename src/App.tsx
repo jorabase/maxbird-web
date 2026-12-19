@@ -30,6 +30,7 @@ const ReportPage = lazy(() => import('./pages/ReportPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 import HomePage from './pages/HomePage'
 import DeviceAccessGate from './components/DeviceAccessGate'
+import AppUpdateBanner from './components/AppUpdateBanner'
 import {
   lessonHash,
   liveHash,
@@ -645,6 +646,7 @@ function MainApp({
       </aside>
 
       <main className="mx-auto w-full max-w-7xl px-4 pb-28 pt-6 sm:px-8 lg:pb-10">
+        <AppUpdateBanner />
         <header className="mb-8 flex items-center justify-between gap-4">
           <div className="lg:hidden">
             <BrandMark />
@@ -718,7 +720,7 @@ function MainApp({
               </div>
             }
           >
-            <ReportPage profile={profile} userId={userId} />
+            <ReportPage canViewProfiles={canViewProfiles} profile={profile} userId={userId} />
           </Suspense>
         )}
 
@@ -730,7 +732,7 @@ function MainApp({
               </div>
             }
           >
-            <SettingsPage onLogout={onLogout} userId={userId} />
+            <SettingsPage canViewProfiles={canViewProfiles} onLogout={onLogout} userId={userId} />
           </Suspense>
         )}
       </main>

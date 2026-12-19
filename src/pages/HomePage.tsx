@@ -47,7 +47,7 @@ import {
 import { fetchWeeklyRoutine, sortRoutineLessons } from '../lib/routine'
 import type { LessonOpenContext } from '../lib/deepLinks'
 import { tr, usePreferences } from '../lib/preferences'
-import { effectiveWallpaperPreset } from '../lib/wallpaper'
+import LiveHeaderBackground from '../components/LiveHeaderBackground'
 import type { CourseProfile } from './CoursesPage'
 
 interface Notice {
@@ -210,17 +210,8 @@ export default function HomePage({
 
   return (
     <section className="space-y-7">
-      <div
-        className="relative overflow-hidden rounded-[2rem] p-7 text-white shadow-2xl shadow-sky-950/20 sm:p-10"
-        style={{
-          background:
-            headerWallpaper.type === 'custom_image' && headerWallpaper.customUri
-              ? `linear-gradient(rgba(2,6,23,${headerWallpaper.dimOpacity}), rgba(2,6,23,${headerWallpaper.dimOpacity})), url(${headerWallpaper.customUri}) center/cover`
-              : `linear-gradient(135deg, ${effectiveWallpaperPreset(headerWallpaper.type).colors.join(', ')})`,
-        }}
-      >
-        <div className="absolute -right-16 -top-20 h-64 w-64 rounded-full bg-white/15 blur-2xl" />
-        <div className="absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-cyan-300/20 blur-3xl" />
+      <div className="relative overflow-hidden rounded-[2rem] p-7 text-white shadow-2xl shadow-sky-950/20 sm:p-10">
+        <LiveHeaderBackground config={headerWallpaper} />
         <div className="relative grid gap-8 lg:grid-cols-[1.35fr_.65fr] lg:items-end">
           <div>
             <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-bold">

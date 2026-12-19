@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Bookmark,
   CheckCircle2,
-  Image as ImageIcon,
   LogOut,
   Moon,
   Search,
@@ -13,7 +12,11 @@ import {
   UserRound,
 } from 'lucide-react'
 import { db, type SavedItem } from '../lib/db'
-import { WALLPAPER_PRESETS, effectiveWallpaperPreset } from '../lib/wallpaper'
+import { openSavedItem, parseQuestionContent, savedItemAction } from '../lib/savedItems'
+import { normalizeToOptionIndex } from '../lib/mcqAnswer'
+import LiveHeaderBackground from '../components/LiveHeaderBackground'
+import WallpaperSettingsPanel from '../components/WallpaperSettingsPanel'
+import NotificationSettingsPanel from '../components/NotificationSettingsPanel'
 import { tr, usePreferences } from '../lib/preferences'
 import {
   EDUCATION_BOARDS,
@@ -57,15 +60,30 @@ function emptyForm(): ProfileFormState {
   }
 }
 
+// Android EditProfileScreen preset avatars (real URLs saved through the
+// updateProfile avatar mutation). There is no avatar upload endpoint in
+// Android — gallery picks store a device-local content:// URI — so web does
+// not fake an upload/crop; presets + URL + remove use the real mutation.
+const PRESET_AVATARS = [
+  'https://api.dicebear.com/7.x/adventurer/png?seed=Felix',
+  'https://api.dicebear.com/7.x/adventurer/png?seed=Aneka',
+  'https://api.dicebear.com/7.x/adventurer/png?seed=Sam',
+  'https://api.dicebear.com/7.x/adventurer/png?seed=Milo',
+  'https://api.dicebear.com/7.x/bottts/png?seed=Robot1',
+  'https://api.dicebear.com/7.x/bottts/png?seed=Robot2',
+]
+
 export default function SettingsPage({
   userId,
+  canViewProfiles = false,
   onLogout,
 }: {
   userId: string
+  /** Server-verified can_view_profiles only (access.ts). */
+  canViewProfiles?: boolean
   onLogout: () => void
 }) {
-  const { language, setLanguage, theme, toggleTheme, headerWallpaper, setHeaderWallpaper } =
-    usePreferences()
+  const { language, setLanguage, theme, toggleTheme, headerWallpaper } = usePreferences()
   const queryClient = useQueryClient()
   const [form, setForm] = useState<ProfileFormState>(emptyForm)
   const [originalFirstName, setOriginalFirstName] = useState('')
@@ -80,7 +98,7 @@ export default function SettingsPage({
   const [message, setMessage] = useState('')
   const [warning, setWarning] = useState('')
   const [savedFilter, setSavedFilter] = useState<(typeof SAVED_FILTERS)[number]['id']>('ALL')
-  const [customWallpaperUrl, setCustomWallpaperUrl] = useState(headerWallpaper.customUri ?? '')
+  const [expandedSavedId, setExpandedSavedId] = useState<string | null>(null)
 
   const profileQuery = useQuery({
     queryKey: ['editable-profile', userId],
@@ -210,15 +228,8 @@ export default function SettingsPage({
   return (
     <section className="space-y-7">
       <div className="surface overflow-hidden rounded-[2rem] shadow-sm">
-        <div
-          className="relative min-h-44 p-7 text-white sm:p-9"
-          style={{
-            background:
-              headerWallpaper.type === 'custom_image' && headerWallpaper.customUri
-                ? `linear-gradient(rgba(2,6,23,${headerWallpaper.dimOpacity}), rgba(2,6,23,${headerWallpaper.dimOpacity})), url(${headerWallpaper.customUri}) center/cover`
-                : `linear-gradient(135deg, ${effectiveWallpaperPreset(headerWallpaper.type).colors.join(', ')})`,
-          }}
-        >
+        <div className="relative min-h-44 overflow-hidden p-7 text-white sm:p-9">
+          <LiveHeaderBackground config={headerWallpaper} />
           <div className="relative flex flex-wrap items-end gap-5">
             {form.avatarUrl ? (
               <img alt="" className="h-24 w-24 rounded-[2rem] border-4 border-white/30 object-cover shadow-2xl" src={form.avatarUrl} />
@@ -264,10 +275,40 @@ export default function SettingsPage({
               <input className="input" onChange={(event) => updateForm('firstName', event.target.value)} value={form.firstName} />
               {fieldErrors.firstName && <span className="mt-1 block text-sm font-bold text-rose-500">{fieldErrors.firstName}</span>}
             </label>
-            <label className="block">
+            <div className="block">
               <span className="mb-2 block font-extrabold">{tr(language, 'Avatar image URL', 'প্রোফাইল ছবির লিংক')}</span>
               <input className="input" onChange={(event) => updateForm('avatarUrl', event.target.value)} placeholder="https://…" value={form.avatarUrl} />
-            </label>
+              <span className="muted mt-3 block text-sm font-bold">
+                {tr(language, 'Or choose an avatar', 'অথবা একটি অবতার বেছে নাও')}
+              </span>
+              <span className="mt-2 flex flex-wrap items-center gap-3">
+                {PRESET_AVATARS.map((url) => (
+                  <button
+                    aria-label={tr(language, 'Choose avatar', 'অবতার বেছে নিন')}
+                    className={`h-14 w-14 overflow-hidden rounded-full border-2 transition hover:-translate-y-0.5 ${
+                      form.avatarUrl === url ? 'border-[#0284C7]' : 'border-transparent'
+                    }`}
+                    key={url}
+                    onClick={() => updateForm('avatarUrl', url)}
+                    type="button"
+                  >
+                    <img alt="" className="h-full w-full object-cover" src={url} />
+                  </button>
+                ))}
+                {form.avatarUrl && (
+                  <button className="ghost-btn text-rose-500" onClick={() => updateForm('avatarUrl', '')} type="button">
+                    {tr(language, 'Remove Current Photo', 'বর্তমান ছবি মুছে ফেলো')}
+                  </button>
+                )}
+              </span>
+              <span className="muted mt-2 block text-xs font-semibold">
+                {tr(
+                  language,
+                  'Photo upload is not available: the server only accepts an avatar image link, so pick a preset or paste a link, then save.',
+                  'ছবি আপলোডের সুবিধা নেই: সার্ভার শুধু প্রোফাইল ছবির লিংক নেয়, তাই অবতার বেছে নিন বা লিংক দিন, তারপর সংরক্ষণ করুন।',
+                )}
+              </span>
+            </div>
             <label className="block">
               <span className="mb-2 block font-extrabold">{tr(language, 'Gender', 'লিঙ্গ')}</span>
               <select className="input" onChange={(event) => updateForm('gender', event.target.value)} value={form.gender}>
@@ -432,104 +473,16 @@ export default function SettingsPage({
         />
       </Suspense>
 
-      <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
-        <h3 className="font-display inline-flex items-center gap-2 text-2xl font-extrabold">
-          <ImageIcon className="text-[#0284C7]" />
-          {tr(language, 'Header wallpaper', 'হেডার ওয়ালপেপার')}
-        </h3>
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <button
-            className={`overflow-hidden rounded-[1.5rem] border-2 text-left transition hover:-translate-y-1 ${
-              headerWallpaper.type === 'preset_auto_daily' ? 'border-[#0284C7]' : 'border-transparent'
-            }`}
-            onClick={() => setHeaderWallpaper({ ...headerWallpaper, type: 'preset_auto_daily' })}
-            type="button"
-          >
-            <span className="block h-28 bg-gradient-to-br from-[#030816] via-[#064E3B] to-[#D97706] p-4 font-display text-lg font-extrabold text-white">
-              {tr(language, 'Auto daily', 'প্রতিদিন অটো')}
-            </span>
-            <span className="surface block p-4 text-sm font-bold">
-              {tr(language, '7 themes, one for each day', '৭টি থিম, প্রতিদিন একটি')}
-            </span>
-          </button>
-          {WALLPAPER_PRESETS.map((preset) => (
-            <button
-              className={`overflow-hidden rounded-[1.5rem] border-2 text-left transition hover:-translate-y-1 ${
-                headerWallpaper.type === preset.id ? 'border-[#0284C7]' : 'border-transparent'
-              }`}
-              key={preset.id}
-              onClick={() => setHeaderWallpaper({ ...headerWallpaper, type: preset.id })}
-              type="button"
-            >
-              <span
-                className="block h-28 p-4 font-display text-lg font-extrabold text-white"
-                style={{ background: `linear-gradient(135deg, ${preset.colors.join(', ')})` }}
-              >
-                {language === 'bn' ? preset.nameBn : preset.nameEn}
-              </span>
-              <span className="surface block p-4 text-sm font-semibold">
-                {language === 'bn' ? preset.descriptionBn : preset.descriptionEn}
-              </span>
-            </button>
-          ))}
-        </div>
-        <div className="mt-6 grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
-          <label className="block">
-            <span className="mb-2 block font-extrabold">{tr(language, 'Custom image URL', 'নিজের ছবির লিংক')}</span>
-            <input
-              className="input"
-              onChange={(event) => setCustomWallpaperUrl(event.target.value)}
-              placeholder="https://…"
-              value={customWallpaperUrl}
-            />
-          </label>
-          <button
-            className="primary-btn !w-auto px-7 disabled:opacity-50"
-            disabled={!customWallpaperUrl.trim()}
-            onClick={() =>
-              setHeaderWallpaper({
-                ...headerWallpaper,
-                type: 'custom_image',
-                customUri: customWallpaperUrl.trim(),
-                customTitle: 'Custom image',
-              })
-            }
-            type="button"
-          >
-            {tr(language, 'Use image', 'ছবি ব্যবহার করুন')}
-          </button>
-        </div>
-        <div className="mt-6 grid gap-4 sm:grid-cols-2">
-          <label className="surface-2 flex items-center justify-between rounded-2xl p-4 font-bold">
-            {tr(language, 'Animation', 'অ্যানিমেশন')}
-            <input
-              checked={headerWallpaper.isAnimationEnabled}
-              className="h-5 w-5 accent-[#0284C7]"
-              onChange={(event) =>
-                setHeaderWallpaper({ ...headerWallpaper, isAnimationEnabled: event.target.checked })
-              }
-              type="checkbox"
-            />
-          </label>
-          <label className="surface-2 rounded-2xl p-4 font-bold">
-            <span className="mb-2 flex justify-between">
-              <span>{tr(language, 'Dim overlay', 'অন্ধকার আবরণ')}</span>
-              <span>{Math.round(headerWallpaper.dimOpacity * 100)}%</span>
-            </span>
-            <input
-              className="w-full accent-[#0284C7]"
-              max="0.8"
-              min="0"
-              onChange={(event) =>
-                setHeaderWallpaper({ ...headerWallpaper, dimOpacity: Number(event.target.value) })
-              }
-              step="0.05"
-              type="range"
-              value={headerWallpaper.dimOpacity}
-            />
-          </label>
-        </div>
-      </div>
+      <WallpaperSettingsPanel />
+
+      <NotificationSettingsPanel
+        canViewProfiles={canViewProfiles}
+        classCode={profile?.class?.code}
+        passingYear={profile?.passing_year}
+        phone={profile?.user?.phone}
+        studyGroup={profile?.study_group}
+        userId={userId}
+      />
 
       <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
         <h3 className="font-display inline-flex items-center gap-2 text-2xl font-extrabold">
@@ -565,6 +518,58 @@ export default function SettingsPage({
                   <p className="muted mt-2 text-xs font-bold">
                     {item.type} • {new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-GB', { timeZone: 'Asia/Dhaka', dateStyle: 'medium' }).format(new Date(item.timestamp))}
                   </p>
+                  {(() => {
+                    const action = savedItemAction(item)
+                    if (action === 'none') return null
+                    const expanded = expandedSavedId === item.id
+                    const question = action === 'expand-question' ? parseQuestionContent(item.contentJson) : null
+                    return (
+                      <>
+                        <button
+                          className="mt-3 rounded-full bg-[#0284C7] px-4 py-2 text-sm font-extrabold text-white transition hover:bg-[#0369A1]"
+                          onClick={() => {
+                            if (action === 'expand-question') {
+                              setExpandedSavedId(expanded ? null : item.id)
+                            } else {
+                              openSavedItem(item)
+                            }
+                          }}
+                          type="button"
+                        >
+                          {action === 'watch-class'
+                            ? tr(language, 'Watch Class', 'ক্লাসটি দেখুন')
+                            : action === 'open-note'
+                              ? tr(language, 'Open Note / PDF', 'নোট / পিডিএফ ওপেন করুন')
+                              : expanded
+                                ? tr(language, 'Hide Solution', 'সমাধান লুকান')
+                                : tr(language, 'View Explanation', 'ব্যাখ্যা ও সমাধান দেখুন')}
+                        </button>
+                        {expanded && question && (
+                          <div className="mt-3 space-y-2">
+                            {question.options.map((option) => {
+                              const optionIndex = normalizeToOptionIndex(option.no)
+                              const correct = optionIndex !== null && optionIndex === normalizeToOptionIndex(question.correctOption)
+                              const given = optionIndex !== null && optionIndex === normalizeToOptionIndex(question.userGivenAns)
+                              return (
+                                <p
+                                  className={`rounded-xl px-3 py-2 text-sm font-bold ${correct ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300' : given ? 'bg-rose-500/10 text-rose-500' : 'bg-sky-500/5'}`}
+                                  key={option.no}
+                                >
+                                  {option.no}. {option.description}
+                                  {correct ? ' ✓' : ''}
+                                </p>
+                              )
+                            })}
+                            {question.explanation && (
+                              <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-sm font-semibold">
+                                {question.explanation}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )
+                  })()}
                 </div>
                 <button
                   aria-label="Delete saved item"

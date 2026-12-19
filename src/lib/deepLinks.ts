@@ -162,7 +162,10 @@ export function parseHashRoute(hash: string, search = ''): ParsedRoute {
     case 'library': return { tab: 'library', showRoutine: false }
     case 'report': case 'report_card': case 'chapter-report':
       return { tab: 'report', showRoutine: false }
-    case 'settings': case 'profile': return { tab: 'settings', showRoutine: false }
+    case 'settings': case 'profile': case 'saved': case 'saved-items':
+      // Android Routes.SAVED_ITEMS; on web the saved list lives in Settings
+      // and lib/savedItems.openSavedItem() routes each item by type.
+      return { tab: 'settings', showRoutine: false }
     case 'courses': {
       if (!a) return { tab: 'courses', showRoutine: false }
       if (b === 'subject' && c) {

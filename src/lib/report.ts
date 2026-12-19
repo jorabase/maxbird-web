@@ -311,3 +311,247 @@ export async function fetchLeaderboard(input: {
     meta: response?.meta ?? null,
   }
 }
+
+// ---------------------------------------------------------------------------
+// Leaderboard search + deep prefetch + student profile view.
+// Ported from ReportCardViewModel.setSearchQuery(),
+// backgroundPrefetchLeaderboard() and fetchStudentFullProfile().
+// Android's inferred/dummy profile fallbacks are NOT copied: only real
+// server/leaderboard fields are returned.
+// ---------------------------------------------------------------------------
+
+export function leaderboardItemMatches(item: LeaderboardUserItem, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return false
+  const phone = (item.user?.phone || item.user?.mobile || item.phone || item.mobile || '')
+    .replace(/-/g, '')
+    .toLowerCase()
+  return (
+    effectiveLeaderboardName(item).toLowerCase().includes(q) ||
+    phone.includes(q.replace(/-/g, '')) ||
+    effectiveLeaderboardCollege(item).toLowerCase().includes(q) ||
+    (item.user?.district || item.district || '').toLowerCase().includes(q) ||
+    (item.user?.division || item.division || '').toLowerCase().includes(q) ||
+    (item.user?.roll_no || item.user?.roll || item.roll_no || item.roll || '')
+      .toLowerCase()
+      .includes(q)
+  )
+}
+
+function mergeLeaderboardItems(items: LeaderboardUserItem[]): LeaderboardUserItem[] {
+  const seen = new Set<string>()
+  return items
+    .filter((item) => {
+      const key = effectiveLeaderboardUserId(item) || `${item.rank}_${effectiveLeaderboardName(item)}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .sort(
+      (a, b) =>
+        (a.rank ?? 999999) - (b.rank ?? 999999) ||
+        effectiveLeaderboardScore(b) - effectiveLeaderboardScore(a),
+    )
+}
+
+async function searchCachedLeaderboard(
+  programId: string,
+  phaseId: string,
+  subjectId: string,
+  query: string,
+): Promise<LeaderboardUserItem[]> {
+  const rows = await db.leaderboardStudents.toArray().catch(() => [])
+  return rows
+    .filter(
+      (row) => row.programId === programId && row.phaseId === phaseId && row.subjectId === subjectId,
+    )
+    .map((row) => ({
+      user_id: row.userId,
+      name: row.name,
+      avatar: row.avatar,
+      college: row.college,
+      phone: row.phone,
+      district: row.district,
+      division: row.division,
+      study_group: row.studyGroup,
+      passing_year: row.passingYear,
+      roll: row.roll,
+      rank: row.rank,
+      score: row.score,
+    }))
+    .filter((item) => leaderboardItemMatches(item, query))
+}
+
+/**
+ * setSearchQuery(): instant local (Dexie + loaded) matches merged with the
+ * debounced server search (search/query/search_query, limit 100). The caller
+ * debounces; server matches are filtered client-side exactly like Android.
+ */
+export async function searchLeaderboard(input: {
+  programId: string
+  phaseId: string
+  subjectId: string
+  query: string
+  loadedItems: LeaderboardUserItem[]
+}): Promise<LeaderboardUserItem[]> {
+  const trimmed = input.query.trim()
+  if (!trimmed) return []
+  const isAll = input.subjectId.toUpperCase() === 'ALL' || !input.subjectId.trim()
+  const targetSubjectCode = isAll ? '' : input.subjectId
+  const dbSubjectKey = isAll ? 'all' : input.subjectId
+
+  const localItems = await searchCachedLeaderboard(
+    input.programId,
+    input.phaseId,
+    dbSubjectKey,
+    trimmed,
+  )
+  const memoryMatches = input.loadedItems.filter((item) => leaderboardItemMatches(item, trimmed))
+  const initialMatches = mergeLeaderboardItems([...localItems, ...memoryMatches])
+
+  let serverMatches: LeaderboardUserItem[] = []
+  try {
+    const response = await shikhoApi.analyticsRankings<LeaderboardRankingResponse>({
+      program_id: input.programId,
+      result_type: 'phase',
+      identifier: input.phaseId,
+      scope: 'national',
+      subject_id: targetSubjectCode,
+      metric: 'total_score',
+      pagination: { limit: 100, offset: 0 },
+      search: trimmed,
+      query: trimmed,
+      search_query: trimmed,
+    })
+    serverMatches = (response.data ?? []).filter((item) => leaderboardItemMatches(item, trimmed))
+  } catch {
+    serverMatches = []
+  }
+  if (serverMatches.length) {
+    void cacheLeaderboard(serverMatches, input.programId, input.phaseId, dbSubjectKey)
+  }
+  return mergeLeaderboardItems([...initialMatches, ...serverMatches])
+}
+
+const prefetchStarted = new Set<string>()
+
+/**
+ * backgroundPrefetchLeaderboard(): pages of 100 from offset 20, up to 35
+ * pages, 150ms apart, cached into Dexie for search. Runs once per
+ * program/phase/subject per session and stops when `shouldStop` says so.
+ * Returns the cached student count for that leaderboard.
+ */
+export async function prefetchLeaderboard(input: {
+  programId: string
+  phaseId: string
+  subjectId: string
+  shouldStop?: () => boolean
+}): Promise<number> {
+  const isAll = input.subjectId.toUpperCase() === 'ALL' || !input.subjectId.trim()
+  const dbSubjectKey = isAll ? 'all' : input.subjectId
+  const key = `${input.programId}_${input.phaseId}_${dbSubjectKey}`
+  const countCached = async () => {
+    const rows = await db.leaderboardStudents.toArray().catch(() => [])
+    return rows.filter(
+      (row) =>
+        row.programId === input.programId &&
+        row.phaseId === input.phaseId &&
+        row.subjectId === dbSubjectKey,
+    ).length
+  }
+  if (!input.programId || !input.phaseId || prefetchStarted.has(key)) return countCached()
+  prefetchStarted.add(key)
+  try {
+    let offset = 20
+    for (let page = 0; page < 35; page += 1) {
+      if (input.shouldStop?.()) break
+      let fetched: LeaderboardUserItem[] = []
+      try {
+        const response = await shikhoApi.analyticsRankings<LeaderboardRankingResponse>({
+          program_id: input.programId,
+          result_type: 'phase',
+          identifier: input.phaseId,
+          scope: 'national',
+          subject_id: isAll ? 'all' : input.subjectId,
+          metric: 'total_score',
+          pagination: { limit: 100, offset },
+        })
+        fetched = response.data ?? []
+      } catch {
+        fetched = []
+      }
+      if (!fetched.length) break
+      await cacheLeaderboard(fetched, input.programId, input.phaseId, dbSubjectKey)
+      offset += fetched.length
+      if (fetched.length < 20) break
+      await new Promise((resolve) => window.setTimeout(resolve, 150))
+    }
+  } catch {
+    // Prefetch is best-effort; search still works on loaded/server data.
+  }
+  return countCached()
+}
+
+export interface StudentFullProfile {
+  first_name?: string | null
+  last_name?: string | null
+  avatar?: string | null
+  gender?: string | null
+  dob?: string | null
+  shift?: string | null
+  guardian_name?: string | null
+  guardian_mobile?: string | null
+  ssc_board_name?: string | null
+  hsc_board_name?: string | null
+  board_roll_number?: string | null
+  hsc_board_roll_number?: string | null
+  board_reg_number?: string | null
+  study_group?: string | null
+  passing_year?: string | null
+  class?: { code?: string | null; display?: string | null } | null
+  school?: {
+    id?: string | null
+    name?: string | null
+    address?: {
+      district?: { code?: string | null; display?: string | null } | null
+      division?: { code?: string | null; display?: string | null } | null
+    } | null
+  } | null
+  user?: { email?: string | null; phone?: string | null } | null
+}
+
+/**
+ * fetchStudentFullProfile() server call: the same GetProfile query Android
+ * uses for another student. Callers must gate this behind the server-verified
+ * can_view_profiles permission. Returns null when the server returns no
+ * profile (no inferred profile is fabricated).
+ */
+export async function fetchStudentFullProfile(
+  targetUserId: string,
+): Promise<StudentFullProfile | null> {
+  if (!targetUserId.trim()) return null
+  const response = await shikhoApi.graphql<{ profile?: StudentFullProfile | null }>(
+    'GetProfile',
+    `query GetProfile($user_id: String, $type: String!) {
+      profile(user_id: $user_id, type: $type) {
+        first_name last_name avatar gender dob shift
+        guardian_name guardian_mobile
+        ssc_board_name hsc_board_name
+        board_roll_number hsc_board_roll_number board_reg_number
+        study_group passing_year
+        class { code display }
+        school {
+          id name
+          address {
+            district { code display }
+            division { code display }
+          }
+        }
+        user { email phone }
+      }
+    }`,
+    { user_id: targetUserId, type: 'student' },
+  )
+  if (response.errors?.length) throw new Error(response.errors[0].message || 'Profile load failed')
+  return response.data?.profile ?? null
+}
