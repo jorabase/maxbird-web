@@ -518,3 +518,33 @@ export async function fetchMcqSessionFeedback(
   if (!core) throw new Error('Could not load solution')
   return core
 }
+
+export async function getMcqSession(
+  sessionId: string,
+): Promise<PracticeQuizSessionItem | null> {
+  const response = await shikhoApi.graphql<{
+    getMcqSession?: {
+      message?: string | null
+      session?: PracticeQuizSessionItem | null
+    } | null
+  }>(
+    'GetMcqSession',
+    `query GetMcqSession($session_id: String!) {
+      getMcqSession(session_id: $session_id) {
+        message
+        session {
+          exam_id expiry_time id is_final_submitted last_submitted_index
+          question_answer { given_ans id is_submitted submit_time }
+          questions {
+            id question_no title description difficulty_level allocated_marks
+            allocated_time has_math_equation markdown_version question_type source u_code
+            mcq_options { description no }
+          }
+          title quiz_type
+        }
+      }
+    }`,
+    { session_id: sessionId },
+  )
+  return response.data?.getMcqSession?.session ?? null
+}

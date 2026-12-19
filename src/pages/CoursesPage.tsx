@@ -25,6 +25,7 @@ const LessonPlayer = lazy(() => import('../components/LessonPlayer'))
 const PracticeQuizPanel = lazy(() => import('../components/PracticeQuizPanel'))
 const CourseCommercePanel = lazy(() => import('../components/CourseCommercePanel'))
 const SmartNotesPanel = lazy(() => import('../components/SmartNotesPanel'))
+const ChapterExamPanel = lazy(() => import('../components/ChapterExamPanel'))
 import { tr, usePreferences } from '../lib/preferences'
 
 export interface CourseProfile {
@@ -79,6 +80,7 @@ export default function CoursesPage({
   const [selectedLesson, setSelectedLesson] = useState<StudentLessonItem | null>(null)
   const [showPracticeQuiz, setShowPracticeQuiz] = useState(false)
   const [showSmartNotes, setShowSmartNotes] = useState(false)
+  const [showChapterExam, setShowChapterExam] = useState(false)
   const [commerceProgram, setCommerceProgram] = useState<EnrolledProgram | null>(null)
 
   const className = profile?.class?.code?.trim() ?? ''
@@ -282,6 +284,7 @@ export default function CoursesPage({
                   setSelectedLesson(null)
             setShowPracticeQuiz(false)
                   setShowSmartNotes(false)
+                  setShowChapterExam(false)
                 }}
                 type="button"
               >
@@ -314,6 +317,7 @@ export default function CoursesPage({
                   setSelectedLesson(null)
             setShowPracticeQuiz(false)
                   setShowSmartNotes(false)
+                  setShowChapterExam(false)
                 }}
                 type="button"
               >
@@ -379,6 +383,7 @@ export default function CoursesPage({
                     setSelectedLesson(null)
             setShowPracticeQuiz(false)
                     setShowSmartNotes(false)
+                    setShowChapterExam(false)
                   }}
                   type="button"
                 >
@@ -436,6 +441,15 @@ export default function CoursesPage({
                     ? tr(language, 'Hide smart notes', 'স্মার্ট নোট লুকান')
                     : tr(language, 'Smart Notes', 'স্মার্ট নোট')}
                 </button>
+                <button
+                  className="ghost-btn"
+                  onClick={() => setShowChapterExam((value) => !value)}
+                  type="button"
+                >
+                  {showChapterExam
+                    ? tr(language, 'Hide chapter exam', 'অধ্যায় পরীক্ষা লুকান')
+                    : tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা')}
+                </button>
               </div>
             </div>
 
@@ -476,6 +490,42 @@ export default function CoursesPage({
                   programId={selectedProgram.id}
                   subjectCode={selectedSubjectCode}
                   subjectTitle={selectedSubject?.display_bn || selectedSubjectCode}
+                />
+              </Suspense>
+            )}
+
+            {showChapterExam && (
+              <Suspense
+                fallback={
+                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                    {tr(language, 'Loading chapter exam…', 'অধ্যায় পরীক্ষা লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                <ChapterExamPanel
+                  context={{
+                    sessionId:
+                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson))?.session_id ||
+                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson))?.content_id ||
+                      '',
+                    lessonId:
+                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson))?.id || '',
+                    chapterId: selectedChapter.chapter_id || selectedChapter.id,
+                    altChapterId: selectedChapter.id,
+                    chapterName: selectedChapter.chapter_name || selectedChapter.name || '',
+                    subjectCode: selectedSubjectCode,
+                    subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
+                    examTitle:
+                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson))?.title ||
+                      selectedChapter.chapter_name ||
+                      selectedChapter.name ||
+                      tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'),
+                    classCode: profile?.class?.code,
+                    group: profile?.study_group,
+                    lesson: (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson)) ?? null,
+                    siblingLessons: lessonsQuery.data ?? [],
+                  }}
+                  programId={selectedProgram.id}
                 />
               </Suspense>
             )}
@@ -557,6 +607,33 @@ export default function CoursesPage({
               })}
             </div>
 
+            {selectedLesson && isLessonExam(selectedLesson) && (
+              <Suspense
+                fallback={
+                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                    {tr(language, 'Loading chapter exam…', 'অধ্যায় পরীক্ষা লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                <ChapterExamPanel
+                  context={{
+                    sessionId: selectedLesson.session_id || selectedLesson.content_id || '',
+                    lessonId: selectedLesson.id,
+                    chapterId: selectedChapter.chapter_id || selectedChapter.id,
+                    altChapterId: selectedChapter.id,
+                    chapterName: selectedChapter.chapter_name || selectedChapter.name || '',
+                    subjectCode: selectedSubjectCode,
+                    subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
+                    examTitle: selectedLesson.title || tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'),
+                    classCode: profile?.class?.code,
+                    group: profile?.study_group,
+                    lesson: selectedLesson,
+                    siblingLessons: lessonsQuery.data ?? [],
+                  }}
+                  programId={selectedProgram.id}
+                />
+              </Suspense>
+            )}
             {selectedLesson && resolvedLessonQuery.isLoading && (
               <div className="surface rounded-[2rem] p-8 text-center font-bold">
                 {tr(language, 'Preparing lesson…', 'লেসন প্রস্তুত হচ্ছে…')}
@@ -569,7 +646,7 @@ export default function CoursesPage({
                   : tr(language, 'Could not prepare this lesson', 'এই লেসন প্রস্তুত করা যায়নি')}
               </div>
             )}
-            {resolvedLessonQuery.data && (
+            {resolvedLessonQuery.data && !(selectedLesson && isLessonExam(selectedLesson)) && (
               <Suspense
                 fallback={
                   <div className="surface rounded-[2rem] p-8 text-center font-bold">
