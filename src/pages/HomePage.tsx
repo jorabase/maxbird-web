@@ -71,11 +71,13 @@ function formatLessonTime(value: string | null | undefined, language: 'bn' | 'en
 export default function HomePage({
   profile,
   userId,
+  canViewProfiles = false,
   onOpenCourses,
   onOpenLibrary,
 }: {
   profile?: CourseProfile
   userId: string
+  canViewProfiles?: boolean
   onOpenCourses: () => void
   onOpenLibrary: () => void
 }) {
@@ -334,6 +336,7 @@ export default function HomePage({
           }
         >
           <LiveClassPanel
+            canViewProfiles={canViewProfiles}
             lesson={selectedLiveLesson}
             onClose={() => setSelectedLiveLesson(null)}
             studentName={displayName || tr(language, 'Student', 'শিক্ষার্থী')}

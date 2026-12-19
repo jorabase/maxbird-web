@@ -29,6 +29,7 @@ const LibraryPage = lazy(() => import('./pages/LibraryPage'))
 const ReportPage = lazy(() => import('./pages/ReportPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 import HomePage from './pages/HomePage'
+import DeviceAccessGate from './components/DeviceAccessGate'
 
 type AuthStep = 'phone' | 'pin' | 'otp' | 'set-pin' | 'reset-success'
 type Tab = 'home' | 'courses' | 'library' | 'report' | 'settings'
@@ -433,7 +434,15 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
   )
 }
 
-function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void }) {
+function MainApp({
+  userId,
+  canViewProfiles,
+  onLogout,
+}: {
+  userId: string
+  canViewProfiles: boolean
+  onLogout: () => void
+}) {
   const { language, theme, toggleTheme } = usePreferences()
   const [tab, setTab] = useState<Tab>('home')
 
@@ -535,6 +544,7 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
 
         {tab === 'home' && (
           <HomePage
+            canViewProfiles={canViewProfiles}
             onOpenCourses={() => setTab('courses')}
             onOpenLibrary={() => setTab('library')}
             profile={profile}
@@ -542,7 +552,9 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
           />
         )}
 
-        {tab === 'courses' && <CoursesPage profile={profile} userId={userId} />}
+        {tab === 'courses' && (
+          <CoursesPage canViewProfiles={canViewProfiles} profile={profile} userId={userId} />
+        )}
 
         {tab === 'library' && (
           <Suspense
@@ -600,7 +612,7 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
   )
 }
 
-export default function App() {
+function AuthenticatedApp({ canViewProfiles }: { canViewProfiles: boolean }) {
   const queryClient = useQueryClient()
   const sessionQuery = useQuery({
     queryKey: ['session'],
@@ -635,6 +647,7 @@ export default function App() {
 
   return (
     <MainApp
+      canViewProfiles={canViewProfiles}
       onLogout={async () => {
         try {
           await logoutOneSignal()
@@ -646,5 +659,15 @@ export default function App() {
       }}
       userId={sessionQuery.data.user_id}
     />
+  )
+}
+
+export default function App() {
+  // Android gate order: approved device first, then account login/app.
+  // Account logout therefore does not clear browser-device approval.
+  return (
+    <DeviceAccessGate>
+      {(canViewProfiles) => <AuthenticatedApp canViewProfiles={canViewProfiles} />}
+    </DeviceAccessGate>
   )
 }

@@ -34,9 +34,6 @@ const AUTH_ROUTES: Record<string, string> = {
 }
 
 const SUPABASE_RPCS = new Set([
-  'check_student_verification_status',
-  'request_student_verification',
-  'verify_device_heartbeat',
   'get_student_course_commerce_status',
   'request_course_purchase_access',
   'submit_course_payment_transaction',
@@ -280,6 +277,378 @@ async function handleSupabase(
   })
 }
 
+
+
+// Device access gate (Android DeviceActivationRepository.kt /
+// DeviceActivationScreen.kt). The browser never calls the verification RPCs
+// directly and never receives the device session token: these dedicated
+// routes build the exact web payload server-side and keep the heartbeat token
+// in an HttpOnly cookie. Website approval is a separate browser device row;
+// it does not read or change Android hardware identity or app settings.
+const ACCESS_DEVICE_TOKEN_COOKIE = 'mb_access_device_token'
+const ACCESS_BLOCKED_STATUSES = new Set([
+  'blocked',
+  'banned',
+  'rejected',
+  'revoked',
+  'disabled',
+  'suspended',
+])
+
+type AccessStatus = 'not_requested' | 'pending' | 'approved' | 'blocked' | 'error'
+
+interface AccessResult {
+  status: AccessStatus
+  is_approved: boolean
+  can_view_profiles: boolean | null
+  reason: string
+  student_name: string
+}
+
+function sanitizeAccessText(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string') return ''
+  return [...value]
+    .map((char) => {
+      const code = char.charCodeAt(0)
+      return code <= 31 || code === 127 ? ' ' : char
+    })
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength)
+}
+
+function sanitizeAccessPhone(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const digits = value
+    .replace(/[০-৯]/g, (digit) => String('০১২৩৪৫৬৭৮৯'.indexOf(digit)))
+    .replace(/\D/g, '')
+    .slice(0, 15)
+  return digits.length >= 10 ? digits : ''
+}
+
+async function webDeviceHash(deviceId: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`maxbird-web:${deviceId}`),
+  )
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+function webDisplayDeviceId(deviceHash: string): string {
+  return `WEB-${deviceHash.slice(0, 8).toUpperCase()}`
+}
+
+function browserNameFromUserAgent(userAgent: string): string {
+  if (/Edg\//.test(userAgent)) return 'Microsoft Edge'
+  if (/OPR\//.test(userAgent)) return 'Opera'
+  if (/Firefox\//.test(userAgent)) return 'Firefox'
+  if (/Chrome\//.test(userAgent)) return 'Chrome'
+  if (/Safari\//.test(userAgent)) return 'Safari'
+  return 'Web Browser'
+}
+
+function platformFromUserAgent(userAgent: string): string {
+  if (/Android/i.test(userAgent)) return 'Android'
+  if (/iPhone|iPad|iPod/i.test(userAgent)) return 'iOS'
+  if (/Windows/i.test(userAgent)) return 'Windows'
+  if (/Macintosh|Mac OS/i.test(userAgent)) return 'macOS'
+  if (/Linux/i.test(userAgent)) return 'Linux'
+  return 'Web'
+}
+
+async function callSupabaseRpc(
+  env: Env,
+  name: string,
+  payload: Record<string, unknown>,
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null }> {
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+    return { ok: false, status: 503, data: null }
+  }
+  const base = env.SUPABASE_URL.replace(/\/$/, '')
+  const response = await fetch(`${base}/rest/v1/rpc/${encodeURIComponent(name)}`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      apikey: env.SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
+    },
+    body: JSON.stringify(payload),
+  })
+  const parsed = (await response.json().catch(() => null)) as unknown
+  const data = Array.isArray(parsed)
+    ? ((parsed[0] as Record<string, unknown> | undefined) ?? null)
+    : parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)
+      : null
+  return { ok: response.ok, status: response.status, data }
+}
+
+function accessString(data: Record<string, unknown> | null, keys: string[]): string {
+  for (const key of keys) {
+    const value = sanitizeAccessText(data?.[key], 500)
+    if (value && value.toLowerCase() !== 'null') return value
+  }
+  return ''
+}
+
+function normalizeAccessResult(
+  data: Record<string, unknown> | null,
+  fallbackStatus: AccessStatus = 'error',
+): AccessResult & { token: string } {
+  const rawStatus = accessString(data, ['status']).toLowerCase()
+  const isBanned = data?.is_banned === true || data?.banned === true
+  const isBlocked = data?.is_blocked === true || data?.blocked === true
+  const reason = accessString(data, ['ban_reason', 'rejection_reason', 'reason', 'message'])
+  const studentName = accessString(data, ['student_name', 'student_note'])
+  const token = accessString(data, ['session_token', 'token'])
+  const canViewProfiles =
+    typeof data?.can_view_profiles === 'boolean' ? data.can_view_profiles : null
+
+  let status: AccessStatus
+  if (isBanned || isBlocked || ACCESS_BLOCKED_STATUSES.has(rawStatus)) {
+    status = 'blocked'
+  } else if (rawStatus === 'active' || rawStatus === 'approved' || data?.is_approved === true) {
+    status = 'approved'
+  } else if (rawStatus === 'pending' || rawStatus === 'requested') {
+    status = 'pending'
+  } else if (rawStatus === 'unverified' || rawStatus === 'none' || rawStatus === '') {
+    status = fallbackStatus === 'error' && !data ? 'error' : 'not_requested'
+  } else if (rawStatus === 'error' || data?.success === false) {
+    status = 'error'
+  } else {
+    status = fallbackStatus
+  }
+
+  return {
+    status,
+    is_approved: status === 'approved',
+    can_view_profiles: status === 'approved' ? canViewProfiles === true : false,
+    reason:
+      status === 'blocked'
+        ? reason || 'Access on this device has been suspended.'
+        : status === 'error'
+          ? reason || 'Could not verify this device. Please try again.'
+          : '',
+    student_name: studentName,
+    token,
+  }
+}
+
+function accessResponse(result: AccessResult & { token?: string }, httpStatus = 200): Response {
+  const { token, ...safeResult } = result
+  const cookies: string[] = []
+  if (result.status === 'approved' && token) {
+    cookies.push(cookie(ACCESS_DEVICE_TOKEN_COOKIE, token, 60 * 60 * 24 * 365))
+  } else if (result.status !== 'approved') {
+    cookies.push(clearCookie(ACCESS_DEVICE_TOKEN_COOKIE))
+  }
+  return withCookies(json(safeResult, httpStatus), cookies)
+}
+
+async function accessDeviceIdentity(
+  body: Record<string, unknown>,
+  request: Request,
+): Promise<
+  | {
+      deviceHash: string
+      displayDeviceId: string
+      deviceModel: string
+      deviceBrand: string
+    }
+  | Response
+> {
+  const deviceId = sanitizeAccessText(body.device_id, 64).toLowerCase()
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(deviceId)) {
+    return json(
+      {
+        status: 'error',
+        is_approved: false,
+        can_view_profiles: false,
+        reason: 'Invalid browser device identity.',
+        student_name: '',
+      },
+      400,
+    )
+  }
+  const deviceHash = await webDeviceHash(deviceId)
+  const userAgent = request.headers.get('User-Agent') ?? ''
+  const browser =
+    sanitizeAccessText(body.browser_name, 60) || browserNameFromUserAgent(userAgent)
+  const platform =
+    sanitizeAccessText(body.browser_platform, 60) || platformFromUserAgent(userAgent)
+  return {
+    deviceHash,
+    displayDeviceId: webDisplayDeviceId(deviceHash),
+    deviceModel: sanitizeAccessText(`${browser} on ${platform}`, 120) || 'Web Browser',
+    deviceBrand: browser || 'Web Browser',
+  }
+}
+
+async function handleAccessCheckOrRequest(
+  route: string,
+  request: Request,
+  env: Env,
+  cookies: Record<string, string>,
+): Promise<Response> {
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+    return json(
+      {
+        status: 'error',
+        is_approved: false,
+        can_view_profiles: false,
+        reason: 'Server connection is not configured.',
+        student_name: '',
+      },
+      503,
+    )
+  }
+
+  const body = await readJson(request)
+  const identity = await accessDeviceIdentity(body, request)
+  if (identity instanceof Response) return identity
+
+  // p_app_version is deliberately empty for web. Sending a web version string
+  // would trip the Android required-version gate; the live RPC skips that
+  // gate for an omitted/empty version.
+  const commonPayload = {
+    p_device_hash: identity.deviceHash,
+    p_display_device_id: identity.displayDeviceId,
+    p_device_model: identity.deviceModel,
+    p_device_brand: identity.deviceBrand,
+    p_android_version: 'Web Browser',
+    p_app_version: '',
+  }
+
+  if (route === 'access/check') {
+    const upstream = await callSupabaseRpc(
+      env,
+      'check_student_verification_status',
+      commonPayload,
+    )
+    if (!upstream.ok || !upstream.data) {
+      return accessResponse(
+        {
+          status: 'error',
+          is_approved: false,
+          can_view_profiles: false,
+          reason: 'Please check your internet connection and try again.',
+          student_name: '',
+        },
+        502,
+      )
+    }
+    return accessResponse(normalizeAccessResult(upstream.data))
+  }
+
+  const studentName = sanitizeAccessText(body.student_name, 100)
+  const studentPhone =
+    sanitizeAccessPhone(cookies.mb_phone) || sanitizeAccessPhone(body.student_phone)
+  const studentClass = sanitizeAccessText(body.student_class, 60)
+  const studentNote = [studentName, studentPhone, studentClass]
+    .filter(Boolean)
+    .join(' | ')
+    .slice(0, 220)
+
+  const upstream = await callSupabaseRpc(env, 'request_student_verification', {
+    ...commonPayload,
+    p_student_note: studentNote,
+    p_app_signature: 'WEB_MAXBIRD',
+  })
+  if (!upstream.ok || !upstream.data) {
+    return accessResponse(
+      {
+        status: 'error',
+        is_approved: false,
+        can_view_profiles: false,
+        reason: 'Could not submit request. Please try again.',
+        student_name: studentName,
+      },
+      502,
+    )
+  }
+  const result = normalizeAccessResult(upstream.data, 'pending')
+  return accessResponse(
+    { ...result, student_name: result.student_name || studentName },
+    result.status === 'error' ? 502 : 200,
+  )
+}
+
+async function handleAccessHeartbeat(
+  request: Request,
+  env: Env,
+  cookies: Record<string, string>,
+): Promise<Response> {
+  const body = await readJson(request)
+  const identity = await accessDeviceIdentity(body, request)
+  if (identity instanceof Response) return identity
+
+  const token = cookies[ACCESS_DEVICE_TOKEN_COOKIE] ?? ''
+  if (!token) {
+    return json(
+      {
+        status: 'error',
+        is_approved: false,
+        can_view_profiles: null,
+        reason: 'NO_TOKEN',
+        student_name: '',
+      },
+      401,
+    )
+  }
+
+  const upstream = await callSupabaseRpc(env, 'verify_device_heartbeat', {
+    p_device_hash: identity.deviceHash,
+    p_token: token,
+    p_app_version: '',
+  })
+  if (!upstream.ok || !upstream.data) {
+    // Network/upstream failure is not approval and not revocation. The client
+    // keeps an already-approved session but never enters on this response.
+    return json(
+      {
+        status: 'error',
+        is_approved: false,
+        can_view_profiles: null,
+        reason: 'Heartbeat verification unreachable',
+        student_name: '',
+      },
+      502,
+    )
+  }
+
+  const data = upstream.data
+  const rawStatus = accessString(data, ['status']).toLowerCase()
+  const blocked =
+    data.is_banned === true ||
+    data.banned === true ||
+    data.is_blocked === true ||
+    data.blocked === true ||
+    ACCESS_BLOCKED_STATUSES.has(rawStatus)
+  if (data.valid === true && !blocked) {
+    return json({
+      status: 'approved',
+      is_approved: true,
+      can_view_profiles:
+        typeof data.can_view_profiles === 'boolean' ? data.can_view_profiles : null,
+      reason: '',
+      student_name: accessString(data, ['student_name', 'student_note']),
+    })
+  }
+
+  return accessResponse({
+    status: blocked ? 'blocked' : 'not_requested',
+    is_approved: false,
+    can_view_profiles: false,
+    reason:
+      accessString(data, ['ban_reason', 'rejection_reason', 'reason', 'message']) ||
+      'Access on this device has been suspended.',
+    student_name: accessString(data, ['student_name', 'student_note']),
+  })
+}
 
 function extractPublicOrigin(rawUrl: string): string {
   try {
@@ -810,6 +1179,17 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         }
       }
       return upstream
+    }
+
+    if (
+      (route === 'access/check' || route === 'access/request') &&
+      request.method === 'POST'
+    ) {
+      return handleAccessCheckOrRequest(route, request, env, cookies)
+    }
+
+    if (route === 'access/heartbeat' && request.method === 'POST') {
+      return handleAccessHeartbeat(request, env, cookies)
     }
 
     if (route.startsWith('supabase/')) {

@@ -77,9 +77,11 @@ function accessLabel(state: string, language: 'bn' | 'en'): string {
 export default function CoursesPage({
   profile,
   userId,
+  canViewProfiles = false,
 }: {
   profile?: CourseProfile
   userId: string
+  canViewProfiles?: boolean
 }) {
   const { language } = usePreferences()
   const [selectedProgram, setSelectedProgram] = useState<EnrolledProgram | null>(null)
@@ -421,6 +423,7 @@ export default function CoursesPage({
         {dashboardClassLesson && isLessonLiveNow(dashboardClassLesson) && (
           <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading live class...', 'লাইভ ক্লাসের তথ্য লোড হচ্ছে...')}</div>}>
             <LiveClassPanel
+              canViewProfiles={canViewProfiles}
               lesson={dashboardClassLesson}
               onClose={() => setDashboardClassLesson(null)}
               studentName={[profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || tr(language, 'Student', 'শিক্ষার্থী')}
@@ -748,6 +751,7 @@ export default function CoursesPage({
                   }
                 >
                   <LiveClassPanel
+                    canViewProfiles={canViewProfiles}
                     lesson={selectedLesson}
                     onClose={() => setSelectedLesson(null)}
                     studentName={
