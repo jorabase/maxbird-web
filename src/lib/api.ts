@@ -201,6 +201,22 @@ export const shikhoApi = {
   supabaseTable<T>(name: string, query = '') {
     return requestJson<T>(`/api/supabase/table/${encodeURIComponent(name)}${query}`)
   },
+
+  analyticsQuarterly<T>(programId: string, phaseId: string) {
+    return requestJson<T>(
+      `/api/analytics/quarterly/${encodeURIComponent(programId)}/${encodeURIComponent(phaseId)}`,
+    )
+  },
+
+  analyticsTrend<T>(phaseId: string, metric = 'class_completion') {
+    return requestJson<T>(
+      `/api/analytics/trend/${encodeURIComponent(phaseId)}?metric=${encodeURIComponent(metric)}&compare_phase_id=no_compare`,
+    )
+  },
+
+  analyticsRankings<T>(body: Record<string, unknown>) {
+    return postJson<T>('/api/analytics/rankings', body)
+  },
 }
 
 export const GET_PROFILE_QUERY =

@@ -412,6 +412,66 @@ async function handleLibrary(
   return json({ error: 'Not found' }, 404)
 }
 
+
+async function handleAnalytics(
+  route: string,
+  request: Request,
+  cookies: Record<string, string>,
+): Promise<Response> {
+  if (!cookies.mb_access_token) return json({ error: 'Please sign in first.' }, 401)
+
+  let upstreamPath = ''
+  let method = 'GET'
+  let body: Record<string, unknown> | undefined
+  const parts = route.split('/').map((part) => decodeURIComponent(part))
+
+  if (
+    request.method === 'GET' &&
+    parts.length === 4 &&
+    parts[0] === 'analytics' &&
+    parts[1] === 'quarterly' &&
+    parts[2] &&
+    parts[3]
+  ) {
+    upstreamPath = `/api/v1/results/quarterly/quarter/${encodeURIComponent(parts[2])}/${encodeURIComponent(parts[3])}`
+  } else if (
+    request.method === 'GET' &&
+    parts.length === 3 &&
+    parts[0] === 'analytics' &&
+    parts[1] === 'trend' &&
+    parts[2]
+  ) {
+    const incoming = new URL(request.url)
+    const metric = incoming.searchParams.get('metric') || 'class_completion'
+    const compare = incoming.searchParams.get('compare_phase_id') || 'no_compare'
+    upstreamPath = `/api/v1/results/quarterly/performance/trend/${encodeURIComponent(parts[2])}?metric=${encodeURIComponent(metric)}&compare_phase_id=${encodeURIComponent(compare)}`
+  } else if (request.method === 'POST' && route === 'analytics/rankings') {
+    upstreamPath = '/api/v1/results/rankings'
+    method = 'POST'
+    body = await readJson(request)
+  } else {
+    return json({ error: 'Not found' }, 404)
+  }
+
+  const send = (accessToken: string) =>
+    fetch(`${ANALYTICS_BASE_URL}${upstreamPath}`, {
+      method,
+      headers: upstreamHeaders(accessToken),
+      body: body ? JSON.stringify(body) : undefined,
+    })
+
+  let response = await send(cookies.mb_access_token)
+  let extraCookies: string[] = []
+  if (response.status === 401) {
+    const refreshed = await refreshTokens(cookies)
+    if (refreshed) {
+      extraCookies = refreshed.cookies
+      response = await send(refreshed.accessToken)
+    }
+  }
+  return withCookies(response, extraCookies)
+}
+
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context
   const url = new URL(request.url)
@@ -460,8 +520,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       return handleSupabase(kind, name, request, env)
     }
 
-    // Analytics routes are added module-by-module with an explicit allowlist.
-    void ANALYTICS_BASE_URL
+    if (route.startsWith('analytics/')) {
+      return handleAnalytics(route, request, cookies)
+    }
+
     return json({ error: 'Not found' }, 404)
   } catch (error) {
     return json(

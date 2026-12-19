@@ -25,10 +25,11 @@ import {
 import { tr, usePreferences } from './lib/preferences'
 import CoursesPage from './pages/CoursesPage'
 const LibraryPage = lazy(() => import('./pages/LibraryPage'))
+const ReportPage = lazy(() => import('./pages/ReportPage'))
 import HomePage from './pages/HomePage'
 
 type AuthStep = 'phone' | 'pin' | 'otp' | 'set-pin' | 'reset-success'
-type Tab = 'home' | 'courses' | 'library' | 'settings'
+type Tab = 'home' | 'courses' | 'library' | 'report' | 'settings'
 
 interface ProfileData {
   profile?: {
@@ -456,6 +457,7 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
     { id: 'home' as const, icon: Home, label: tr(language, 'Home', 'হোম') },
     { id: 'courses' as const, icon: BookOpen, label: tr(language, 'Courses', 'পাঠক্রম') },
     { id: 'library' as const, icon: Library, label: tr(language, 'Library', 'লাইব্রেরি') },
+    { id: 'report' as const, icon: Trophy, label: tr(language, 'Report', 'রিপোর্ট') },
     { id: 'settings' as const, icon: Settings, label: tr(language, 'Settings', 'সেটিংস') },
   ]
 
@@ -540,6 +542,18 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
             }
           >
             <LibraryPage />
+          </Suspense>
+        )}
+
+        {tab === 'report' && (
+          <Suspense
+            fallback={
+              <div className="surface rounded-[2rem] p-10 text-center font-bold">
+                {tr(language, 'Loading report…', 'রিপোর্ট লোড হচ্ছে…')}
+              </div>
+            }
+          >
+            <ReportPage profile={profile} userId={userId} />
           </Suspense>
         )}
 
