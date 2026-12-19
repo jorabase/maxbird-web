@@ -1,10 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import Hls from 'hls.js'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowLeft,
   Bookmark,
-  BookmarkCheck,
+  BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  LibraryBig,
+  Presentation,
+  CalendarClock,
   FileText,
   Gauge,
   Headphones,
@@ -47,6 +54,8 @@ import { buildClassContentJson, isSavedItem, toggleSavedItem } from '../lib/save
 import SlideViewerDialog, { type SlideViewerItem } from './SlideViewerDialog'
 import AmbientAudioVisualizer from './AmbientAudioVisualizer'
 
+const SmartNotesPanel = lazy(() => import('./SmartNotesPanel'))
+
 interface LessonPlayerProps {
   lesson: StudentLessonItem
   videoUrl: string | null
@@ -59,6 +68,8 @@ interface LessonPlayerProps {
   chapterId?: string | null
   chapterName?: string | null
   watermark: string
+  onBack?: () => void
+  onRefreshLesson?: () => void
 }
 
 // PlayerSettingsDialogs.PlaybackSpeedDialog presets. The dialog also allows
@@ -478,11 +489,14 @@ export default function LessonPlayer({
   slideUrl,
   attachments,
   topicVideos,
+  programId,
   phaseId,
   subjectCode,
   chapterId,
   chapterName,
   watermark,
+  onBack,
+  onRefreshLesson,
 }: LessonPlayerProps) {
   const { language } = usePreferences()
   const queryClient = useQueryClient()
@@ -525,6 +539,10 @@ export default function LessonPlayer({
   } | null>(null)
   const [activeSlideIndex, setActiveSlideIndex] = useState<number | null>(null)
   const [activeTopic, setActiveTopic] = useState<TopicFullItem | null>(null)
+  const [topicsExpanded, setTopicsExpanded] = useState(true)
+  const [notesMode, setNotesMode] = useState<'chapter' | 'subject' | null>(null)
+  const [manualZoom, setManualZoom] = useState(1)
+  const [slideRefreshing, setSlideRefreshing] = useState(false)
   const [currentLevelIndex, setCurrentLevelIndex] = useState(-1)
   const [retryNonce, setRetryNonce] = useState(0)
   const [probeRequestedBase, setProbeRequestedBase] = useState<string | null>(null)
@@ -533,7 +551,7 @@ export default function LessonPlayer({
   // lesson change never briefly plays the previous lesson's fallback index.
   const candidateStreams = useMemo(() => {
     const raw = lessonCandidateStreamUrls(lesson)
-    const list = videoUrl && !raw.includes(videoUrl) ? [videoUrl, ...raw] : raw
+    const list = raw.length ? raw : videoUrl ? [videoUrl] : []
     return [...new Set(list.filter((url) => url?.trim()))]
   }, [lesson, videoUrl])
   const [streamSelection, setStreamSelection] = useState<{
@@ -657,6 +675,9 @@ export default function LessonPlayer({
     setScreenLocked(false)
     setShowUnlockPill(false)
     setResumeText(null)
+    setSaveMessage('')
+    setNotesMode(null)
+    setManualZoom(1)
     setBrightness(1)
     setCurrentLevelIndex(-1)
     setProbeRequestedBase(null)
@@ -724,6 +745,18 @@ export default function LessonPlayer({
 
     const restoreProgress = async () => {
       if (targetMs <= 1000) {
+        // Synchronous cache first (Android SharedPreferences).
+        try {
+          const pos = Number(localStorage.getItem(`pos_${videoKey}`) ?? 0)
+          const dur = Number(localStorage.getItem(`dur_${videoKey}`) ?? 0)
+          const done = localStorage.getItem(`done_${videoKey}`) === 'true'
+          if (pos > 5000 && (dur <= 0 || pos < dur - 10000) && !done) {
+            targetMs = pos
+            targetFromDb = true
+            applyTarget()
+            return
+          }
+        } catch { /* fall through to Dexie */ }
         const saved =
           (await db.videoPlaybackProgress.get(videoKey).catch(() => undefined)) ??
           (legacyVideoKey !== videoKey
@@ -965,6 +998,19 @@ export default function LessonPlayer({
       totalDurationMs > 0 &&
       (lastPositionMs >= totalDurationMs * 0.8 ||
         totalDurationMs - lastPositionMs < 15000)
+    // Synchronous layer (Android SharedPreferences) so resume is instant
+    // and survives tab close; Dexie remains the structured store.
+    try {
+      localStorage.setItem(`pos_${videoKey}`, String(lastPositionMs))
+      localStorage.setItem(`dur_${videoKey}`, String(totalDurationMs))
+      localStorage.setItem(`done_${videoKey}`, String(isCompleted))
+      localStorage.setItem(`time_${videoKey}`, String(Date.now()))
+      if (lesson.content_id?.trim()) localStorage.setItem(`meta_cid_${videoKey}`, lesson.content_id)
+      if (lesson.live_class?.id?.trim()) localStorage.setItem(`meta_lcid_${videoKey}`, lesson.live_class.id)
+      if (activeStreamUrl?.trim()) localStorage.setItem(`meta_url_${videoKey}`, activeStreamUrl)
+      const metaChapter = chapterId ?? lesson.chapter_id ?? lesson.live_class?.chapter_id
+      if (metaChapter?.trim()) localStorage.setItem(`meta_chap_${videoKey}`, metaChapter)
+    } catch { /* storage unavailable */ }
     const subjectNameForSave =
       lesson.subject_name ?? lesson.live_class?.subject_name ?? null
     const titleForSave =
@@ -1171,6 +1217,14 @@ export default function LessonPlayer({
     pendingResumeMsRef.current = 0
     setResumeText(null)
     await db.videoPlaybackProgress.delete(videoKey).catch(() => undefined)
+    if (legacyVideoKey !== videoKey) {
+      await db.videoPlaybackProgress.delete(legacyVideoKey).catch(() => undefined)
+    }
+    try {
+      for (const prefix of ['pos_', 'dur_', 'done_', 'time_']) {
+        localStorage.removeItem(`${prefix}${videoKey}`)
+      }
+    } catch { /* ignore */ }
     showToast(tr(language, 'Playing from beginning', 'শুরু থেকে প্লে করা হচ্ছে'))
   }
 
@@ -1352,6 +1406,7 @@ export default function LessonPlayer({
   }
 
   const onGesturePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (event.pointerType === 'mouse' && event.button !== 0) return
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -1384,7 +1439,24 @@ export default function LessonPlayer({
     void rect
   }
 
+  const pinchRef = useRef<{ distance: number; zoom: number } | null>(null)
+  const activePointersRef = useRef(new Map<number, { x: number; y: number }>())
+
   const onGesturePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (activePointersRef.current.size === 2 && !screenLocked) {
+      const [a, b] = [...activePointersRef.current.values()]
+      const distance = Math.hypot(a.x - b.x, a.y - b.y)
+      if (!pinchRef.current) {
+        pinchRef.current = { distance, zoom: manualZoom }
+      } else if (pinchRef.current.distance > 0) {
+        const next = Math.min(4, Math.max(1, pinchRef.current.zoom * (distance / pinchRef.current.distance)))
+        setManualZoom(next)
+      }
+      if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current)
+      stopTemporaryFastForward()
+      return
+    }
     const pointer = pointerRef.current
     const container = containerRef.current
     if (!pointer || pointer.id !== event.pointerId || !container) return
@@ -1411,6 +1483,8 @@ export default function LessonPlayer({
   }
 
   const onGesturePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(event.pointerId)
+    if (activePointersRef.current.size < 2) pinchRef.current = null
     const pointer = pointerRef.current
     pointerRef.current = null
     if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current)
@@ -1440,7 +1514,8 @@ export default function LessonPlayer({
       if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current)
       navigator.vibrate?.(10)
       if (side === 'center') {
-        void togglePlay()
+        if (manualZoom > 1.05) setManualZoom(1)
+        else void togglePlay()
       } else {
         seekBy(side === 'left' ? -SEEK_STEP_SECONDS : SEEK_STEP_SECONDS)
         setDoubleTap((current) => ({
@@ -1593,6 +1668,27 @@ export default function LessonPlayer({
       : resizeMode === 'zoom'
         ? tr(language, 'Zoom', 'জুম')
         : tr(language, 'Fill', 'ফুল')
+  const topicTitles = (lesson.topics?.length ? lesson.topics : (lesson.live_class?.topics ?? []))
+    .map((topic) => topic.title ?? topic.name ?? topic.description)
+    .filter((title): title is string => Boolean(title?.trim()))
+  const lessonDateRaw = lesson.live_class?.start_time ?? lesson.start_time
+  const lessonDate = lessonDateRaw ? new Date(lessonDateRaw) : null
+  const startMs = Date.parse(lesson.live_class?.start_time ?? lesson.start_time ?? '')
+  const endMs = Date.parse(lesson.live_class?.end_time ?? lesson.end_time ?? '')
+  const nowMs = Date.now()
+  const isUpcomingLesson = Number.isFinite(startMs) && nowMs < startMs - 5 * 60 * 1000
+  const isProcessingLesson =
+    !activeStreamUrl && Number.isFinite(endMs) && nowMs >= endMs
+  const placeholderTitle = isUpcomingLesson
+    ? tr(language, 'Upcoming Live', 'আপকামিং লাইভ')
+    : isProcessingLesson
+      ? tr(language, 'Processing Recording', 'রেকর্ড প্রসেসিং হচ্ছে')
+      : tr(language, 'Recording link unavailable', 'এই ক্লাসের রেকর্ডিং লিংক পাওয়া যায়নি')
+  const placeholderBody = isUpcomingLesson
+    ? `${tr(language, 'Scheduled:', 'নির্ধারিত সময়:')} ${new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-GB', { timeZone: 'Asia/Dhaka', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(startMs))}`
+    : isProcessingLesson
+      ? tr(language, 'Recordings are usually added within 1 hour after the live class ends.', 'লাইভ ক্লাস শেষের ১ ঘণ্টার মধ্যে সাধারণত রেকর্ডিং যোগ হয়।')
+      : tr(language, 'The recording link for this class is not available yet. Please check again later.', 'এই ক্লাসের রেকর্ডিং লিংক এখনো পাওয়া যায়নি। পরে আবার দেখুন।')
   const pipSupported =
     typeof document !== 'undefined' &&
     (document.pictureInPictureEnabled ||
@@ -1655,21 +1751,29 @@ export default function LessonPlayer({
             playsInline
             preload="auto"
             ref={videoRef}
-            style={{ filter: `brightness(${brightness})` }}
+            style={{ filter: `brightness(${brightness})`, transform: manualZoom > 1 ? `scale(${manualZoom})` : undefined }}
           />
         ) : (
           <div className="absolute inset-0 grid place-items-center p-6 text-center text-white sm:p-8">
             <div>
               <p className="font-display text-xl font-extrabold sm:text-2xl">
-                {tr(language, 'Video is not available yet', 'ভিডিও এখনো পাওয়া যায়নি')}
+                {placeholderTitle}
               </p>
               <p className="mt-2 text-sm text-white/70 sm:text-base">
-                {tr(
-                  language,
-                  'The server did not return a playable recording for this lesson.',
-                  'সার্ভার এই লেসনের জন্য চালানোর মতো রেকর্ডিং দেয়নি।',
-                )}
+                {placeholderBody}
               </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {onRefreshLesson && (
+                  <button className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#2563EB] px-4 py-2 text-sm font-bold text-white" onClick={onRefreshLesson} type="button">
+                    <RefreshCw size={16} /> {tr(language, 'Refresh', 'রিফ্রেশ')}
+                  </button>
+                )}
+                {slideItems.length > 0 && (
+                  <button className="inline-flex items-center gap-1.5 rounded-[10px] border border-white/45 px-4 py-2 text-sm font-semibold text-white" onClick={() => openSlide(0)} type="button">
+                    <FileText size={16} /> {tr(language, 'Read Lecture Slides & Notes', 'লেকচার স্লাইড ও নোটস পড়ুন')}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -1796,7 +1900,7 @@ export default function LessonPlayer({
         {error && activeStreamUrl && (
           <div className="absolute inset-0 z-40 grid place-items-center bg-[#0F172A]/90 p-4 text-center text-white sm:p-6">
             <div className="max-w-md">
-              <MonitorPlay className="mx-auto text-amber-400" size={38} />
+              <CircleAlert className="mx-auto text-amber-400" size={38} />
               <p className="mt-3 text-base font-bold sm:text-lg">{error.title}</p>
               <p className="mt-1.5 text-xs leading-relaxed text-white/85 sm:text-sm">
                 {error.details}
@@ -1810,9 +1914,18 @@ export default function LessonPlayer({
                   <RefreshCw size={16} />
                   {tr(language, 'Retry', 'পুনরায় চেষ্টা')}
                 </button>
-                {slideItems.length > 0 && (
+                {onRefreshLesson && (
                   <button
                     className="inline-flex items-center gap-1.5 rounded-[10px] border border-white/45 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10"
+                    onClick={onRefreshLesson}
+                    type="button"
+                  >
+                    {tr(language, 'Reload', 'রিলোড')}
+                  </button>
+                )}
+                {slideItems.length > 0 && (
+                  <button
+                    className="inline-flex items-center gap-1.5 rounded-[10px] px-4 py-2 text-sm font-semibold text-sky-300 transition hover:bg-white/10"
                     onClick={() => openSlide(0)}
                     type="button"
                   >
@@ -1838,18 +1951,23 @@ export default function LessonPlayer({
               }`}
               onPointerDown={(event) => event.stopPropagation()}
             >
-              <div className="flex items-start gap-3 pr-[44%] sm:pr-48">
-                <div className="min-w-0">
-                  <p className="truncate text-[13px] font-bold leading-tight sm:text-[15px]">
-                    {lesson.title || tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
-                  </p>
-                  {subjectName && (
-                    <p className="mt-0.5 truncate text-[11px] font-semibold text-white/70">
-                      {subjectName}
-                      {lesson.chapter_name ? ` • ${lesson.chapter_name}` : ''}
-                    </p>
-                  )}
-                </div>
+              <div className="flex items-center gap-2.5 pr-[44%] sm:pr-48">
+                {onBack && (
+                  <button
+                    aria-label={tr(language, 'Back', 'পেছনে')}
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/15 transition hover:bg-white/25"
+                    onClick={() => {
+                      if (isFullscreen) void toggleFullscreen()
+                      else onBack()
+                    }}
+                    type="button"
+                  >
+                    <ArrowLeft size={18} />
+                  </button>
+                )}
+                <p className="min-w-0 truncate text-[13px] font-bold leading-tight sm:text-[15px]">
+                  {lesson.title || tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
+                </p>
               </div>
               <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:justify-end">
                 {isFullscreen && (
@@ -1911,7 +2029,7 @@ export default function LessonPlayer({
                   type="button"
                 >
                   <Gauge size={14} />
-                  {toLocalizedDigits(formatSpeed(speed), language)}
+                  {formatSpeed(speed)}
                 </button>
                 {pipSupported && (
                   <button
@@ -2015,7 +2133,7 @@ export default function LessonPlayer({
                 {panel === 'speed' ? (
                   <div>
                     <p className="mx-auto w-fit rounded-2xl border border-[#38BDF8]/30 bg-[#0284C7]/15 px-6 py-1.5 font-display text-3xl font-extrabold text-[#38BDF8]">
-                      {toLocalizedDigits(speed.toFixed(2), language)}x
+                      {speed.toFixed(2)}x
                     </p>
                     <div className="mt-3 grid grid-cols-4 gap-1.5">
                       {[-0.1, -0.05, 0.05, 0.1].map((delta) => (
@@ -2042,13 +2160,13 @@ export default function LessonPlayer({
                     <p className="mt-2 text-xs font-semibold text-white/60">
                       {tr(language, 'Presets:', 'দ্রুত নির্বাচন:')}
                     </p>
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                       {SPEEDS.map((preset) => {
                         const selected = Math.abs(speed - preset) < 0.02
                         return (
                           <button
                             aria-pressed={selected}
-                            className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                            className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
                               selected
                                 ? 'bg-[#0284C7] text-white'
                                 : 'bg-white/10 text-white/85 hover:bg-white/20'
@@ -2093,7 +2211,7 @@ export default function LessonPlayer({
                       <span className="min-w-0 flex-1">
                         <span className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-extrabold">
-                            {tr(language, 'Auto', 'অটো (Auto)')}
+                            {tr(language, 'Auto', 'অটো')}
                           </span>
                           <span className="rounded-md bg-[#0284C7] px-1.5 py-0.5 text-[10px] font-extrabold">
                             AUTO
@@ -2107,7 +2225,7 @@ export default function LessonPlayer({
                         <span className="mt-0.5 block text-[11px] text-white/60">
                           {tr(
                             language,
-                            'Best resolution for your network',
+                            'Best quality for your network',
                             'ইন্টারনেট স্পিড অনুযায়ী সেরা রেজুলেশন',
                           )}
                         </span>
@@ -2329,6 +2447,16 @@ export default function LessonPlayer({
           </>
         )}
 
+        {manualZoom > 1.05 && !screenLocked && (
+          <button
+            className="absolute bottom-24 right-3 z-40 rounded-full bg-black/75 px-3 py-1.5 text-[11px] font-bold text-white shadow-lg sm:bottom-28"
+            onClick={() => setManualZoom(1)}
+            type="button"
+          >
+            {tr(language, `Zoom ${Math.round(manualZoom * 100)}% (Reset)`, `জুম ${toLocalizedDigits(Math.round(manualZoom * 100), language)}% (রিসেট)`)}
+          </button>
+        )}
+
         {toast && (
           <div className="pointer-events-none absolute bottom-24 left-1/2 z-40 w-max max-w-[92%] -translate-x-1/2 rounded-full bg-black/85 px-4 py-2 text-center text-xs font-bold text-white shadow-lg sm:bottom-28">
             {toast}
@@ -2337,85 +2465,179 @@ export default function LessonPlayer({
       </div>
 
       <div className="surface rounded-[1.5rem] p-4 shadow-sm sm:rounded-[2rem] sm:p-6">
-        <p className="text-xs font-extrabold uppercase tracking-wide text-[#0284C7] sm:text-sm">
-          {subjectName}
-          {lesson.chapter_name ? ` • ${lesson.chapter_name}` : ''}
-        </p>
-        <div className="mt-2 flex items-start gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-[#14B8A6] px-3 py-1 text-xs font-bold text-white">
+            {subjectName?.trim() || tr(language, 'Subject', 'বিষয়')}
+          </span>
+          {teacher && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-500/10 py-0.5 pl-0.5 pr-3 text-[13px] font-medium">
+              {teacherAvatar && /^https?:\/\//.test(teacherAvatar) ? (
+                <img alt="" className="h-6 w-6 rounded-full object-cover" src={teacherAvatar} />
+              ) : (
+                <span className="grid h-6 w-6 place-items-center rounded-full bg-sky-500/15 text-[#2563EB]">
+                  <BookOpen size={14} />
+                </span>
+              )}
+              {teacherName}
+            </span>
+          )}
+        </div>
+        <div className="mt-3 flex items-start gap-3">
           <h3 className="font-display min-w-0 flex-1 text-xl font-extrabold leading-snug sm:text-2xl">
-            {lesson.title ?? tr(language, 'Lesson', 'লেসন')}
+            {lesson.title?.trim() || tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
           </h3>
           <button
-            aria-label={
-              isSaved
-                ? tr(language, 'Remove bookmark', 'সংরক্ষণ থেকে সরান')
-                : tr(language, 'Save class', 'ক্লাস সংরক্ষণ করুন')
-            }
+            aria-label={isSaved ? tr(language, 'Remove bookmark', 'সংরক্ষণ থেকে সরান') : tr(language, 'Save class', 'ক্লাস সংরক্ষণ করুন')}
             aria-pressed={isSaved}
             className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition ${isSaved ? 'bg-amber-500/15 text-amber-500' : 'bg-sky-500/10 text-[#0284C7] hover:bg-sky-500/15'}`}
             onClick={() => void toggleSaveClass()}
             type="button"
           >
-            {isSaved ? <BookmarkCheck size={21} /> : <Bookmark size={21} />}
+            {isSaved ? <Bookmark className="fill-amber-500" size={21} /> : <Bookmark size={21} />}
           </button>
         </div>
-        {saveMessage && (
-          <p className="mt-3 rounded-2xl bg-sky-500/10 px-4 py-2 text-sm font-bold text-[#0369A1] dark:text-sky-300">
-            {saveMessage}
+        {lessonDate && Number.isFinite(lessonDate.getTime()) && (
+          <p className="muted mt-2 flex items-center gap-1.5 text-sm font-semibold">
+            <CalendarClock size={16} />
+            {new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-GB', { timeZone: 'Asia/Dhaka', dateStyle: 'medium', timeStyle: 'short' }).format(lessonDate)}
           </p>
         )}
-        {teacherName && (
-          <div className="mt-5 flex items-center gap-3">
-            {teacherAvatar ? (
-              <img
-                alt=""
-                className="h-12 w-12 shrink-0 rounded-full object-cover"
-                src={teacherAvatar}
-              />
-            ) : (
-              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-sky-500/15 font-display font-extrabold text-[#0284C7]">
-                {teacherName.slice(0, 1)}
-              </span>
-            )}
-            <div className="min-w-0">
-              <p className="truncate font-extrabold">{teacherName}</p>
-              {teacher?.university_degree?.length ? (
-                <p className="muted truncate text-sm">
-                  {teacher.university_degree.join(', ')}
-                </p>
-              ) : null}
-            </div>
+        {saveMessage && (
+          <p className="mt-3 rounded-2xl bg-sky-500/10 px-4 py-2 text-sm font-bold text-[#0369A1] dark:text-sky-300">{saveMessage}</p>
+        )}
+      </div>
+
+      {/* Class Topics accordion (Android LessonDetailComponents) */}
+      <div className="overflow-hidden rounded-2xl border border-[#DCEAFE] bg-[#F1F7FF] dark:border-sky-500/20 dark:bg-sky-500/10">
+        <button
+          aria-expanded={topicsExpanded}
+          className="flex w-full items-center justify-between px-4 py-3.5 text-left"
+          onClick={() => setTopicsExpanded((v) => !v)}
+          type="button"
+        >
+          <span className="text-[15px] font-bold text-[#2563EB] dark:text-sky-300">
+            {tr(language, 'Class Topics', 'ক্লাসের বিষয়বস্তু')}
+          </span>
+          <ChevronDown className={`text-[#2563EB] transition-transform dark:text-sky-300 ${topicsExpanded ? 'rotate-180' : ''}`} size={20} />
+        </button>
+        {topicsExpanded && (
+          <div className="border-t border-[#BFDBFE]/50 px-4 py-3 dark:border-sky-500/20">
+            {(topicTitles.length ? topicTitles : [lesson.title?.trim() || tr(language, 'All key topics of this class are included', 'এই ক্লাসের সকল মূল আলোচ্য বিষয় অন্তর্ভুক্ত রয়েছে')]).map((title, index) => (
+              <p className="flex gap-2 py-1 text-sm font-medium leading-5 text-[#1E293B] dark:text-slate-100" key={`${title}-${index}`}>
+                <span className="font-bold text-[#E11D48]">✦</span>
+                <span className="min-w-0">{title}</span>
+              </p>
+            ))}
           </div>
         )}
       </div>
 
-      {slideItems.length > 0 && (
-        <div className="surface rounded-[1.5rem] p-4 shadow-sm sm:rounded-[2rem] sm:p-6">
-          <h4 className="font-display text-lg font-extrabold sm:text-xl">
-            {tr(language, 'Lecture slides and attachments', 'লেকচার স্লাইড ও অ্যাটাচমেন্ট')}
-          </h4>
-          <div className="mt-4 space-y-3">
-            {slideItems.map((item, index) => (
+      <div>
+        <h4 className="font-display mb-3 text-base font-extrabold sm:text-lg">
+          {tr(language, 'Class Resources', 'ক্লাস রিসোর্সেস')}
+        </h4>
+        <div className="surface rounded-[1.5rem] p-4 shadow-sm sm:rounded-[2rem] sm:p-5">
+          {slideItems.length > 0 ? (
+            <div className="space-y-1">
+              {slideItems.map((item, index) => (
+                <button
+                  className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left transition hover:bg-sky-500/10 ${index > 0 ? 'border-t border-slate-500/10' : ''}`}
+                  key={`${item.url}-${index}`}
+                  onClick={() => openSlide(index)}
+                  type="button"
+                >
+                  {index === 0 ? (
+                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#EBF3FE] text-[#2563EB] dark:bg-sky-500/15">
+                      <Presentation size={24} />
+                    </span>
+                  ) : (
+                    <FileText className="shrink-0 text-[#E11D48]" size={20} />
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-bold">
+                      {index === 0 ? tr(language, 'Lecture Slide', 'লেকচার স্লাইড') : item.title}
+                    </span>
+                    {index === 0 && (
+                      <span className="muted block truncate text-sm">
+                        {item.title && item.title !== tr(language, 'Lecture Slide', 'লেকচার স্লাইড')
+                          ? item.title
+                          : tr(language, 'View PDF slides & notes', 'পিডিএফ স্লাইড ও নোটস পড়ুন')}
+                      </span>
+                    )}
+                  </span>
+                  <ChevronRight className="shrink-0 text-slate-400" size={index === 0 ? 18 : 15} />
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 p-1">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-500/10 text-slate-400">
+                <Presentation size={24} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-bold">{tr(language, 'Lecture Slide', 'লেকচার স্লাইড')}</span>
+                <span className="muted block text-sm">
+                  {tr(language, 'Slides for this class will be uploaded soon', 'এই ক্লাসের স্লাইড শীঘ্রই আপলোড করা হবে')}
+                </span>
+              </span>
               <button
-                className="flex w-full items-center gap-3 rounded-2xl bg-sky-500/10 p-4 text-left font-bold transition hover:bg-sky-500/15"
-                key={`${item.url}-${index}`}
-                onClick={() => openSlide(index)}
+                aria-label={tr(language, 'Refresh', 'রিফ্রেশ')}
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-sky-500/10 text-[#0284C7] transition hover:bg-sky-500/15 disabled:opacity-60"
+                disabled={slideRefreshing}
+                onClick={() => {
+                  if (slideRefreshing) return
+                  setSlideRefreshing(true)
+                  showToast(tr(language, 'Checking for slide updates...', 'স্লাইড আপডেট চেক করা হচ্ছে...'))
+                  onRefreshLesson?.()
+                  window.setTimeout(() => setSlideRefreshing(false), 1500)
+                }}
                 type="button"
               >
-                <FileText className="shrink-0 text-[#0284C7]" />
-                <span className="min-w-0 flex-1 truncate">
-                  {item.title || tr(language, 'Lecture Slide (PDF)', 'লেকচার স্লাইড (PDF)')}
-                </span>
+                <RefreshCw className={slideRefreshing ? 'animate-spin' : ''} size={18} />
               </button>
-            ))}
-          </div>
+            </div>
+          )}
         </div>
-      )}
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <button
+            className="surface flex items-center gap-2.5 rounded-2xl p-3.5 text-left text-[13px] font-bold shadow-sm transition hover:-translate-y-0.5"
+            onClick={() => setNotesMode(notesMode === 'chapter' ? null : 'chapter')}
+            type="button"
+          >
+            <BookOpen className="shrink-0 text-[#D97706]" size={22} />
+            {tr(language, 'Chapter Notes', 'চ্যাপ্টার রিসোর্স')}
+          </button>
+          <button
+            className="surface flex items-center gap-2.5 rounded-2xl p-3.5 text-left text-[13px] font-bold shadow-sm transition hover:-translate-y-0.5"
+            onClick={() => setNotesMode(notesMode === 'subject' ? null : 'subject')}
+            type="button"
+          >
+            <LibraryBig className="shrink-0 text-[#059669]" size={22} />
+            {tr(language, 'Subject Notes', 'সাবজেক্ট রিসোর্স')}
+          </button>
+        </div>
+        {notesMode && subjectCode && (
+          <div className="mt-3">
+            <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading smart notes…', 'স্মার্ট নোট লোড হচ্ছে…')}</div>}>
+              <SmartNotesPanel
+                chapterId={chapterId ?? lesson.chapter_id ?? ''}
+                chapterName={chapterName ?? lesson.chapter_name}
+                initialTab={notesMode}
+                key={notesMode}
+                phaseId={phaseId}
+                programId={programId}
+                subjectCode={subjectCode}
+                subjectTitle={subjectName || subjectCode}
+              />
+            </Suspense>
+          </div>
+        )}
+      </div>
 
       {topicVideos.some(topicHasValidVideo) && (
         <div>
           <h4 className="font-display mb-4 text-lg font-extrabold sm:text-xl">
-            {tr(language, 'Animated topic lessons', 'অ্যানিমেটেড টপিক লেসন')} (
+            {tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসন')} 
             {toLocalizedDigits(topicVideos.filter(topicHasValidVideo).length, language)})
           </h4>
           {activeTopic &&
@@ -2465,11 +2687,15 @@ export default function LessonPlayer({
                     {video?.playback_url && (
                       <button
                         className="mt-3 inline-flex items-center gap-2 font-extrabold text-[#0284C7]"
-                        onClick={() => setActiveTopic(topic)}
+                        onClick={() => {
+                          wantPlayRef.current = false
+                          videoRef.current?.pause()
+                          setActiveTopic(topic)
+                        }}
                         type="button"
                       >
                         <Play size={17} />
-                        {tr(language, 'Watch animated lesson', 'অ্যানিমেটেড লেসন দেখুন')}
+                        {tr(language, 'Animated Lesson', 'অ্যানিমেটেড লেসন')}
                       </button>
                     )}
                   </div>

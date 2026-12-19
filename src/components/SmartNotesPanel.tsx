@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bookmark, BookmarkCheck, FileText, Loader2, NotebookTabs, RefreshCw, X } from 'lucide-react'
+import { Bookmark, BookmarkCheck, ChevronRight, FileText, Loader2, NotebookTabs, RefreshCw, X } from 'lucide-react'
 import { db } from '../lib/db'
 import { buildNoteContentJson } from '../lib/savedItems'
 import SlideViewerDialog from './SlideViewerDialog'
@@ -22,6 +22,7 @@ interface SmartNotesPanelProps {
   chapterId: string
   altChapterId?: string | null
   chapterName?: string | null
+  initialTab?: 'chapter' | 'subject'
 }
 
 export default function SmartNotesPanel({
@@ -32,10 +33,11 @@ export default function SmartNotesPanel({
   chapterId,
   altChapterId,
   chapterName,
+  initialTab,
 }: SmartNotesPanelProps) {
   const { language } = usePreferences()
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<'chapter' | 'subject'>(chapterId?.trim() ? 'chapter' : 'subject')
+  const [tab, setTab] = useState<'chapter' | 'subject'>(initialTab ?? (chapterId?.trim() ? 'chapter' : 'subject'))
   const [openingKey, setOpeningKey] = useState<string | null>(null)
   const [selectedTitle, setSelectedTitle] = useState('')
   const [attachments, setAttachments] = useState<SmartNoteAttachment[]>([])
@@ -86,7 +88,7 @@ export default function SmartNotesPanel({
       setMessage(
         result.length
           ? ''
-          : tr(language, 'No PDF found for this resource', 'এই রিসোর্সের কোন পিডিএফ পাওয়া যায়নি'),
+          : tr(language, 'No PDF found for this resource', 'এই রিসোর্সের কোনো পিডিএফ পাওয়া যায়নি'),
       )
     },
     onSettled: () => setOpeningKey(null),
@@ -262,82 +264,64 @@ export default function SmartNotesPanel({
         </div>
       )}
 
-      {attachments.length > 0 && (
-        <div className="mt-7 rounded-[1.75rem] border border-slate-500/15 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h5 className="font-display text-xl font-extrabold">{selectedTitle}</h5>
-            <button
-              aria-label="Close attachments"
-              className="ghost-btn !rounded-full !p-2"
-              onClick={() => {
-                setAttachments([])
-                setActiveAttachment(null)
-              }}
-              type="button"
-            >
-              <X size={18} />
-            </button>
-          </div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            {attachments.map((attachment, index) => (
+      {attachments.length > 0 && !showSlideViewer && (
+        <div
+          aria-label={selectedTitle || tr(language, 'Documents', 'ডকুমেন্ট লিস্ট')}
+          aria-modal="true"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"
+          onClick={() => { setAttachments([]); setActiveAttachment(null) }}
+          role="dialog"
+        >
+          <div
+            className="surface max-h-[500px] w-[90%] max-w-lg overflow-y-auto rounded-3xl p-5 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h5 className="font-display min-w-0 truncate text-lg font-extrabold">
+                {selectedTitle || tr(language, 'Documents', 'ডকুমেন্ট লিস্ট')}
+              </h5>
               <button
-                className={`rounded-full px-4 py-2 text-sm font-extrabold ${
-                  activeAttachment?.url === attachment.url
-                    ? 'bg-[#0284C7] text-white'
-                    : 'bg-sky-500/10 text-[#0284C7]'
-                }`}
-                key={attachment.id ?? attachment.url ?? index}
-                onClick={() => setActiveAttachment(attachment)}
+                aria-label={tr(language, 'Close', 'বন্ধ করুন')}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-slate-500/10 transition hover:bg-slate-500/20"
+                onClick={() => { setAttachments([]); setActiveAttachment(null) }}
                 type="button"
               >
-                {attachment.title || `${tr(language, 'File', 'ফাইল')} ${index + 1}`}
+                <X size={18} />
               </button>
-            ))}
+            </div>
+            <div className="mt-4 space-y-2.5">
+              {attachments.map((attachment, index) => (
+                <div className="flex items-center gap-3 rounded-xl border border-slate-500/15 bg-slate-500/5 p-3" key={attachment.id ?? attachment.url ?? index}>
+                  <button
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    onClick={() => { setActiveAttachment(attachment); setShowSlideViewer(true) }}
+                    type="button"
+                  >
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-red-500/10 text-red-500">
+                      <FileText size={22} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-bold">
+                        {attachment.title || tr(language, 'PDF Document', 'পিডিএফ ডকুমেন্ট')}
+                      </span>
+                      {attachment.description?.trim() && (
+                        <span className="muted block truncate text-[11px]">{attachment.description}</span>
+                      )}
+                    </span>
+                    <ChevronRight className="shrink-0 text-[#0284C7]" size={16} />
+                  </button>
+                  <button
+                    aria-label={tr(language, 'Save note', 'নোট সংরক্ষণ করুন')}
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sky-500/10 text-[#0284C7] transition hover:bg-sky-500/15"
+                    onClick={() => void saveAttachment(attachment)}
+                    type="button"
+                  >
+                    {(savedQuery.data ?? []).some((item) => item.id === noteSaveId(attachment) || item.id === `note_${attachment.id || attachment.url}`) ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
-          {activeAttachment?.url && (
-            <>
-              <div className="mt-4 flex flex-wrap gap-3">
-                <button
-                  className="primary-btn inline-flex items-center gap-2"
-                  onClick={() => setShowSlideViewer(true)}
-                  type="button"
-                >
-                  <FileText size={17} />
-                  {tr(language, 'Open PDF', 'PDF খুলুন')}
-                </button>
-                <button
-                  className="ghost-btn inline-flex items-center gap-2"
-                  onClick={() => void saveAttachment(activeAttachment)}
-                  type="button"
-                >
-                  {(savedQuery.data ?? []).some(
-                    (item) =>
-                      item.id === noteSaveId(activeAttachment) ||
-                      item.id === `note_${activeAttachment.id || activeAttachment.url}`,
-                  ) ? (
-                    <BookmarkCheck size={17} />
-                  ) : (
-                    <Bookmark size={17} />
-                  )}
-                  {tr(language, 'Save note', 'নোট সংরক্ষণ করুন')}
-                </button>
-              </div>
-              {activeAttachment.description && (
-                <p className="muted mt-3">{activeAttachment.description}</p>
-              )}
-              <button
-                className="mt-4 grid h-44 w-full place-items-center rounded-[1.5rem] border border-dashed border-sky-500/30 bg-sky-500/5 font-extrabold text-[#0284C7] transition hover:bg-sky-500/10"
-                onClick={() => setShowSlideViewer(true)}
-                type="button"
-              >
-                <span className="flex flex-col items-center gap-2">
-                  <FileText size={34} />
-                  {activeAttachment.title || selectedTitle}
-                  <span className="text-sm">{tr(language, 'Tap to read', 'পড়তে ট্যাপ করুন')}</span>
-                </span>
-              </button>
-            </>
-          )}
         </div>
       )}
       {showSlideViewer && activeAttachment?.url && (

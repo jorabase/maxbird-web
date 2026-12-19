@@ -1061,6 +1061,8 @@ export default function CoursesPage({
               topicVideos={dashboardClassQuery.data.topicVideos}
               videoUrl={dashboardClassQuery.data.videoUrl}
               watermark={[profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || profile?.user?.phone || ''}
+              onBack={() => setDashboardClassLesson(null)}
+              onRefreshLesson={() => void dashboardClassQuery.refetch()}
             />
           </Suspense>
         )}
@@ -1908,6 +1910,8 @@ export default function CoursesPage({
                     profile?.user?.phone ||
                     ''
                   }
+                  onBack={() => setSelectedLesson(null)}
+                  onRefreshLesson={() => void resolvedLessonQuery.refetch()}
                 />
               </Suspense>
             )}

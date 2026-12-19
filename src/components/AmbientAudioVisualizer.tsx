@@ -8,7 +8,7 @@ import { useEffect, useRef } from 'react'
 import { Headphones, Pause, Play, Video, Volume2, VolumeX } from 'lucide-react'
 import { tr, usePreferences } from '../lib/preferences'
 
-const BAR_COUNT = 24
+const BAR_COUNT = 5
 const MIN_HEIGHT = 10
 const MAX_HEIGHT = 56
 
@@ -75,17 +75,17 @@ export default function AmbientAudioVisualizer({
   return (
     <div className="absolute inset-0 z-10 grid place-items-center overflow-hidden bg-[#030712] px-4 pb-32 pt-20 text-center text-white sm:px-6 sm:pb-28">
       <div className="flex w-full max-w-md flex-col items-center">
-        <span className="grid h-16 w-16 place-items-center rounded-full border-[1.5px] border-[#38BDF8] bg-[#0284C7]/20 shadow-lg shadow-sky-500/30 sm:h-[76px] sm:w-[76px]">
-          <Headphones className="text-[#38BDF8]" size={38} />
+        <span className="grid h-[76px] w-[76px] place-items-center rounded-full border-[1.5px] border-[#38BDF8] bg-[#0284C7]/20 shadow-lg shadow-sky-500/30 sm:h-[76px] sm:w-[76px]">
+          <Headphones className="text-[#38BDF8]" size={40} />
         </span>
 
         <div
           aria-hidden="true"
-          className="mt-5 flex h-14 max-w-full items-end justify-center gap-1 overflow-hidden sm:gap-1.5"
+          className="mt-5 flex h-14 max-w-full items-end justify-center gap-1.5 overflow-hidden"
         >
           {Array.from({ length: BAR_COUNT }, (_, index) => (
             <span
-              className="w-1 shrink-0 rounded-full bg-gradient-to-t from-[#0284C7] to-[#38BDF8] transition-[height] duration-75 sm:w-1.5"
+              className="w-1.5 shrink-0 rounded-full bg-gradient-to-t from-[#0284C7] to-[#38BDF8] transition-[height] duration-75 sm:w-1.5"
               key={index}
               ref={(element) => {
                 barRefs.current[index] = element
@@ -95,15 +95,15 @@ export default function AmbientAudioVisualizer({
           ))}
         </div>
 
-        {subjectName && (
+        {subjectName?.trim() && (
           <span className="mt-4 max-w-full truncate rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-[#38BDF8]">
             {subjectName}
           </span>
         )}
         <p className="mt-2 line-clamp-2 max-w-full text-[15px] font-bold leading-snug">
-          {title || tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
+          {title?.trim() || tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
         </p>
-        <p className="mt-2.5 max-w-full whitespace-pre-line rounded-2xl bg-white/5 px-3.5 py-2 text-[11px] leading-relaxed text-slate-400">
+        <p className="mt-2.5 max-w-full whitespace-pre-line rounded-2xl border border-white/15 bg-white/10 px-3.5 py-2 text-[11px] leading-relaxed text-slate-400">
           {tr(
             language,
             '🎧 Screen-Off Listening Active\nYou can lock your screen and listen with headphones to save battery.',
@@ -115,7 +115,7 @@ export default function AmbientAudioVisualizer({
           <button
             aria-label={tr(language, 'Mute/Unmute', 'সাউন্ড অফ/অন')}
             aria-pressed={isMuted}
-            className={`grid h-[46px] w-[46px] place-items-center rounded-full transition hover:bg-white/25 ${isMuted ? 'bg-red-500/80' : 'bg-white/15'}`}
+            className={`grid h-[46px] w-[46px] place-items-center rounded-full transition hover:bg-white/25 ${isMuted ? 'border border-red-400 bg-red-500/80' : 'border border-white/25 bg-white/15'}`}
             onClick={onToggleMute}
             type="button"
           >
@@ -132,9 +132,9 @@ export default function AmbientAudioVisualizer({
             type="button"
           >
             {isPlaying ? (
-              <Pause size={30} />
+              <Pause size={34} />
             ) : (
-              <Play className="ml-1" size={30} />
+              <Play className="ml-1" size={34} />
             )}
           </button>
           <button
@@ -142,7 +142,7 @@ export default function AmbientAudioVisualizer({
             onClick={onExitAudioMode}
             type="button"
           >
-            <Video size={18} />
+            <Video className="text-[#38BDF8]" size={18} />
             {tr(language, 'Back to Video', 'ভিডিওতে ফিরুন')}
           </button>
         </div>

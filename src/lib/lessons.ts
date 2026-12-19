@@ -1490,6 +1490,31 @@ export async function resolveLesson(
 
   const pbUrl = academicLiveClassCandidateUrls(liveClassData)[0] ?? null
 
+  // Animated topic videos are fetched independently of stream resolution
+  // (Android LessonDetailPlayerScreen), with lesson.topics falling back to
+  // live_class.topics only when empty, and chapter from lesson else live.
+  const fetchAnimatedTopics = async (
+    source: StudentLessonItem,
+  ): Promise<TopicFullItem[]> => {
+    const topics = source.topics?.length
+      ? source.topics
+      : (source.live_class?.topics ?? [])
+    const ids = topics
+      .map((topic) => topic.id)
+      .filter((id): id is string => Boolean(id?.trim()))
+    const chapter =
+      nonBlank(source.chapter_id) ??
+      nonBlank(source.live_class?.chapter_id) ??
+      nonBlank(fallbackChapterId) ??
+      ''
+    if (!ids.length || !chapter.trim()) return []
+    try {
+      return await fetchTopics(chapter, ids)
+    } catch {
+      return []
+    }
+  }
+
   // Android only synthesizes an updated lesson when liveClassData exists;
   // otherwise the enriched input stands (player uses its candidate URLs).
   if (!liveClassData) {
@@ -1498,7 +1523,7 @@ export async function resolveLesson(
       videoUrl: lessonCandidateStreamUrls(enriched)[0] ?? null,
       slideUrl: lessonResolvedSlideUrl(enriched),
       attachments: lessonAllAttachments(enriched, language),
-      topicVideos: [],
+      topicVideos: await fetchAnimatedTopics(enriched),
     }
   }
 
@@ -1515,7 +1540,11 @@ export async function resolveLesson(
       })
     }
   }
-  newAttachments.push(...(enriched.attachments ?? []))
+  newAttachments.push(
+    ...(enriched.live_class?.attachments ?? []),
+    ...(enriched.live_class?.attachment_list ?? []),
+    ...(enriched.attachments ?? []),
+  )
   const seenUrls = new Set<string | null>()
   const distinctAttachments = newAttachments.filter((attachment) => {
     const key = attachmentUrl(attachment)
@@ -1539,8 +1568,9 @@ export async function resolveLesson(
     null
 
   const subjectName =
-    liveClassData.subject?.display_bn ??
-    liveClassData.subject?.display ??
+    (language === 'bn'
+      ? (liveClassData.subject?.display_bn ?? liveClassData.subject?.display)
+      : (liveClassData.subject?.display ?? liveClassData.subject?.display_bn)) ??
     enriched.subject_name ??
     enriched.live_class?.subject_name
   const chapterId =
@@ -1564,10 +1594,16 @@ export async function resolveLesson(
     live_class: {
       ...(enriched.live_class ?? {}),
       id: liveClassData.id ?? enriched.live_class?.id ?? foundWorkingId,
-      playback_url: pbUrl ?? enriched.live_class?.playback_url,
-      recording_url: pbUrl ?? enriched.live_class?.recording_url,
-      stream_url: pbUrl ?? enriched.live_class?.stream_url,
-      video_url: pbUrl ?? enriched.live_class?.video_url,
+      // Keep every distinct candidate in Android order; never collapse
+      // alternatives into one URL.
+      playback_url:
+        liveClassData.playback_url ?? enriched.live_class?.playback_url ?? pbUrl,
+      recording_url:
+        liveClassData.recording_url ?? enriched.live_class?.recording_url,
+      stream_url: liveClassData.stream_url ?? enriched.live_class?.stream_url,
+      video_url: liveClassData.video_url ?? enriched.live_class?.video_url,
+      url: liveClassData.url ?? enriched.live_class?.url,
+      hls_url: liveClassData.hls_url ?? enriched.live_class?.hls_url,
       slide_url: primarySlideUrl,
       attachments: distinctAttachments,
       start_time: liveClassData.start_time ?? enriched.live_class?.start_time,
@@ -1597,7 +1633,16 @@ export async function resolveLesson(
       if (fullTeacher) {
         lesson = {
           ...lesson,
-          live_class: { ...(lesson.live_class ?? {}), teacher: fullTeacher },
+          live_class: {
+            ...(lesson.live_class ?? {}),
+            teacher: { ...(lesson.live_class?.teacher ?? {}), ...fullTeacher,
+              name: fullTeacher.name ?? lesson.live_class?.teacher?.name,
+              image: fullTeacher.image ?? lesson.live_class?.teacher?.image,
+              avatar: fullTeacher.avatar ?? lesson.live_class?.teacher?.avatar,
+              marketing_avatar:
+                fullTeacher.marketing_avatar ??
+                lesson.live_class?.teacher?.marketing_avatar },
+          },
         }
         saveLessonsToCache([lesson])
       }
@@ -1606,18 +1651,7 @@ export async function resolveLesson(
     }
   }
 
-  const topicIds = (lesson.topics ?? lesson.live_class?.topics ?? [])
-    .map((topic) => topic.id)
-    .filter((id): id is string => Boolean(id?.trim()))
-  const topicChapterId = lesson.chapter_id ?? fallbackChapterId ?? ''
-  let topicVideos: TopicFullItem[] = []
-  if (topicIds.length && topicChapterId.trim()) {
-    try {
-      topicVideos = await fetchTopics(topicChapterId, topicIds)
-    } catch {
-      topicVideos = []
-    }
-  }
+  const topicVideos = await fetchAnimatedTopics(lesson)
 
   return {
     lesson,
