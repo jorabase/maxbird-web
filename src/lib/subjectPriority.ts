@@ -101,8 +101,10 @@ export function saveSelectedSubjectCodes(programId: string, codes: Iterable<stri
 }
 
 function normalizeProgramSubjects(subjects?: ProgramSubject[] | null): PrioritySubject[] {
+  // Android maps program subjects to AcademicSubjectItem(code, color_code,
+  // display_bn, icon) — display is dropped.
   return (subjects ?? []).map((s) => ({
-    code: s.code ?? null, color_code: s.color_code, display_bn: s.display_bn, display: s.display, icon: s.icon,
+    code: s.code ?? null, color_code: s.color_code, display_bn: s.display_bn, icon: s.icon,
   }))
 }
 
@@ -115,12 +117,12 @@ async function fetchSubjectsOnce(programId: string, phaseId?: string | null): Pr
     hasPhase
       ? `query GetAcademicSubjects($programId: String!, $phase_id: String) {
           academicProgram(id: $programId, show_subject_progress_bar: true, phase_id: $phase_id) {
-            subjects { code color_code display display_bn icon }
+            subjects { code color_code display_bn icon }
           }
         }`
       : `query GetAcademicSubjects($programId: String!) {
           academicProgram(id: $programId, show_subject_progress_bar: true) {
-            subjects { code color_code display display_bn icon }
+            subjects { code color_code display_bn icon }
           }
         }`,
     hasPhase ? { programId, phase_id: phaseId } : { programId },
@@ -179,8 +181,12 @@ export function effectiveSelectedSubjectCodes(
   const saved = getSelectedSubjectCodes(programId)
   if (saved !== null) return saved
   if (current && current.size) return current
+  // Android allCodes = mapNotNull { it.code ?: it.display_bn }: an
+  // empty-string code stays selected, a null code falls back to display_bn.
   return new Set(
-    subjects.map((s) => s.code ?? s.display_bn ?? '').filter(Boolean),
+    subjects
+      .map((s) => s.code ?? s.display_bn)
+      .filter((code): code is string => code != null),
   )
 }
 
@@ -217,13 +223,43 @@ export function filterLessonsByPrioritySubjects(
       selected.toLowerCase() === code.toLowerCase() ||
       selected.toLowerCase() === name.toLowerCase() ||
       courseSubjects.some((sub) =>
-        ((sub.code ?? '').toLowerCase() === selected.toLowerCase() ||
+        // Kotlin nullable equals: a null sub.code never equals selected/code
+        // (not even ""), while code.contains(sub.code ?: "") is always true
+        // for a null/empty code — so selecting a subject whose code is null
+        // or "" (matched via display_bn) lets every lesson through, exactly
+        // as Android does. Both kept literal here.
+        ((sub.code != null && sub.code.toLowerCase() === selected.toLowerCase()) ||
           (sub.display_bn != null && sub.display_bn.toLowerCase() === selected.toLowerCase())) &&
-        ((sub.code ?? '').toLowerCase() === code.toLowerCase() ||
+        ((sub.code != null && sub.code.toLowerCase() === code.toLowerCase()) ||
           (sub.display_bn != null &&
             (name.toLowerCase().includes(sub.display_bn.toLowerCase()) ||
               code.toLowerCase().includes((sub.code ?? '').toLowerCase())))),
       ),
     )
   })
+}
+
+/** HomeViewModel.toggleSubjectSelection. */
+export function toggleSubjectCode(selected: Set<string>, code: string): Set<string> {
+  const next = new Set(selected)
+  if (next.has(code)) next.delete(code)
+  else next.add(code)
+  return next
+}
+
+/** HomeViewModel.selectAllSubjects: mapNotNull { it.code } — subjects with
+ * only a display_bn are NOT selected by All, an empty-string code is. */
+export function selectAllSubjectCodes(subjects: PrioritySubject[]): Set<string> {
+  return new Set(
+    subjects
+      .map((subject) => subject.code)
+      .filter((code): code is string => code != null),
+  )
+}
+
+/** HomeViewModel.clearAllSubjectSelection (the dialog's Reset). Saving an
+ * empty selection is meaningful: with course subjects loaded the routine
+ * filters to nothing (see filterLessonsByPrioritySubjects). */
+export function clearSubjectSelection(): Set<string> {
+  return new Set()
 }

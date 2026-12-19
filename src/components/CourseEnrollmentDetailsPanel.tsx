@@ -164,6 +164,36 @@ export default function CourseEnrollmentDetailsPanel({
           <div className="grid place-items-center py-24">
             <span className="h-9 w-9 animate-spin rounded-full border-[3px] border-sky-500/25 border-t-[#0284C7]" />
           </div>
+        ) : detailsQuery.isError ? (
+          <div className="grid place-items-center px-6 py-24 text-center">
+            <span className="grid h-[72px] w-[72px] place-items-center rounded-full bg-rose-500/15 text-rose-500">
+              <GraduationCap size={36} />
+            </span>
+            <h3 className="font-display mt-4 text-base font-extrabold">
+              {tr(
+                language,
+                'Could not load enrollments',
+                'ভর্তির তথ্য লোড করা যায়নি',
+              )}
+            </h3>
+            <p className="muted mt-2 text-sm">
+              {tr(
+                language,
+                'Check your connection and try again.',
+                'ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।',
+              )}
+            </p>
+            <button
+              className="primary-btn mt-5 disabled:opacity-50"
+              disabled={detailsQuery.isFetching}
+              onClick={() => void detailsQuery.refetch()}
+              type="button"
+            >
+              {detailsQuery.isFetching
+                ? tr(language, 'Retrying…', 'আবার চেষ্টা চলছে…')
+                : tr(language, 'Try again', 'আবার চেষ্টা করুন')}
+            </button>
+          </div>
         ) : programs.length === 0 ? (
           <div className="grid place-items-center px-6 py-24 text-center">
             <span className="grid h-[72px] w-[72px] place-items-center rounded-full bg-sky-500/15 text-[#0284C7]">
@@ -258,7 +288,8 @@ function EnrollmentProgramCard({
   return (
     <section className="surface rounded-[20px] p-[18px] shadow-sm">
       <button
-        className="flex w-full items-center gap-3.5 text-left"
+        aria-expanded={isExpanded}
+        className="flex w-full items-center gap-3.5 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]"
         onClick={() => setIsExpanded((value) => !value)}
         type="button"
       >
@@ -372,7 +403,14 @@ function EnrollmentProgramCard({
                   )}
                 </span>
               </div>
-              <div className="mt-2 h-[7px] overflow-hidden rounded-full bg-slate-500/20">
+              <div
+                aria-label={tr(language, 'Paid progress', 'পরিশোধের অগ্রগতি')}
+                aria-valuemax={100}
+                aria-valuemin={0}
+                aria-valuenow={Math.round(progress * 100)}
+                className="mt-2 h-[7px] overflow-hidden rounded-full bg-slate-500/20"
+                role="progressbar"
+              >
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-[#10B981] to-[#34D399]"
                   style={{ width: `${progress * 100}%` }}

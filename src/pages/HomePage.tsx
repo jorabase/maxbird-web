@@ -1,16 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  ArrowRight,
+  BadgeCheck,
+  Bell,
   BookOpen,
   CalendarClock,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Clock3,
-  Library,
+  GraduationCap,
+  Lock,
+  LockOpen,
+  Play,
   PlayCircle,
+  CircleHelp,
+  RefreshCw,
+  School,
   SlidersHorizontal,
-  Sparkles,
   Trophy,
+  UserRound,
+  X,
+  Zap,
 } from 'lucide-react'
 import { shikhoApi } from '../lib/api'
 import {
@@ -34,7 +47,6 @@ import {
   lessonClassPositionLabel,
 } from '../lib/liveClass'
 
-import GamificationCard from '../components/GamificationCard'
 import MonthlyRoutinePanel from '../components/MonthlyRoutinePanel'
 import SubjectFilterDialog from '../components/SubjectFilterDialog'
 import { isModelTestLesson } from '../lib/modelTest'
@@ -78,12 +90,67 @@ function formatLessonTime(value: string | null | undefined, language: 'bn' | 'en
   }).format(date)
 }
 
+const BN_DIGITS = '০১২৩৪৫৬৭৮৯'
+function digits(value: string | number, language: 'bn' | 'en'): string {
+  const text = String(value)
+  return language === 'bn' ? text.replace(/\d/g, (d) => BN_DIGITS[Number(d)]) : text
+}
+/** HomeHeaderComponent: Dhaka time-of-day greeting, exact hour bands. */
+function dhakaGreeting(language: 'bn' | 'en'): string {
+  const hour = Number(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Dhaka', hour: 'numeric', hourCycle: 'h23',
+  }).format(new Date()))
+  if (hour >= 5 && hour <= 11) return tr(language, 'Good Morning,', 'শুভ সকাল,')
+  if (hour >= 12 && hour <= 15) return tr(language, 'Good Afternoon,', 'শুভ দুপুর,')
+  if (hour >= 16 && hour <= 17) return tr(language, 'Good Afternoon,', 'শুভ অপরাহ্ন,')
+  if (hour >= 18 && hour <= 20) return tr(language, 'Good Evening,', 'শুভ সন্ধ্যা,')
+  return tr(language, 'Hello,', 'হ্যালো,')
+}
+/** SyllabusUtils.formatClassDisplayName (exact mapping). */
+function formatClassDisplayName(code: string | undefined, language: 'bn' | 'en'): string {
+  const clean = code?.trim() ?? ''
+  if (!clean) return ''
+  const map: Record<string, [string, string]> = {
+    C5: ['Class 5', 'পঞ্চম শ্রেণি'], C05: ['Class 5', 'পঞ্চম শ্রেণি'], 'CLASS 5': ['Class 5', 'পঞ্চম শ্রেণি'], '5': ['Class 5', 'পঞ্চম শ্রেণি'],
+    C6: ['Class 6', 'ষষ্ঠ শ্রেণি'], C06: ['Class 6', 'ষষ্ঠ শ্রেণি'], 'CLASS 6': ['Class 6', 'ষষ্ঠ শ্রেণি'], '6': ['Class 6', 'ষষ্ঠ শ্রেণি'],
+    C7: ['Class 7', 'সপ্তম শ্রেণি'], C07: ['Class 7', 'সপ্তম শ্রেণি'], 'CLASS 7': ['Class 7', 'সপ্তম শ্রেণি'], '7': ['Class 7', 'সপ্তম শ্রেণি'],
+    C8: ['Class 8', 'অষ্টম শ্রেণি'], C08: ['Class 8', 'অষ্টম শ্রেণি'], 'CLASS 8': ['Class 8', 'অষ্টম শ্রেণি'], '8': ['Class 8', 'অষ্টম শ্রেণি'],
+    C9: ['Class 9', 'নবম শ্রেণি'], C09: ['Class 9', 'নবম শ্রেণি'], 'CLASS 9': ['Class 9', 'নবম শ্রেণি'], '9': ['Class 9', 'নবম শ্রেণি'], IX: ['Class 9', 'নবম শ্রেণি'],
+    C10: ['Class 10', 'দশম শ্রেণি'], 'CLASS 10': ['Class 10', 'দশম শ্রেণি'], '10': ['Class 10', 'দশম শ্রেণি'], X: ['Class 10', 'দশম শ্রেণি'],
+    C11: ['Class 11', 'একাদশ শ্রেণি'], 'CLASS 11': ['Class 11', 'একাদশ শ্রেণি'], '11': ['Class 11', 'একাদশ শ্রেণি'], XI: ['Class 11', 'একাদশ শ্রেণি'],
+    C12: ['Class 12', 'দ্বাদশ শ্রেণি'], 'CLASS 12': ['Class 12', 'দ্বাদশ শ্রেণি'], '12': ['Class 12', 'দ্বাদশ শ্রেণি'], XII: ['Class 12', 'দ্বাদশ শ্রেণি'],
+    HSC: ['HSC', 'এইচএসসি'], SSC: ['SSC', 'এসএসসি'],
+  }
+  const hit = map[clean.toUpperCase()]
+  return hit ? tr(language, hit[0], hit[1]) : clean
+}
+/** SyllabusUtils.formatStudyGroupDisplayName (no department suffix). */
+function formatStudyGroupDisplayName(raw: string | undefined, language: 'bn' | 'en'): string {
+  const clean = raw?.trim() ?? ''
+  if (!clean) return ''
+  const key = clean.toLowerCase()
+  if (['science', 'science_group', 'sci', 'বিজ্ঞান', 'বিজ্ঞান বিভাগ'].includes(key)) return tr(language, 'Science', 'বিজ্ঞান')
+  if (['humanities', 'humanities_group', 'arts', 'hum', 'মানবিক', 'মানবিক বিভাগ'].includes(key)) return tr(language, 'Humanities', 'মানবিক')
+  if (['business_studies', 'businessstudies', 'business_studies_group', 'business', 'commerce', 'bus', 'bs', 'bba', 'ব্যবসায় শিক্ষা', 'ব্যবসায় শিক্ষা', 'ব্যবসায়', 'ব্যবসায়'].includes(key)) return tr(language, 'Business Studies', 'ব্যবসায় শিক্ষা')
+  if (key === 'none' || key === 'null') return ''
+  return clean
+}
+/** ShikhoPlayerManager.formatTime. */
+function formatPlaybackTime(ms: number, language: 'bn' | 'en'): string {
+  if (ms <= 0) return digits('00:00', language)
+  const total = Math.floor(ms / 1000)
+  const sec = total % 60
+  const min = Math.floor(total / 60) % 60
+  const hr = Math.floor(total / 3600)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return digits(hr > 0 ? `${pad(hr)}:${pad(min)}:${pad(sec)}` : `${pad(min)}:${pad(sec)}`, language)
+}
+
 export default function HomePage({
   profile,
   userId,
   showRoutine = false,
   onOpenCourses,
-  onOpenLibrary,
   onOpenLesson,
   onShowRoutineChange,
 }: {
@@ -102,10 +169,34 @@ export default function HomePage({
   const [showSubjectFilter, setShowSubjectFilter] = useState(false)
   const [isSavingSubjectFilter, setIsSavingSubjectFilter] = useState(false)
   const [showNoticePopup, setShowNoticePopup] = useState(false)
+  const [showCourseSwitcher, setShowCourseSwitcher] = useState(false)
+  const [featurePickerMode, setFeaturePickerMode] = useState<'practice_quiz' | 'animated_lessons' | null>(null)
+  const [dismissedContinue, setDismissedContinue] = useState<{ key: string; ts: number }>(() => {
+    try {
+      return {
+        key: localStorage.getItem('dismissed_continue_key') ?? '',
+        ts: Number(localStorage.getItem('dismissed_continue_ts') ?? 0) || 0,
+      }
+    } catch { return { key: '', ts: 0 } }
+  })
   const noticePopupCheckedRef = useRef(false)
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
-  const displayName = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ')
+  // HomeScreen displayName: first name, else full name, else Student;
+  // literal Student/শিক্ষার্থী values are treated as missing.
+  const fullName = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim()
+  const displayName =
+    profile?.first_name?.trim() && !['শিক্ষার্থী', 'Student'].includes(profile.first_name.trim())
+      ? profile.first_name.trim()
+      : fullName && !['শিক্ষার্থী', 'Student'].includes(fullName)
+        ? fullName
+        : tr(language, 'Student', 'শিক্ষার্থী')
+  const subtitle =
+    [
+      formatClassDisplayName(profile?.class?.code, language),
+      formatStudyGroupDisplayName(profile?.study_group, language),
+      profile?.school?.name?.trim() ?? '',
+    ].filter(Boolean).join(' • ') || tr(language, 'Student', 'শিক্ষার্থী')
 
   const programsQuery = useQuery({
     queryKey: ['academic-programs', batchId, className, profile?.study_group],
@@ -161,14 +252,9 @@ export default function HomePage({
 
   const localQuery = useQuery({
     queryKey: ['home-local-progress'],
-    queryFn: async () => {
-      const [progress, completedCount, savedCount] = await Promise.all([
-        db.videoPlaybackProgress.orderBy('lastWatchedTimestamp').reverse().limit(6).toArray(),
-        db.completedItems.count(),
-        db.savedItems.count(),
-      ])
-      return { progress, completedCount, savedCount }
-    },
+    queryFn: async () => ({
+      progress: await db.videoPlaybackProgress.orderBy('lastWatchedTimestamp').reverse().toArray(),
+    }),
   })
 
   const { activePrograms, lockedCount } = useMemo(() => {
@@ -232,157 +318,244 @@ export default function HomePage({
     })
   }
 
-  const continueItems = (localQuery.data?.progress ?? []).filter((item) => !item.isCompleted)
+  // VideoProgressManager.getLatestResumableLessonFlow: first (newest) item
+  // with lessonId+title, >5s in, unfinished, not within last 10s, and not
+  // dismissed at/after its lastWatchedTimestamp.
+  const continueItem = (localQuery.data?.progress ?? []).find((item) => {
+    const hasLessonId = Boolean(item.lessonId?.trim()) && item.lessonId !== 'null'
+    const eligible =
+      item.lastPositionMs > 5000 &&
+      !item.isCompleted &&
+      (item.totalDurationMs <= 0 || item.lastPositionMs < item.totalDurationMs - 10000)
+    const dismissed =
+      dismissedContinue.key === item.videoKey &&
+      item.lastWatchedTimestamp <= dismissedContinue.ts
+    return hasLessonId && Boolean(item.title?.trim()) && eligible && !dismissed
+  })
+  const dismissContinue = () => {
+    if (!continueItem) return
+    try {
+      localStorage.setItem('dismissed_continue_key', continueItem.videoKey)
+      localStorage.setItem('dismissed_continue_ts', String(continueItem.lastWatchedTimestamp))
+    } catch { /* device-local only */ }
+    setDismissedContinue({ key: continueItem.videoKey, ts: continueItem.lastWatchedTimestamp })
+  }
+  const resumeContinue = () => {
+    const item = continueItem
+    if (!item?.lessonId?.trim()) return
+    let lesson: StudentLessonItem | null = null
+    try { lesson = item.lessonJson ? (JSON.parse(item.lessonJson) as StudentLessonItem) : null } catch { lesson = null }
+    // Android merges routine/cache/metadata; web's stored lessonJson is the
+    // exact lesson object, with stored ids filling any gaps.
+    const base: StudentLessonItem = lesson?.id
+      ? lesson
+      : { id: item.lessonId.trim(), title: item.title, subject_name: item.subjectName }
+    onOpenLesson({
+      lesson: {
+        ...base,
+        content_id: base.content_id || item.chapterId || undefined,
+        chapter_id: base.chapter_id || item.chapterId || undefined,
+        recording_url: base.recording_url || undefined,
+      },
+      programId: selectedProgram?.id,
+      phaseId: item.phaseId || base.phase_id || effectivePhaseId,
+      subjectCode: item.subjectCode || base.subject_id || base.live_class?.subject_id || undefined,
+      subjectTitle: item.subjectName || base.subject_name || undefined,
+      chapterId: item.chapterId || base.chapter_id || base.live_class?.chapter_id || undefined,
+      chapterName: item.chapterName || base.chapter_name || undefined,
+    })
+  }
+  // HomeBottomFeaturesSection totalScorePercent: mean of non-null phase %.
+  const phases = phasesQuery.data ?? []
+  const avgProgressPct = (() => {
+    const valid = phases.map((phase) => phase.course_progress_percentage).filter((v): v is number => v != null)
+    return valid.length ? Math.min(100, Math.max(0, Math.trunc(valid.reduce((a, b) => a + b, 0) / valid.length))) : 0
+  })()
+  const isPremium = activePrograms.length > 0
+
+  const homeLoading = programsQuery.isLoading || commerceQuery.isLoading
+  const homeError = programsQuery.isError && activePrograms.length === 0
+  const continueProgress = continueItem
+    ? continueItem.totalDurationMs > 0
+      ? Math.min(0.99, Math.max(0.03, continueItem.lastPositionMs / continueItem.totalDurationMs))
+      : continueItem.percentage > 0
+        // Web stores percentage 0..100 (Android Room: 0..1 fraction).
+        ? Math.min(0.99, Math.max(0.03, continueItem.percentage > 1 ? continueItem.percentage / 100 : continueItem.percentage))
+        : 0.12
+    : 0
+  const continuePercent = Math.min(99, Math.max(1, Math.round(continueProgress * 100)))
+  const continueRemaining = continueItem
+    ? continueItem.totalDurationMs > continueItem.lastPositionMs
+      ? language === 'bn'
+        ? `${digits(Math.max(1, Math.floor((continueItem.totalDurationMs - continueItem.lastPositionMs) / 60000)), language)} মি. বাকি`
+        : `${Math.max(1, Math.floor((continueItem.totalDurationMs - continueItem.lastPositionMs) / 60000))}m left`
+      : language === 'bn'
+        ? `${formatPlaybackTime(continueItem.lastPositionMs, language)} থেকে শুরু`
+        : `Resume at ${formatPlaybackTime(continueItem.lastPositionMs, language)}`
+    : ''
 
   return (
-    <section className="space-y-7">
-      <div className="relative overflow-hidden rounded-[2rem] p-7 text-white shadow-2xl shadow-sky-950/20 sm:p-10">
+    <section className="home5 space-y-5">
+      {/* HomeHeaderComponent: live wallpaper, avatar, Dhaka greeting,
+          verified subtitle, notification bell, course-switcher pill. */}
+      <header className="home5-header relative overflow-hidden rounded-[2rem] text-white shadow-2xl shadow-sky-950/25">
         <LiveHeaderBackground config={headerWallpaper} />
-        <div className="relative grid gap-8 lg:grid-cols-[1.35fr_.65fr] lg:items-end">
-          <div>
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-bold">
-              <Sparkles size={16} />
-              {displayName
-                ? tr(language, `Welcome back, ${displayName}`, `আবার স্বাগতম, ${displayName}`)
-                : 'MaxBird Web'}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/30" />
+        <div className="relative p-5 pb-7 sm:p-7 sm:pb-8">
+          <div className="flex items-center gap-3 sm:gap-4">
+            <button
+              aria-label={tr(language, 'Profile photo', 'প্রোফাইল ছবি')}
+              className={`home5-avatar ${isPremium ? 'home5-avatar-premium' : ''}`}
+              onClick={() => { window.location.hash = '#/settings' }}
+              type="button"
+            >
+              <span className="home5-avatar-inner">
+                {profile?.avatar ? (
+                  <img alt="" className="h-full w-full object-cover" src={profile.avatar} />
+                ) : (
+                  <span className="home5-avatar-fallback">{(displayName.trim()[0] ?? 'U').toUpperCase()}</span>
+                )}
+              </span>
+              <span className={`home5-avatar-dot ${isPremium ? 'bg-amber-400' : 'bg-emerald-500'}`} />
+            </button>
+            <div className="min-w-0 flex-1">
+              <h2 className="home5-greeting font-display flex items-center gap-2 text-xl font-extrabold sm:text-3xl">
+                <span className="truncate">{dhakaGreeting(language)} {displayName}</span>
+                <span aria-hidden className="home5-wave shrink-0">👋</span>
+              </h2>
+              <p className="mt-1 flex items-center gap-1.5 text-sm font-medium text-white/90">
+                <BadgeCheck className="shrink-0 text-sky-400" size={15} />
+                <span className="truncate">{subtitle}</span>
+              </p>
             </div>
-            <h2 className="font-display text-4xl font-extrabold leading-tight sm:text-5xl">
-              {tr(language, 'Your next lesson is waiting', 'আপনার পরের লেসন অপেক্ষা করছে')}
-            </h2>
-            <p className="mt-4 max-w-2xl text-white/85">
-              {selectedProgram
-                ? programTitle(selectedProgram)
-                : tr(
-                    language,
-                    'Open your courses to continue learning, practice and grow every day.',
-                    'প্রতিদিন শেখা চালিয়ে যেতে, প্র্যাকটিস করতে ও এগিয়ে যেতে আপনার কোর্স খুলুন।',
-                  )}
-            </p>
-            <div className="mt-7 flex flex-wrap gap-3">
-              <button
-                className="rounded-2xl bg-white px-6 py-3 font-extrabold text-[#0369A1] shadow-lg transition hover:-translate-y-0.5"
-                onClick={onOpenCourses}
-                type="button"
-              >
-                {tr(language, 'Open courses', 'কোর্স খুলুন')}
-              </button>
-              <button
-                className="inline-flex items-center gap-2 rounded-2xl bg-white/15 px-6 py-3 font-extrabold text-white backdrop-blur transition hover:-translate-y-0.5 hover:bg-white/25"
-                onClick={onOpenLibrary}
-                type="button"
-              >
-                <Library size={19} />
-                {tr(language, 'Open library', 'লাইব্রেরি খুলুন')}
-              </button>
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-3 text-center">
-            <div className="rounded-3xl bg-white/15 p-4 backdrop-blur">
-              <BookOpen className="mx-auto" />
-              <p className="font-display mt-2 text-2xl font-extrabold">{activePrograms.length}</p>
-              <p className="text-xs font-bold text-white/75">{tr(language, 'Active courses', 'চালু কোর্স')}</p>
-            </div>
-            <div className="rounded-3xl bg-white/15 p-4 backdrop-blur">
-              <CheckCircle2 className="mx-auto" />
-              <p className="font-display mt-2 text-2xl font-extrabold">{localQuery.data?.completedCount ?? 0}</p>
-              <p className="text-xs font-bold text-white/75">{tr(language, 'Completed', 'সম্পন্ন')}</p>
-            </div>
-            <div className="rounded-3xl bg-white/15 p-4 backdrop-blur">
-              <Trophy className="mx-auto" />
-              <p className="font-display mt-2 text-2xl font-extrabold">{localQuery.data?.savedCount ?? 0}</p>
-              <p className="text-xs font-bold text-white/75">{tr(language, 'Saved', 'সংরক্ষিত')}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {notices.length > 0 && (
-        <HomeNoticeCarousel notices={notices} onNoticeClick={openNoticeAction} />
-      )}
-
-      <GamificationCard />
-
-      {activePrograms.length > 1 && (
-        <label className="surface flex flex-wrap items-center gap-3 rounded-[1.5rem] p-4 shadow-sm">
-          <span className="font-extrabold">{tr(language, 'Active course', 'চালু কোর্স')}</span>
-          <select
-            className="input !w-auto min-w-0 flex-1"
-            onChange={(event) => setSelectedProgramId(event.target.value)}
-            value={selectedProgram?.id ?? ''}
-          >
-            {activePrograms.map((program) => (
-              <option key={program.id} value={program.id}>
-                {programTitle(program)}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-
-      {continueItems.length > 0 && (
-        <div>
-          <div className="mb-4 flex items-center justify-between gap-4">
-            <h3 className="font-display text-2xl font-extrabold">
-              {tr(language, 'Continue learning', 'শেখা চালিয়ে যান')}
-            </h3>
-            <button className="font-extrabold text-[#0284C7]" onClick={onOpenCourses} type="button">
-              {tr(language, 'All courses', 'সব কোর্স')}
+            <button
+              aria-label={tr(language, 'Notifications', 'নোটিফিকেশন')}
+              className="home5-bell"
+              onClick={() => document.getElementById('home5-notices')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              type="button"
+            >
+              <Bell size={19} />
+              {notices.length > 0 && (
+                <span className="home5-bell-badge">{digits(notices.length > 9 ? '9+' : notices.length, language)}</span>
+              )}
             </button>
           </div>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {continueItems.map((item) => (
-              <button
-                className="surface group rounded-[1.75rem] p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
-                key={item.videoKey}
-                onClick={() => {
-                  let lesson: StudentLessonItem | null = null
-                  try { lesson = item.lessonJson ? (JSON.parse(item.lessonJson) as StudentLessonItem) : null } catch { lesson = null }
-                  if (lesson?.id) {
-                    onOpenLesson({
-                      lesson,
-                      programId: item.courseId || lesson.program_id || selectedProgram?.id,
-                      phaseId: item.phaseId || lesson.phase_id || effectivePhaseId,
-                      subjectCode: item.subjectCode || lesson.subject_id || lesson.live_class?.subject_id || undefined,
-                      subjectTitle: item.subjectName || lesson.subject_name || undefined,
-                      chapterId: item.chapterId || lesson.chapter_id || lesson.live_class?.chapter_id || undefined,
-                      chapterName: item.chapterName || lesson.chapter_name || undefined,
-                    })
-                  } else if (item.lessonId) {
-                    onOpenLesson({
-                      lesson: { id: item.lessonId, title: item.title, subject_name: item.subjectName },
-                      programId: item.courseId || selectedProgram?.id,
-                      phaseId: item.phaseId || effectivePhaseId,
-                      subjectCode: item.subjectCode || undefined,
-                      chapterId: item.chapterId || undefined,
-                      chapterName: item.chapterName || undefined,
-                    })
-                  } else onOpenCourses()
-                }}
-                type="button"
-              >
-                <span className="flex items-start gap-4">
-                  <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sky-500/12 text-[#0284C7]">
-                    <PlayCircle />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="line-clamp-2 font-extrabold">{item.title}</span>
-                    {item.subjectName && <span className="muted mt-1 block text-sm">{item.subjectName}</span>}
-                  </span>
-                  <ChevronRight className="shrink-0 transition group-hover:translate-x-1" />
-                </span>
-                <span className="mt-5 block h-2 overflow-hidden rounded-full bg-slate-500/15">
-                  <span
-                    className="block h-full rounded-full bg-gradient-to-r from-[#0284C7] to-[#10B981]"
-                    style={{ width: `${Math.min(100, Math.max(0, item.percentage))}%` }}
-                  />
-                </span>
-                <span className="muted mt-2 block text-sm font-bold">
-                  {Math.round(item.percentage)}% {tr(language, 'watched', 'দেখা হয়েছে')}
-                </span>
-              </button>
-            ))}
+          <button className="home5-switcher" onClick={() => setShowCourseSwitcher(true)} type="button">
+            <span className="home5-switcher-icon"><GraduationCap size={17} /></span>
+            <span className="min-w-0 flex-1 truncate text-left font-bold">
+              {selectedProgram ? programTitle(selectedProgram) : tr(language, 'Select Course', 'কোর্স নির্বাচন করুন')}
+            </span>
+            <span className="home5-switcher-chip">
+              {tr(language, 'Switch', 'পরিবর্তন')}
+              <ChevronDown size={16} />
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {/* AccountCompletionBanner (exact Android condition + strings). */}
+      {(displayName === 'শিক্ষার্থী' || displayName === 'Student' || !profile?.first_name?.trim()) && (
+        <div className="home5-banner surface relative overflow-hidden rounded-[1.75rem] p-5">
+          <div className="relative flex flex-wrap items-center gap-4">
+            <span className="home5-banner-icon"><UserRound size={24} /></span>
+            <div className="min-w-0 flex-1">
+              <h3 className="font-display text-lg font-extrabold">{tr(language, 'Complete Profile', 'প্রোফাইল সম্পূর্ণ করুন')}</h3>
+              <p className="muted text-sm">
+                {tr(language, 'Add your name and institution for personalized routine & alerts.', 'সঠিক সিলেবাস ও রুটিন পেতে নাম ও প্রতিষ্ঠানের তথ্য যোগ করুন।')}
+              </p>
+            </div>
+            <button className="primary-btn !w-auto inline-flex items-center gap-2 px-5" onClick={() => { window.location.hash = '#/settings' }} type="button">
+              {tr(language, 'Complete Now', 'এখনই করুন')} <ArrowRight size={16} />
+            </button>
           </div>
         </div>
+      )}
+
+      {homeLoading ? (
+        <div aria-hidden className="space-y-4">
+          <div className="shimmer-box h-44 rounded-[1.75rem]" />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="shimmer-box h-36 rounded-[1.75rem]" />
+            <div className="shimmer-box h-36 rounded-[1.75rem]" />
+          </div>
+        </div>
+      ) : homeError ? (
+        <div className="surface rounded-[1.75rem] p-8 text-center">
+          <h3 className="font-display text-xl font-extrabold">{tr(language, 'Unable to Load Courses', 'কোর্স লোড করা যায়নি')}</h3>
+          <p className="muted mx-auto mt-2 max-w-md text-sm">
+            {tr(language, 'Check your internet connection and try again', 'ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন')}
+          </p>
+          <button
+            className="primary-btn mx-auto mt-5 inline-flex !w-auto items-center gap-2 px-6"
+            onClick={() => { void programsQuery.refetch(); void commerceQuery.refetch() }}
+            type="button"
+          >
+            <RefreshCw size={17} /> {tr(language, 'Try Again', 'আবার চেষ্টা করুন')}
+          </button>
+        </div>
+      ) : (
+        <>
+          {notices.length > 0 && (
+            <div id="home5-notices" className="scroll-mt-24">
+              <HomeNoticeCarousel notices={notices} onNoticeClick={openNoticeAction} />
+            </div>
+          )}
+
+          {activePrograms.length === 0 && (
+            <div className="surface rounded-[1.75rem] p-7 text-center">
+              <LockOpen className="mx-auto text-[#0284C7]" size={34} />
+              <h3 className="font-display mt-3 text-xl font-extrabold">{tr(language, 'No Active Courses', 'কোনো সক্রিয় কোর্স নেই')}</h3>
+              <p className="muted mx-auto mt-2 max-w-lg text-sm">
+                {tr(language, 'Open the Courses tab to request access, start a free trial, or enroll in a course.', 'কোর্স ট্যাবে গিয়ে ফ্রি ট্রায়াল নিতে বা কোর্সে ভর্তি হয়ে ক্লাস শুরু করুন।')}
+              </p>
+              <button className="primary-btn mx-auto mt-5 inline-flex !w-auto items-center gap-2 px-6" onClick={onOpenCourses} type="button">
+                <School size={18} /> {tr(language, 'Browse Courses', 'কোর্স দেখুন')}
+              </button>
+            </div>
+          )}
+
+          {/* ContinueLearningCard: single latest resumable lesson. */}
+          {continueItem && (
+            <article className="home5-continue" data-testid="home_continue_learning_card">
+              <button className="home5-continue-main" onClick={resumeContinue} type="button">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="home5-live-dot" />
+                  <span className="text-xs font-extrabold uppercase tracking-wide text-[#0284C7] dark:text-sky-400">
+                    {tr(language, 'Continue Learning', 'পড়া চালিয়ে যান')}
+                  </span>
+                  {continueItem.subjectName?.trim() && (
+                    <span className="home5-subject-pill">{continueItem.subjectName}</span>
+                  )}
+                </span>
+                <span className="mt-3 flex items-center gap-4">
+                  <span className="min-w-0 flex-1">
+                    <span className="line-clamp-2 font-display text-lg font-extrabold leading-snug sm:text-xl">{continueItem.title}</span>
+                    <span className="muted mt-2 flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                      <Clock3 size={14} /> {continueRemaining}
+                      <span aria-hidden>•</span>
+                      <span className="font-extrabold text-[#0284C7] dark:text-sky-400">{digits(continuePercent, language)}%</span>
+                    </span>
+                  </span>
+                  <span className="home5-play" aria-label={tr(language, 'Resume Class', 'ক্লাস চালু করুন')}>
+                    <Play className="translate-x-[2px]" fill="currentColor" size={26} />
+                  </span>
+                </span>
+                <span className="home5-progress" role="progressbar" aria-valuenow={continuePercent} aria-valuemin={0} aria-valuemax={100}>
+                  <span style={{ width: `${continueProgress * 100}%` }} />
+                </span>
+              </button>
+              <button
+                aria-label={tr(language, 'Dismiss', 'সরিয়ে দিন')}
+                className="home5-dismiss"
+                data-testid="home_continue_learning_dismiss"
+                onClick={dismissContinue}
+                type="button"
+              >
+                <X size={16} />
+              </button>
+            </article>
+          )}
+        </>
       )}
 
       <div>
@@ -487,6 +660,255 @@ export default function HomePage({
           </div>
         )}
       </div>
+
+      {/* CourseProgressSection + HomeBottomFeaturesSection (Android order:
+          after WeeklyRoutineSection). */}
+      {!homeLoading && !homeError && phases.length > 0 && (
+        <section aria-label={tr(language, 'Course Progress', 'কোর্স প্রগ্রেস')}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="home5-section-icon home5-section-icon-green"><CheckCircle2 size={19} /></span>
+              <div>
+                <h3 className="font-display text-xl font-extrabold">{tr(language, 'Course Progress', 'কোর্স প্রগ্রেস')}</h3>
+                <p className="muted text-xs font-semibold">{tr(language, 'Step-by-step syllabus progress', 'ধাপে ধাপে সিলেবাস অগ্রগতি')}</p>
+              </div>
+            </div>
+            <span className="home5-done-pill">
+              {language === 'bn'
+                ? `${digits(phases.filter((phase) => phase.status?.toLowerCase() === 'completed' || ((phase.course_progress_percentage ?? 0) > 0 && phase.is_current !== true && phase.status?.toLowerCase() !== 'upcoming')).length, language)}/${digits(phases.length, language)} সম্পন্ন`
+                : `${phases.filter((phase) => phase.status?.toLowerCase() === 'completed' || ((phase.course_progress_percentage ?? 0) > 0 && phase.is_current !== true && phase.status?.toLowerCase() !== 'upcoming')).length}/${phases.length} Done`}
+            </span>
+          </div>
+          <ol className="home5-timeline">
+            {phases.map((phase, index) => {
+              const isCompleted =
+                phase.status?.toLowerCase() === 'completed' ||
+                ((phase.course_progress_percentage ?? 0) > 0 && phase.is_current !== true && phase.status?.toLowerCase() !== 'upcoming')
+              const isActive = phase.is_current === true || phase.status?.toLowerCase() === 'active'
+              const isUpcoming = phase.status?.toLowerCase() === 'upcoming' || (!isCompleted && !isActive)
+              const pct = Math.min(100, Math.max(0, Math.round(phase.course_progress_percentage ?? 0)))
+              const dateText = [phase.start_date, phase.end_date]
+                .map((value) => {
+                  if (!value) return ''
+                  const date = new Date(value)
+                  if (Number.isNaN(date.getTime())) return ''
+                  const month = new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-GB', {
+                    timeZone: 'Asia/Dhaka', month: language === 'bn' ? 'long' : 'short',
+                  }).format(date)
+                  const year = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Dhaka', year: '2-digit' }).format(date)
+                  return `${month}'${digits(year, language)}`
+                })
+                .filter(Boolean)
+                .join(' - ')
+              return (
+                <li className="home5-phase-row" key={phase.id}>
+                  <span className="home5-phase-node-wrap">
+                    <span className={`home5-phase-node ${isCompleted ? 'is-completed' : isActive ? 'is-active' : 'is-upcoming'}`}>
+                      {isCompleted ? <Check size={17} /> : isActive ? <span className="home5-phase-core" /> : <Lock size={15} />}
+                    </span>
+                    {index < phases.length - 1 && <span className={`home5-phase-line ${isCompleted ? 'is-completed' : ''}`} />}
+                  </span>
+                  <button
+                    className={`home5-phase-card ${isUpcoming ? 'is-upcoming' : isActive ? 'is-active' : 'is-completed'}`}
+                    onClick={onOpenCourses}
+                    type="button"
+                  >
+                    <span className="min-w-0 flex-1 text-left">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="line-clamp-2 font-display text-base font-extrabold sm:text-lg">
+                          {phase.title || tr(language, 'Quarter', 'কোয়ার্টার')}
+                        </span>
+                        <span className="home5-phase-badge">
+                          {isCompleted
+                            ? tr(language, 'Completed', 'পড়ানো শেষ')
+                            : isActive
+                              ? tr(language, 'Ongoing', 'চলছে')
+                              : tr(language, 'Enrolled', 'ভর্তি হয়েছো')}
+                        </span>
+                      </span>
+                      {dateText && <span className="home5-phase-date">{dateText}</span>}
+                      {!isUpcoming && (
+                        <span className="mt-3 flex items-center gap-3">
+                          <span className="home5-phase-progress"><span style={{ width: `${pct}%` }} /></span>
+                          <span className="font-display text-base font-extrabold">{digits(pct, language)}%</span>
+                        </span>
+                      )}
+                    </span>
+                    <span className="home5-phase-chevron"><ChevronRight size={21} /></span>
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
+        </section>
+      )}
+
+      {!homeLoading && !homeError && (
+        <section aria-label={tr(language, 'Features', 'ফিচারস')}>
+          <h3 className="home5-features-title font-display">
+            <span aria-hidden />
+            {tr(language, 'Features', 'ফিচারস')}
+          </h3>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <button className="home5-feature home5-feature-report" onClick={() => { window.location.hash = '#/report' }} type="button">
+              <span className="flex items-center gap-2">
+                <span className="home5-feature-medal"><Trophy size={15} /></span>
+                <span className="font-extrabold">{tr(language, 'Total Score', 'মোট স্কোর')}</span>
+              </span>
+              <span className="font-display mt-5 block text-4xl font-extrabold">{digits(avgProgressPct, language)}%</span>
+              <span className="home5-score-bar"><span style={{ width: `${Math.max(avgProgressPct, avgProgressPct > 1 ? 6 : 0)}%` }} /></span>
+              <span className="mt-5 flex items-center justify-between font-bold">
+                {tr(language, 'Report Card', 'রিপোর্ট কার্ড')} <ChevronRight size={19} />
+              </span>
+            </button>
+            <button className="home5-feature home5-feature-quiz" onClick={() => setFeaturePickerMode('practice_quiz')} type="button">
+              <span className="flex items-center gap-3">
+                <span className="home5-feature-icon"><CircleHelp size={25} /></span>
+                <span className="home5-feature-bolt"><Zap fill="currentColor" size={18} /></span>
+              </span>
+              <span className="font-display mt-6 block text-xl font-extrabold">{tr(language, 'Practice Quiz', 'প্র্যাকটিস কুইজ')}</span>
+              <span className="mt-1 block text-sm font-medium text-white/90">
+                {tr(language, 'Chapter-wise MCQ practice', 'অধ্যায়ভিত্তিক কুইজ প্র্যাকটিস')}
+              </span>
+            </button>
+          </div>
+          <button className="home5-feature home5-feature-animated mt-4 w-full" onClick={() => setFeaturePickerMode('animated_lessons')} type="button">
+            <span className="flex items-center gap-4">
+              <span className="home5-formula">E=mc²</span>
+              <span className="min-w-0 flex-1 text-left">
+                <span className="font-display block text-xl font-extrabold">{tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসনস')}</span>
+                <span className="mt-1 block text-sm font-medium text-white/90">
+                  {tr(language, 'Visual concept videos for every subject', 'সব বিষয়ের অ্যানিমেটেড ভিডিও')}
+                </span>
+              </span>
+              <span className="home5-feature-play"><Play fill="currentColor" size={21} /></span>
+            </span>
+          </button>
+        </section>
+      )}
+
+      {/* CourseSwitcherBottomSheet (web sheet; same select/browse actions). */}
+      {showCourseSwitcher && (
+        <div className="home5-sheet-backdrop" role="presentation" onClick={() => setShowCourseSwitcher(false)}>
+          <div
+            aria-label={tr(language, 'Switch Course', 'কোর্স পরিবর্তন')}
+            aria-modal="true"
+            className="home5-sheet surface"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+          >
+            <div className="home5-sheet-handle" />
+            <h3 className="font-display text-xl font-extrabold">{tr(language, 'Switch Course', 'কোর্স পরিবর্তন')}</h3>
+            <div className="mt-4 space-y-2">
+              {activePrograms.map((program) => (
+                <button
+                  className={`home5-sheet-row ${program.id === selectedProgram?.id ? 'is-active' : ''}`}
+                  key={program.id}
+                  onClick={() => { setSelectedProgramId(program.id); setShowCourseSwitcher(false) }}
+                  type="button"
+                >
+                  <GraduationCap size={19} />
+                  <span className="min-w-0 flex-1 truncate text-left font-bold">{programTitle(program)}</span>
+                  {program.id === selectedProgram?.id && <CheckCircle2 size={19} />}
+                </button>
+              ))}
+              {activePrograms.length === 0 && (
+                <p className="muted py-3 text-center text-sm font-semibold">
+                  {tr(language, 'No Active Courses', 'কোনো সক্রিয় কোর্স নেই')}
+                </p>
+              )}
+            </div>
+            <button
+              className="primary-btn mt-4 inline-flex items-center justify-center gap-2"
+              onClick={() => { setShowCourseSwitcher(false); onOpenCourses() }}
+              type="button"
+            >
+              <School size={18} /> {tr(language, 'Browse Courses', 'কোর্স দেখুন')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* HomeFeatureSubjectPickerSheet: exact mode strings/subject rows.
+          Selection opens that subject in Courses, where the chapter-level
+          Practice Quiz / Animated Lessons panels live on web. */}
+      {featurePickerMode && (
+        <div className="home5-sheet-backdrop" role="presentation" onClick={() => setFeaturePickerMode(null)}>
+          <div
+            aria-label={featurePickerMode === 'practice_quiz' ? tr(language, 'Practice Quiz', 'প্র্যাকটিস কুইজ') : tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসনস')}
+            aria-modal="true"
+            className="home5-sheet surface"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+          >
+            <div className="home5-sheet-handle" />
+            <div className="flex items-center gap-3">
+              <span className={`home5-picker-icon ${featurePickerMode === 'practice_quiz' ? 'is-quiz' : ''}`}>
+                {featurePickerMode === 'practice_quiz' ? <CircleHelp size={24} /> : <PlayCircle size={24} />}
+              </span>
+              <div className="min-w-0">
+                <h3 className="font-display truncate text-xl font-extrabold">
+                  {featurePickerMode === 'practice_quiz' ? tr(language, 'Practice Quiz', 'প্র্যাকটিস কুইজ') : tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসনস')}
+                </h3>
+                <p className="muted truncate text-sm font-semibold">
+                  {selectedProgram ? programTitle(selectedProgram) : tr(language, 'Choose a subject to continue', 'শুরু করতে একটি বিষয় বেছে নিন')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 max-h-[55vh] space-y-2 overflow-y-auto pr-1">
+              {(prioritySubjectsQuery.isLoading && courseSubjects.length === 0) ? (
+                <p className="muted py-8 text-center text-sm font-bold">{tr(language, 'Loading subjects...', 'বিষয়সমূহ লোড হচ্ছে...')}</p>
+              ) : courseSubjects.length === 0 ? (
+                <div className="py-6 text-center">
+                  <p className="font-extrabold">{tr(language, 'No Subjects Found', 'কোনো বিষয় পাওয়া যায়নি')}</p>
+                  <button
+                    className="primary-btn mx-auto mt-4 inline-flex !w-auto items-center gap-2 px-5"
+                    onClick={() => void prioritySubjectsQuery.refetch()}
+                    type="button"
+                  >
+                    <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
+                  </button>
+                </div>
+              ) : (
+                [...new Map(courseSubjects.map((subject) => [subject.code || subject.display_bn || '', subject])).values()].map((subject, index) => {
+                  const code = subject.code || ''
+                  const title = subject.display_bn || code || tr(language, 'Subject', 'বিষয়')
+                  const color = subject.color_code || '#4F46E5'
+                  return (
+                    <button
+                      className="home5-subject-row"
+                      key={`${code}_${index}`}
+                      onClick={() => {
+                        setFeaturePickerMode(null)
+                        if (selectedProgram && code) {
+                          window.location.hash = `#/courses/${encodeURIComponent(selectedProgram.id)}/subject/${encodeURIComponent(code)}`
+                        } else onOpenCourses()
+                      }}
+                      style={{ borderColor: `${color}55` }}
+                      type="button"
+                    >
+                      <span className="home5-subject-badge" style={{ background: `${color}26`, color }}>
+                        {subject.icon ? <img alt="" className="h-6 w-6 object-contain" src={subject.icon} /> : <BookOpen size={21} />}
+                      </span>
+                      <span className="min-w-0 flex-1 text-left">
+                        <span className="block truncate font-extrabold">{title}</span>
+                        <span className="muted block text-xs font-semibold">
+                          {featurePickerMode === 'practice_quiz'
+                            ? tr(language, 'Chapter quizzes & tests', 'অধ্যায়ভিত্তিক কুইজ')
+                            : tr(language, 'Animated concept videos', 'অ্যানিমেটেড ভিডিও')}
+                        </span>
+                      </span>
+                      <span className="home5-subject-arrow" style={{ background: `${color}26`, color }}>
+                        {featurePickerMode === 'practice_quiz' ? <ArrowRight size={17} /> : <Play fill="currentColor" size={16} />}
+                      </span>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {showNoticePopup && noticePopups.length > 0 && (
         <NoticePopupDialog

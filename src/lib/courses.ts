@@ -505,6 +505,22 @@ function resolveCommerceAccount(input: {
   }
 }
 
+// Android currentTrustedTimeMillis(): trial/installment expiry is judged
+// on a monotonic clock anchored once (there, to the server Date header),
+// so rolling the device clock back cannot extend a trial or dodge an
+// overdue lock. The web proxy does not expose the upstream Date header,
+// so the anchor epoch is the wall clock at load; elapsed time after that
+// is monotonic (performance.now) exactly like Android's elapsedRealtime.
+// Payment-settings TTL below stays wall-clock, as in Android.
+const trustedAnchorEpochMs = Date.now()
+const trustedAnchorElapsedMs = performance.now()
+function currentTrustedTimeMillis(): number {
+  return (
+    trustedAnchorEpochMs +
+    Math.max(0, performance.now() - trustedAnchorElapsedMs)
+  )
+}
+
 let lastCommerceSnapshot: CommerceSnapshot | null = null
 let lastCommerceCacheKey = ''
 let lastCommerceFetchedElapsedMs = 0
@@ -700,9 +716,11 @@ function needsStatusResetToRequested(
   enrollment: CommerceEnrollment,
   nowMs: number,
 ): boolean {
-  const status = (enrollment.status || enrollment.access_status || '')
-    .trim()
-    .toUpperCase()
+  // Android optCleanString: a literal "null"/blank status falls through
+  // to access_status, so a hijacked ACTIVE row cannot hide behind it.
+  const status = (
+    commerceText(enrollment.status) || commerceText(enrollment.access_status)
+  ).toUpperCase()
   if (
     !['ACTIVE', 'TRIAL_ACTIVE', 'APPROVED_TO_BUY', 'APPROVED_UNPAID'].includes(status)
   ) {
@@ -865,11 +883,15 @@ async function fetchCourseCommerceStatusLocked(
         p_user_phone: account.normPhone,
       },
     )
-    if (!rpc || typeof rpc !== 'object') {
+    if (!rpc || typeof rpc !== 'object' || Array.isArray(rpc)) {
       throw new Error('Commerce status unavailable')
     }
 
-    if (rpc.payment_settings && typeof rpc.payment_settings === 'object') {
+    if (
+      rpc.payment_settings &&
+      typeof rpc.payment_settings === 'object' &&
+      !Array.isArray(rpc.payment_settings)
+    ) {
       root.payment_settings = rpc.payment_settings
       saveCachedPaymentSettings(rpc.payment_settings)
     }
@@ -892,7 +914,7 @@ async function fetchCourseCommerceStatusLocked(
         seenEnrollmentIds.add(rowId)
       }
       const enrollment = { ...(item as CommerceEnrollment) }
-      if (needsStatusResetToRequested(enrollment, Date.now())) {
+      if (needsStatusResetToRequested(enrollment, currentTrustedTimeMillis())) {
         enrollment.status = 'REQUESTED'
         enrollment.access_status = 'REQUESTED'
       }
@@ -1228,7 +1250,7 @@ export function commerceEnrollmentFor(
   // highest effective-state priority wins and ties go to the later row
   // (>=), map order is first-insertion order of each programId. Lookup is
   // direct id first, else the FIRST map value whose title matches.
-  const nowMs = Date.now()
+  const nowMs = currentTrustedTimeMillis()
   const byProgramId = new Map<string, CommerceEnrollment>()
   for (const item of snapshot?.enrollments ?? []) {
     if (!item || typeof item !== 'object') continue
@@ -1264,7 +1286,7 @@ export function isCourseActivelyUnlocked(
 ): boolean {
   const enrollment = commerceEnrollmentFor(snapshot, programId, titleBn)
   if (!enrollment) return false
-  const nowMs = Date.now()
+  const nowMs = currentTrustedTimeMillis()
   if (isOverdueNowFor(enrollment, nowMs)) return false
   if (isTrialCurrentlyActiveFor(enrollment, nowMs)) return true
   if (mappedCourseAccessState(enrollment, nowMs) !== 'ACTIVE') return false
@@ -1300,7 +1322,7 @@ export function resolveCourseAccessState(
 ): CourseAccessState {
   const enrollment = commerceEnrollmentFor(snapshot, programId, titleBn)
   if (!enrollment) return 'LOCKED_BLURRED'
-  return effectiveCourseAccessState(enrollment, Date.now())
+  return effectiveCourseAccessState(enrollment, currentTrustedTimeMillis())
 }
 
 // CourseEnrollmentDetailsScreen.kt: exact GetEnrolledAcademicProgram query
@@ -1946,11 +1968,14 @@ export function courseCommerceDetail(
     commerceText(enrollment?.trial_expires_at) ||
     null
   const trialEndsMillis = parseTime(trialEndsAt)
-  const rawStatus = (enrollment?.status || enrollment?.access_status || '').toUpperCase()
+  const rawStatus = (
+    commerceText(enrollment?.status) || commerceText(enrollment?.access_status)
+  ).toUpperCase()
+  const nowMs = currentTrustedTimeMillis()
   const trialEnabled =
     commerceBool(enrollment?.trial_enabled) ||
     rawStatus === 'TRIAL_ACTIVE' ||
-    (trialEndsMillis !== null && Date.now() < trialEndsMillis) ||
+    (trialEndsMillis !== null && nowMs < trialEndsMillis) ||
     trialDaysRaw > 0 ||
     trialHours > 0
   const trialDays = trialEnabled && trialDaysRaw === 0 && trialHours === 0 ? 1 : trialDaysRaw
@@ -1959,16 +1984,16 @@ export function courseCommerceDetail(
     commerceBool(enrollment?.trial_used) ||
     Boolean(commerceText(enrollment?.trial_started_at)) ||
     rawStatus === 'TRIAL_EXPIRED' ||
-    (trialEndsMillis !== null && Date.now() >= trialEndsMillis)
+    (trialEndsMillis !== null && nowMs >= trialEndsMillis)
   const trialCurrentlyActive =
     trialEnabled &&
     resolveCourseAccessState(snapshot, programId, titleBn) === 'ACTIVE' &&
     paidAmount <= 0 &&
     trialEndsMillis !== null &&
-    Date.now() < trialEndsMillis
+    nowMs < trialEndsMillis
   const trialExpired =
     paidAmount <= 0 &&
-    ((trialEndsMillis !== null && Date.now() >= trialEndsMillis) ||
+    ((trialEndsMillis !== null && nowMs >= trialEndsMillis) ||
       (isTrialUsed && !trialCurrentlyActive && trialEndsMillis !== null))
   const settings = snapshot?.payment_settings ?? {}
   const totalInstallments = Math.max(1, commerceInt(enrollment?.total_installments, 1))
@@ -2057,7 +2082,7 @@ export function courseCommerceDetail(
     pendingInstallmentTxId,
     pendingInstallmentAmount,
     hasPendingInstallmentPayment:
-      Boolean(pendingInstallmentTxId) && pendingInstallmentAmount > 0,
+      pendingInstallmentTxId.trim().length > 0 && pendingInstallmentAmount > 0,
     lastSenderMobile: commerceText(enrollment?.last_sender_mobile),
     isTrialCurrentlyActive: trialCurrentlyActive,
   }
@@ -2187,7 +2212,7 @@ export function remainingDueTimeText(
 ): string {
   const dueMs = parseTime(nextDueDate)
   if (dueMs === null) return ''
-  const diff = dueMs - Date.now()
+  const diff = dueMs - currentTrustedTimeMillis()
   if (diff <= 0) return language === 'bn' ? 'মেয়াদ শেষ!' : 'Overdue'
   const days = Math.floor(diff / (1000 * 60 * 60 * 24))
   const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60))
@@ -2209,7 +2234,7 @@ export function remainingTrialTimeText(
 ): string {
   const endMs = parseTime(trialEndsAt)
   if (endMs === null) return ''
-  const diff = endMs - Date.now()
+  const diff = endMs - currentTrustedTimeMillis()
   if (diff <= 0) return language === 'bn' ? 'ট্রায়ালের মেয়াদ শেষ!' : 'Trial expired'
   const totalMinutes = Math.max(1, Math.floor(diff / (1000 * 60)))
   const days = Math.floor(totalMinutes / (60 * 24))
@@ -2244,6 +2269,14 @@ interface CommerceActionResponse {
   success?: boolean
   status?: string
   message?: string
+}
+
+function asCommerceActionResponse(
+  response: unknown,
+): CommerceActionResponse | null {
+  return response && typeof response === 'object' && !Array.isArray(response)
+    ? (response as CommerceActionResponse)
+    : null
 }
 
 // Shikho free-program / free-trial enrolment mutations (CourseRepository
@@ -2412,7 +2445,7 @@ export async function requestCoursePurchaseAccess(input: {
 }): Promise<string> {
   const { account, language, accountKey, rpcPhone, studentName } =
     commerceActionAccount(input)
-  const response = await shikhoApi.supabaseRpc<CommerceActionResponse>(
+  const rawResponse = await shikhoApi.supabaseRpc<CommerceActionResponse>(
     'request_course_purchase_access',
     {
       p_device_id: getWebDeviceId(),
@@ -2425,6 +2458,12 @@ export async function requestCoursePurchaseAccess(input: {
       p_program_title: input.programTitle,
     },
   )
+  const response = asCommerceActionResponse(rawResponse)
+  if (!response) {
+    throw new Error(
+      commerceTr(language, 'Could not send request.', 'রিকোয়েস্ট পাঠানো যায়নি।'),
+    )
+  }
   const explicitFailure = 'success' in response && !commerceBool(response.success, true)
   if (
     !explicitFailure &&
@@ -2488,7 +2527,7 @@ export async function submitCoursePaymentTransaction(input: {
       ),
     )
   }
-  const response = await shikhoApi.supabaseRpc<CommerceActionResponse>(
+  const rawResponse = await shikhoApi.supabaseRpc<CommerceActionResponse>(
     'submit_course_payment_transaction',
     {
       p_device_id: getWebDeviceId(),
@@ -2506,6 +2545,16 @@ export async function submitCoursePaymentTransaction(input: {
       p_transaction_id: cleanTrx,
     },
   )
+  const response = asCommerceActionResponse(rawResponse)
+  if (!response) {
+    throw new Error(
+      commerceTr(
+        language,
+        'Failed to submit payment.',
+        'পেমেন্ট জমা দিতে সমস্যা হয়েছে।',
+      ),
+    )
+  }
   if (commerceBool(response.success)) {
     await fetchCourseCommerceStatus(input, { forceRefresh: true })
     return 'message' in response && response.message != null
@@ -2565,7 +2614,7 @@ export async function startCourseFreeTrial(input: {
         : commerceTr(language, '1-day', '১ দিনের')
   const studentKey =
     account.normPhone || account.accountKey || getWebDeviceId()
-  const response = await shikhoApi.supabaseRpc<CommerceActionResponse>(
+  const rawResponse = await shikhoApi.supabaseRpc<CommerceActionResponse>(
     'start_course_free_trial',
     {
       p_student_key: studentKey,
@@ -2573,6 +2622,16 @@ export async function startCourseFreeTrial(input: {
       p_program_title: input.programTitle,
     },
   )
+  const response = asCommerceActionResponse(rawResponse)
+  if (!response) {
+    throw new Error(
+      commerceTr(
+        language,
+        'Failed to start free trial. Please try again later.',
+        'ফ্রি ট্রায়াল চালু করতে সমস্যা হয়েছে। পরে আবার চেষ্টা করুন।',
+      ),
+    )
+  }
   if (commerceBool(response.success)) {
     // CourseViewModel.startCourseFreeTrial: after the admin trial starts,
     // join the course on the main Shikho server (failure ignored), then

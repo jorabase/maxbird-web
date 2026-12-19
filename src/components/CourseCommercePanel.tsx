@@ -147,6 +147,20 @@ export default function CourseCommercePanel({
     }
   }, [seenSuggested, suggestedAmount])
 
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(''), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [busy, onClose])
+
   const run = async (action: () => Promise<string>) => {
     setBusy(true)
     setError('')
@@ -176,8 +190,18 @@ export default function CourseCommercePanel({
     detail.hasPendingInstallmentPayment && detail.state === 'ACTIVE'
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-end bg-slate-950/60 p-0 backdrop-blur-sm sm:place-items-center sm:p-6">
-      <section className="surface max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-[2rem] p-6 shadow-2xl sm:rounded-[2rem] sm:p-8">
+    <div
+      className="fixed inset-0 z-50 grid place-items-end bg-slate-950/60 p-0 backdrop-blur-sm sm:place-items-center sm:p-6"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose()
+      }}
+    >
+      <section
+        aria-label={programTitle}
+        aria-modal="true"
+        className="surface max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-[2rem] p-6 shadow-2xl sm:rounded-[2rem] sm:p-8"
+        role="dialog"
+      >
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-sm font-extrabold uppercase tracking-wide text-[#0284C7]">
@@ -189,7 +213,7 @@ export default function CourseCommercePanel({
             </p>
             <h3 className="font-display mt-1 text-2xl font-extrabold leading-snug">{programTitle}</h3>
           </div>
-          <button aria-label="Close" className="ghost-btn !rounded-full !p-2" onClick={onClose} type="button">
+          <button aria-label={tr(language, 'Close', 'বন্ধ করুন')} autoFocus className="ghost-btn !rounded-full !p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]" disabled={busy} onClick={onClose} type="button">
             <X size={20} />
           </button>
         </div>
@@ -220,11 +244,11 @@ export default function CourseCommercePanel({
           </p>
         )}
         {message && (
-          <p className="mt-4 flex gap-2 rounded-2xl bg-emerald-500/10 p-4 font-bold text-emerald-700 dark:text-emerald-300">
+          <p aria-live="polite" className="mt-4 flex gap-2 rounded-2xl bg-emerald-500/10 p-4 font-bold text-emerald-700 dark:text-emerald-300" role="status">
             <CheckCircle2 className="shrink-0" /> {message}
           </p>
         )}
-        {error && <p className="mt-4 rounded-2xl bg-rose-500/10 p-4 font-bold text-rose-600 dark:text-rose-300">{error}</p>}
+        {error && <p aria-live="assertive" className="mt-4 rounded-2xl bg-rose-500/10 p-4 font-bold text-rose-600 dark:text-rose-300" role="alert">{error}</p>}
 
         {detail.state === 'LOCKED_BLURRED' && (
           <div className="mt-6 rounded-[1.5rem] border border-slate-500/15 p-5 text-center">
@@ -317,15 +341,17 @@ export default function CourseCommercePanel({
               <h4 className="font-display text-lg font-extrabold">
                 {tr(language, 'Choose payment plan', 'পেমেন্ট প্ল্যান বেছে নিন')}
               </h4>
-              <div className="mt-3 grid gap-3">
-                {detail.plans.map((plan) => (
+              <div aria-label={tr(language, 'Choose payment plan', 'পেমেন্ট প্ল্যান বেছে নিন')} className="mt-3 grid gap-3" role="radiogroup">
+                {detail.plans.map((plan, planIndex) => (
                   <button
-                    className={`rounded-[1.25rem] border-2 p-4 text-left transition ${
+                    aria-checked={selectedPlan?.planId === plan.planId}
+                    className={`rounded-[1.25rem] border-2 p-4 text-left transition hover:border-[#0284C7]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] ${
                       selectedPlan?.planId === plan.planId
-                        ? 'border-[#0284C7] bg-sky-500/10'
+                        ? 'border-[#0284C7] bg-sky-500/10 shadow-sm'
                         : 'border-slate-500/10'
                     }`}
-                    key={plan.planId}
+                    key={`${plan.planId}\u0000${planIndex}`}
+                    role="radio"
                     onClick={() => {
                       setSelectedPlanId(plan.planId)
                       // Android initialSuggestedAmount: subsequent
@@ -350,21 +376,26 @@ export default function CourseCommercePanel({
                 {tr(language, 'Payment method', 'পেমেন্ট মাধ্যম')}
               </h4>
               {detail.paymentMethods.length ? (
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  {detail.paymentMethods.map((method) => (
+                <div aria-label={tr(language, 'Payment method', 'পেমেন্ট মাধ্যম')} className="mt-3 grid gap-3 sm:grid-cols-2" role="radiogroup">
+                  {detail.paymentMethods.map((method, methodIndex) => (
                     <button
-                      className={`rounded-[1.25rem] border-2 p-4 text-left transition ${
+                      aria-checked={
                         selectedMethod?.id === method.id &&
                         selectedMethod?.code === method.code
-                          ? 'border-[#0284C7] bg-sky-500/10'
+                      }
+                      className={`rounded-[1.25rem] border-2 p-4 text-left transition hover:border-[#0284C7]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] ${
+                        selectedMethod?.id === method.id &&
+                        selectedMethod?.code === method.code
+                          ? 'border-[#0284C7] bg-sky-500/10 shadow-sm'
                           : 'border-slate-500/10'
                       }`}
-                      key={method.id}
+                      key={`${method.id}\u0000${method.code}\u0000${methodIndex}`}
+                      role="radio"
                       onClick={() => setPaymentMethodKey(`${method.id}\u0000${method.code}`)}
                       type="button"
                     >
                       <span className="flex items-center gap-2 font-extrabold">
-                        <WalletCards size={19} style={{ color: method.colorHex || '#0284C7' }} />
+                        <WalletCards size={19} style={{ color: /^#[0-9a-fA-F]{3,8}$/.test(method.colorHex) ? method.colorHex : '#0284C7' }} />
                         {method.nameBn}
                       </span>
                       <span className="muted mt-1 block text-sm">{method.accountType}</span>
@@ -387,8 +418,18 @@ export default function CourseCommercePanel({
                 <button
                   className="ghost-btn mt-3 inline-flex items-center gap-2"
                   onClick={async () => {
-                    await navigator.clipboard.writeText(selectedMethod.accountNumber)
-                    setCopied(selectedMethod.accountNumber)
+                    try {
+                      await navigator.clipboard.writeText(selectedMethod.accountNumber)
+                      setCopied(selectedMethod.accountNumber)
+                    } catch {
+                      setError(
+                        tr(
+                          language,
+                          'Could not copy the number. Please type it manually.',
+                          'নম্বর কপি করা যায়নি। অনুগ্রহ করে নিজে লিখে নিন।',
+                        ),
+                      )
+                    }
                   }}
                   type="button"
                 >
@@ -411,6 +452,7 @@ export default function CourseCommercePanel({
                   {tr(language, 'Sender mobile number', 'যে নম্বর থেকে টাকা পাঠিয়েছেন')}
                 </span>
                 <input
+                  autoComplete="tel"
                   className="input"
                   inputMode="tel"
                   onChange={(event) => setSenderMobile(event.target.value)}
@@ -433,16 +475,34 @@ export default function CourseCommercePanel({
               <label className="block sm:col-span-2">
                 <span className="mb-2 block font-extrabold">Transaction ID (TrxID)</span>
                 <input
+                  autoCapitalize="characters"
+                  autoComplete="off"
                   className="input uppercase"
                   onChange={(event) => setTransactionId(event.target.value)}
+                  spellCheck={false}
                   placeholder="TrxID"
                   value={transactionId}
                 />
               </label>
             </div>
 
+            {suggestedAmount > 0 &&
+              amount !== String(Math.trunc(suggestedAmount)) && (
+                <button
+                  className="ghost-btn inline-flex items-center gap-2 text-sm"
+                  onClick={() => setAmount(String(Math.trunc(suggestedAmount)))}
+                  type="button"
+                >
+                  {tr(
+                    language,
+                    `Use suggested amount ${formatTakaBn(suggestedAmount, language)}`,
+                    `প্রস্তাবিত পরিমাণ ${formatTakaBn(suggestedAmount, language)} ব্যবহার করুন`,
+                  )}
+                </button>
+              )}
+
             <button
-              className="primary-btn w-full disabled:opacity-50"
+              className="primary-btn sticky bottom-0 w-full shadow-xl disabled:opacity-50"
               disabled={busy || !selectedPlan || detail.paymentMethods.length === 0}
               onClick={() => {
                 // Android sheet validation order: no method, sender phone
