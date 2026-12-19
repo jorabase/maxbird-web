@@ -202,6 +202,19 @@ export const shikhoApi = {
     return requestJson<T>(`/api/supabase/table/${encodeURIComponent(name)}${query}`)
   },
 
+  address<T>(countryCode?: string, divisionId?: string) {
+    const params = new URLSearchParams()
+    if (countryCode) params.set('country_code', countryCode)
+    if (divisionId) params.set('division_id', divisionId)
+    return requestJson<T>(`/api/shikho/address${params.size ? `?${params.toString()}` : ''}`)
+  },
+
+  classList<T>(vendor = 'BD', type = 'syllabus') {
+    return requestJson<T>(
+      `/api/shikho/class-list?vendor=${encodeURIComponent(vendor)}&type=${encodeURIComponent(type)}`,
+    )
+  },
+
   analyticsQuarterly<T>(programId: string, phaseId: string) {
     return requestJson<T>(
       `/api/analytics/quarterly/${encodeURIComponent(programId)}/${encodeURIComponent(phaseId)}`,

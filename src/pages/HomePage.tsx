@@ -24,6 +24,7 @@ import {
 import { db } from '../lib/db'
 import { fetchAllLessonsForProgram, isLessonExam, isLessonLiveClass } from '../lib/lessons'
 import { tr, usePreferences } from '../lib/preferences'
+import { effectiveWallpaperPreset } from './SettingsPage'
 import type { CourseProfile } from './CoursesPage'
 
 interface Notice {
@@ -64,7 +65,7 @@ export default function HomePage({
   onOpenCourses: () => void
   onOpenLibrary: () => void
 }) {
-  const { language } = usePreferences()
+  const { language, headerWallpaper } = usePreferences()
   const [selectedProgramId, setSelectedProgramId] = useState('')
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
@@ -161,7 +162,15 @@ export default function HomePage({
 
   return (
     <section className="space-y-7">
-      <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6] p-7 text-white shadow-2xl shadow-sky-950/20 sm:p-10">
+      <div
+        className="relative overflow-hidden rounded-[2rem] p-7 text-white shadow-2xl shadow-sky-950/20 sm:p-10"
+        style={{
+          background:
+            headerWallpaper.type === 'custom_image' && headerWallpaper.customUri
+              ? `linear-gradient(rgba(2,6,23,${headerWallpaper.dimOpacity}), rgba(2,6,23,${headerWallpaper.dimOpacity})), url(${headerWallpaper.customUri}) center/cover`
+              : `linear-gradient(135deg, ${effectiveWallpaperPreset(headerWallpaper.type).colors.join(', ')})`,
+        }}
+      >
         <div className="absolute -right-16 -top-20 h-64 w-64 rounded-full bg-white/15 blur-2xl" />
         <div className="absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-cyan-300/20 blur-3xl" />
         <div className="relative grid gap-8 lg:grid-cols-[1.35fr_.65fr] lg:items-end">

@@ -472,6 +472,46 @@ async function handleAnalytics(
   return withCookies(response, extraCookies)
 }
 
+
+async function handleShikhoGet(
+  route: string,
+  request: Request,
+  cookies: Record<string, string>,
+): Promise<Response> {
+  const incoming = new URL(request.url)
+  let upstreamPath = ''
+  if (route === 'shikho/address') {
+    const params = new URLSearchParams()
+    const countryCode = incoming.searchParams.get('country_code')
+    const divisionId = incoming.searchParams.get('division_id')
+    if (countryCode) params.set('country_code', countryCode)
+    if (divisionId) params.set('division_id', divisionId)
+    upstreamPath = `/address${params.size ? `?${params.toString()}` : ''}`
+  } else if (route === 'shikho/class-list') {
+    const vendor = incoming.searchParams.get('vendor') || 'BD'
+    const type = incoming.searchParams.get('type') || 'syllabus'
+    upstreamPath = `/class_list?vendor=${encodeURIComponent(vendor)}&type=${encodeURIComponent(type)}`
+  } else {
+    return json({ error: 'Not found' }, 404)
+  }
+
+  const send = (accessToken?: string) =>
+    fetch(`${SHIKHO_BASE_URL}${upstreamPath}`, {
+      method: 'GET',
+      headers: upstreamHeaders(accessToken),
+    })
+  let response = await send(cookies.mb_access_token)
+  let extraCookies: string[] = []
+  if (response.status === 401 && cookies.mb_access_token) {
+    const refreshed = await refreshTokens(cookies)
+    if (refreshed) {
+      extraCookies = refreshed.cookies
+      response = await send(refreshed.accessToken)
+    }
+  }
+  return withCookies(response, extraCookies)
+}
+
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context
   const url = new URL(request.url)
@@ -507,6 +547,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
     if (route.startsWith('shikho/auth/') && request.method === 'POST') {
       return handleAuth(route.slice('shikho/auth/'.length), request, cookies)
+    }
+
+    if (
+      (route === 'shikho/address' || route === 'shikho/class-list') &&
+      request.method === 'GET'
+    ) {
+      return handleShikhoGet(route, request, cookies)
     }
 
     if (route === 'shikho/graphql' && request.method === 'POST') {

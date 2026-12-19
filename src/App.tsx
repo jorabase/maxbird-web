@@ -26,6 +26,7 @@ import { tr, usePreferences } from './lib/preferences'
 import CoursesPage from './pages/CoursesPage'
 const LibraryPage = lazy(() => import('./pages/LibraryPage'))
 const ReportPage = lazy(() => import('./pages/ReportPage'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 import HomePage from './pages/HomePage'
 
 type AuthStep = 'phone' | 'pin' | 'otp' | 'set-pin' | 'reset-success'
@@ -432,7 +433,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
 }
 
 function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void }) {
-  const { language, setLanguage, theme, toggleTheme } = usePreferences()
+  const { language, theme, toggleTheme } = usePreferences()
   const [tab, setTab] = useState<Tab>('home')
 
   const profileQuery = useQuery({
@@ -558,46 +559,19 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
         )}
 
         {tab === 'settings' && (
-          <section className="surface max-w-2xl rounded-[2rem] p-6 sm:p-8">
-            <h2 className="font-display text-2xl font-extrabold">
-              {tr(language, 'Settings', 'সেটিংস')}
-            </h2>
-            <div className="mt-6 space-y-4">
-              <div className="surface-2 flex items-center justify-between rounded-2xl p-4">
-                <span className="font-bold">{tr(language, 'Theme', 'থিম')}</span>
-                <button className="ghost-btn" onClick={toggleTheme} type="button">
-                  {theme === 'dark' ? 'Light' : 'Dark'}
-                </button>
+          <Suspense
+            fallback={
+              <div className="surface rounded-[2rem] p-10 text-center font-bold">
+                {tr(language, 'Loading settings…', 'সেটিংস লোড হচ্ছে…')}
               </div>
-              <div className="surface-2 flex items-center justify-between rounded-2xl p-4">
-                <span className="font-bold">{tr(language, 'Language', 'ভাষা')}</span>
-                <div className="flex gap-2">
-                  <button
-                    className={language === 'bn' ? 'primary-btn !w-auto !px-4 !py-2' : 'ghost-btn'}
-                    onClick={() => setLanguage('bn')}
-                    type="button"
-                  >
-                    বাংলা
-                  </button>
-                  <button
-                    className={language === 'en' ? 'primary-btn !w-auto !px-4 !py-2' : 'ghost-btn'}
-                    onClick={() => setLanguage('en')}
-                    type="button"
-                  >
-                    English
-                  </button>
-                </div>
-              </div>
-              <button className="ghost-btn flex w-full items-center justify-center gap-2" onClick={onLogout} type="button">
-                <LogOut size={18} />
-                {tr(language, 'Logout', 'লগআউট')}
-              </button>
-            </div>
-          </section>
+            }
+          >
+            <SettingsPage onLogout={onLogout} userId={userId} />
+          </Suspense>
         )}
       </main>
 
-      <nav className="surface fixed inset-x-3 bottom-3 z-30 grid grid-cols-4 rounded-[1.75rem] p-2 shadow-2xl lg:hidden">
+      <nav className="surface fixed inset-x-3 bottom-3 z-30 grid grid-cols-5 rounded-[1.75rem] p-2 shadow-2xl lg:hidden">
         {tabs.map(({ id, icon: Icon, label }) => (
           <button
             className={`flex flex-col items-center gap-1 rounded-2xl px-2 py-2 text-xs font-extrabold transition ${
