@@ -1,6 +1,6 @@
-import { Suspense, lazy, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, BookOpen, CalendarClock, CheckCircle2, ChevronRight, LockKeyhole, PlayCircle, Sparkles } from 'lucide-react'
+import { ArrowLeft, BookOpen, CalendarClock, CheckCircle2, ChevronRight, LockKeyhole, PlayCircle, SlidersHorizontal, Sparkles } from 'lucide-react'
 import {
   fetchAcademicPrograms,
   fetchAcademicSubjects,
@@ -36,6 +36,22 @@ import {
 } from '../lib/liveClass'
 import { isModelTestLesson, modelTestContextFromLesson, type ModelTestContext } from '../lib/modelTest'
 import { tr, usePreferences } from '../lib/preferences'
+import SubjectFilterDialog from '../components/SubjectFilterDialog'
+import {
+  effectiveSelectedSubjectCodes,
+  fetchPrioritySubjects,
+  saveSubjectFilter,
+} from '../lib/subjectPriority'
+import {
+  chapterHash,
+  courseHash,
+  lessonHash,
+  liveHash,
+  modelTestHash,
+  saveLessonOpenContext,
+  subjectHash,
+  type LessonOpenContext,
+} from '../lib/deepLinks'
 
 export interface CourseProfile {
   id?: string
@@ -78,10 +94,14 @@ export default function CoursesPage({
   profile,
   userId,
   canViewProfiles = false,
+  routeContext = null,
+  onRouteChange,
 }: {
   profile?: CourseProfile
   userId: string
   canViewProfiles?: boolean
+  routeContext?: LessonOpenContext | null
+  onRouteChange?: (hash: string) => void
 }) {
   const { language } = usePreferences()
   const [selectedProgram, setSelectedProgram] = useState<EnrolledProgram | null>(null)
@@ -99,6 +119,10 @@ export default function CoursesPage({
   } | null>(null)
   const [modelTestDetail, setModelTestDetail] = useState<ModelTestContext | null>(null)
   const [dashboardClassLesson, setDashboardClassLesson] = useState<StudentLessonItem | null>(null)
+  const [subjectSelectionOverride, setSubjectSelectionOverride] = useState<{ programId: string; codes: Set<string> } | null>(null)
+  const [showSubjectFilter, setShowSubjectFilter] = useState(false)
+  const [isSavingSubjectFilter, setIsSavingSubjectFilter] = useState(false)
+  const appliedRouteNonceRef = useRef(0)
 
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
@@ -142,6 +166,18 @@ export default function CoursesPage({
     queryFn: () => fetchAcademicSubjects(selectedProgram!.id, effectivePhaseId || null),
   })
 
+  const prioritySubjectsQuery = useQuery({
+    queryKey: ['priority-subjects', selectedProgram?.id, effectivePhaseId],
+    enabled: Boolean(selectedProgram?.id),
+    queryFn: () => fetchPrioritySubjects({ program: selectedProgram!, phaseId: effectivePhaseId || null }),
+  })
+
+  const selectedSubjectCodes =
+    subjectSelectionOverride && subjectSelectionOverride.programId === selectedProgram?.id
+      ? subjectSelectionOverride.codes
+      : selectedProgram?.id && prioritySubjectsQuery.data
+        ? effectiveSelectedSubjectCodes(selectedProgram.id, prioritySubjectsQuery.data)
+        : new Set<string>()
   const chaptersQuery = useQuery({
     queryKey: [
       'phase-wise-chapters',
@@ -234,6 +270,75 @@ export default function CoursesPage({
     return { activePrograms: active, lockedPrograms: locked }
   }, [commerceQuery.data, programsQuery.data])
 
+  useEffect(() => {
+    if (!routeContext || routeContext.nonce === appliedRouteNonceRef.current) return
+    if (programsQuery.isLoading || commerceQuery.isLoading) return
+    appliedRouteNonceRef.current = routeContext.nonce
+    const program =
+      activePrograms.find((item) => item.id === routeContext.programId) ??
+      (routeContext.lesson || routeContext.chapterId || routeContext.subjectCode ? activePrograms[0] : undefined)
+    if (!program) return // locked/unknown course stays locked; never unlock by deep link
+    setSelectedProgram(program)
+    if (routeContext.phaseId) setSelectedPhaseId(routeContext.phaseId)
+    if (routeContext.subjectCode) setSelectedSubjectCode(routeContext.subjectCode)
+    const lesson = routeContext.lesson ?? null
+    setModelTestDashboard(null)
+    if (lesson && isModelTestLesson(lesson)) {
+      setModelTestDetail(modelTestContextFromLesson(lesson, {
+        programId: program.id,
+        phaseId: routeContext.phaseId,
+        subjectCode: routeContext.subjectCode,
+        subjectTitle: routeContext.subjectTitle,
+      }))
+      setDashboardClassLesson(null)
+      setSelectedLesson(null)
+      if (routeContext.chapterId) {
+        setSelectedChapter({
+          id: routeContext.chapterId, chapter_id: routeContext.chapterId,
+          chapter_name: routeContext.chapterName,
+        })
+      }
+      return
+    }
+    setModelTestDetail(null)
+    if (routeContext.chapterId) {
+      setSelectedChapter({
+        id: routeContext.chapterId, chapter_id: routeContext.chapterId,
+        chapter_name: routeContext.chapterName,
+      })
+      setSelectedLesson(lesson)
+      setDashboardClassLesson(null)
+    } else if (lesson && isLessonExam(lesson)) {
+      setSelectedChapter({
+        id: lesson.chapter_id || lesson.live_class?.chapter_id || 'route-exam',
+        chapter_id: lesson.chapter_id || lesson.live_class?.chapter_id || 'route-exam',
+        chapter_name: routeContext.chapterName || lesson.chapter_name || lesson.live_class?.chapter_name || undefined,
+      })
+      if (!routeContext.subjectCode && (lesson.subject_id || lesson.live_class?.subject_id)) {
+        setSelectedSubjectCode(lesson.subject_id || lesson.live_class?.subject_id || '')
+      }
+      setSelectedLesson(lesson)
+      setDashboardClassLesson(null)
+    } else if (lesson) {
+      setSelectedChapter(null)
+      setSelectedLesson(null)
+      setDashboardClassLesson(lesson)
+    } else {
+      setSelectedChapter(null)
+      setSelectedLesson(null)
+      setDashboardClassLesson(null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeContext, activePrograms, programsQuery.isLoading, commerceQuery.isLoading])
+
+  const routeChapterReal = selectedChapter
+    ? chaptersQuery.data?.find(
+        (chapter) => chapter.id === selectedChapter.id || chapter.chapter_id === selectedChapter.chapter_id,
+      )
+    : undefined
+  const selectedChapterDisplayName =
+    routeChapterReal?.chapter_name || routeChapterReal?.name || selectedChapter?.chapter_name || selectedChapter?.name
+
   if (!className) {
     return (
       <section className="surface rounded-[2rem] p-8 text-center">
@@ -253,7 +358,10 @@ export default function CoursesPage({
   }
 
   if (selectedProgram) {
-    const subjects = subjectsQuery.data?.subjects ?? selectedProgram.subjects ?? []
+    const allSubjects = subjectsQuery.data?.subjects ?? selectedProgram.subjects ?? []
+    const subjects = selectedSubjectCodes.size
+      ? allSubjects.filter((subject) => selectedSubjectCodes.has(subject.code ?? ''))
+      : allSubjects
     const progressByCode = new Map(
       (subjectsQuery.data?.subjects_progress_bar ?? []).map((item) => [item.code, item]),
     )
@@ -272,6 +380,7 @@ export default function CoursesPage({
             setModelTestDashboard(null)
             setModelTestDetail(null)
             setDashboardClassLesson(null)
+            onRouteChange?.('#/courses')
           }}
           type="button"
         >
@@ -295,6 +404,13 @@ export default function CoursesPage({
             <h2 className="font-display max-w-3xl text-4xl font-extrabold leading-tight">
               {programTitle(selectedProgram)}
             </h2>
+            <button
+              className="mt-5 inline-flex items-center gap-2 rounded-2xl bg-white/15 px-5 py-2.5 font-extrabold text-white backdrop-blur transition hover:bg-white/25"
+              onClick={() => setShowSubjectFilter(true)}
+              type="button"
+            >
+              <SlidersHorizontal size={18} /> {tr(language, 'Filter subjects', 'সাবজেক্ট সাজাও')}
+            </button>
           </div>
         </div>
 
@@ -368,6 +484,7 @@ export default function CoursesPage({
                   setShowSmartNotes(false)
                   setShowChapterExam(false)
                   setShowAnimatedLessons(false)
+                  onRouteChange?.(subjectHash(selectedProgram.id, subject.code))
                 }}
                 type="button"
               >
@@ -444,8 +561,12 @@ export default function CoursesPage({
             <LessonPlayer
               attachments={dashboardClassQuery.data.attachments}
               lesson={dashboardClassQuery.data.lesson}
+              chapterId={dashboardClassLesson.chapter_id || dashboardClassLesson.live_class?.chapter_id}
+              chapterName={dashboardClassLesson.chapter_name || dashboardClassLesson.live_class?.chapter_name}
+              phaseId={effectivePhaseId}
               programId={selectedProgram.id}
               slideUrl={dashboardClassQuery.data.slideUrl}
+              subjectCode={dashboardClassLesson.subject_id || dashboardClassLesson.live_class?.subject_id}
               topicVideos={dashboardClassQuery.data.topicVideos}
               videoUrl={dashboardClassQuery.data.videoUrl}
               watermark={[profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || profile?.user?.phone || ''}
@@ -486,6 +607,7 @@ export default function CoursesPage({
                     setShowSmartNotes(false)
                     setShowChapterExam(false)
                     setShowAnimatedLessons(false)
+                    onRouteChange?.(chapterHash(selectedProgram.id, selectedSubjectCode, chapter.chapter_id || chapter.id))
                   }}
                   type="button"
                 >
@@ -516,8 +638,7 @@ export default function CoursesPage({
                   {selectedSubject?.display_bn || selectedSubjectCode}
                 </p>
                 <h3 className="font-display mt-1 text-2xl font-extrabold">
-                  {selectedChapter.chapter_name ||
-                    selectedChapter.name ||
+                  {selectedChapterDisplayName ||
                     tr(language, 'Chapter lessons', 'অধ্যায়ের লেসন')}
                 </h3>
               </div>
@@ -696,7 +817,32 @@ export default function CoursesPage({
                       selectedLesson?.id === lesson.id ? 'ring-2 ring-[#0284C7]' : ''
                     }`}
                     key={lesson.id || `${lesson.content_id}-${lesson.start_time}`}
-                    onClick={() => setSelectedLesson(lesson)}
+                    onClick={() => {
+                      setSelectedLesson(lesson)
+                      const context = saveLessonOpenContext({
+                        lesson, programId: selectedProgram.id, phaseId: effectivePhaseId,
+                        subjectCode: selectedSubjectCode,
+                        subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
+                        chapterId: selectedChapter.chapter_id || selectedChapter.id,
+                        chapterName: selectedChapter.chapter_name || selectedChapter.name || undefined,
+                      })
+                      onRouteChange?.(
+                        isModelTestLesson(lesson)
+                          ? modelTestHash({
+                              modelTestId: lesson.content_id?.trim() || lesson.id,
+                              lessonId: lesson.id, title: lesson.title || undefined,
+                              userActivityState: lesson.user_activity_state || undefined,
+                              startTime: lesson.start_time || undefined,
+                              endTime: lesson.end_time || undefined,
+                            })
+                          : isLessonLiveNow(lesson) && !isLessonExamExact(lesson)
+                            ? liveHash(
+                                lesson.live_class?.id?.trim() || lesson.content_id?.trim() || lesson.id,
+                                lesson.id, lesson.title || '', lesson.subject_name || '',
+                              )
+                            : lessonHash(context),
+                      )
+                    }}
                     type="button"
                   >
                     <span
@@ -836,8 +982,12 @@ export default function CoursesPage({
                 <LessonPlayer
                 attachments={resolvedLessonQuery.data.attachments}
                 lesson={resolvedLessonQuery.data.lesson}
+                chapterId={selectedChapter.chapter_id || selectedChapter.id}
+                chapterName={selectedChapter.chapter_name || selectedChapter.name}
+                phaseId={effectivePhaseId}
                 programId={selectedProgram.id}
                 slideUrl={resolvedLessonQuery.data.slideUrl}
+                subjectCode={selectedSubjectCode}
                 topicVideos={resolvedLessonQuery.data.topicVideos}
                 videoUrl={resolvedLessonQuery.data.videoUrl}
                 watermark={
@@ -849,6 +999,27 @@ export default function CoursesPage({
               </Suspense>
             )}
           </div>
+        )}
+        {showSubjectFilter && (
+          <SubjectFilterDialog
+            courseTitle={programTitle(selectedProgram)}
+            isLoading={prioritySubjectsQuery.isLoading}
+            isSaving={isSavingSubjectFilter}
+            onDismiss={() => setShowSubjectFilter(false)}
+            onSave={async (selected) => {
+              setIsSavingSubjectFilter(true)
+              try {
+                await saveSubjectFilter(selectedProgram.id, selected)
+                setSubjectSelectionOverride({ programId: selectedProgram.id, codes: selected })
+                setShowSubjectFilter(false)
+              } finally { setIsSavingSubjectFilter(false) }
+            }}
+            selectedSubjectCodes={selectedSubjectCodes}
+            subjects={prioritySubjectsQuery.data ?? allSubjects.map((subject) => ({
+              code: subject.code ?? '', color_code: subject.color_code,
+              display_bn: subject.display_bn, icon: subject.icon,
+            }))}
+          />
         )}
       </section>
     )
@@ -910,7 +1081,7 @@ export default function CoursesPage({
           <button
             className="surface group overflow-hidden rounded-[2rem] text-left shadow-sm transition hover:-translate-y-1 hover:shadow-2xl"
             key={program.id}
-            onClick={() => setSelectedProgram(program)}
+            onClick={() => { setSelectedProgram(program); onRouteChange?.(courseHash(program.id)) }}
             type="button"
           >
             {program.banner_url ? (

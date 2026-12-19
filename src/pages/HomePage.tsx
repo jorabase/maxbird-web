@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Bell,
@@ -9,6 +9,7 @@ import {
   Clock3,
   Library,
   PlayCircle,
+  SlidersHorizontal,
   Sparkles,
   Trophy,
 } from 'lucide-react'
@@ -23,7 +24,6 @@ import {
 } from '../lib/courses'
 import { db } from '../lib/db'
 import {
-  fetchAllLessonsForProgram,
   isLessonExam,
   isLessonLiveClass,
   type StudentLessonItem,
@@ -34,9 +34,18 @@ import {
   lessonClassPositionLabel,
 } from '../lib/liveClass'
 
-const LiveClassPanel = lazy(() => import('../components/LiveClassPanel'))
-const ModelTestPanel = lazy(() => import('../components/ModelTestPanel'))
-import { isModelTestLesson, modelTestContextFromLesson } from '../lib/modelTest'
+import GamificationCard from '../components/GamificationCard'
+import MonthlyRoutinePanel from '../components/MonthlyRoutinePanel'
+import SubjectFilterDialog from '../components/SubjectFilterDialog'
+import { isModelTestLesson } from '../lib/modelTest'
+import {
+  effectiveSelectedSubjectCodes,
+  fetchPrioritySubjects,
+  filterLessonsByPrioritySubjects,
+  saveSubjectFilter,
+} from '../lib/subjectPriority'
+import { fetchWeeklyRoutine, sortRoutineLessons } from '../lib/routine'
+import type { LessonOpenContext } from '../lib/deepLinks'
 import { tr, usePreferences } from '../lib/preferences'
 import { effectiveWallpaperPreset } from '../lib/wallpaper'
 import type { CourseProfile } from './CoursesPage'
@@ -71,20 +80,26 @@ function formatLessonTime(value: string | null | undefined, language: 'bn' | 'en
 export default function HomePage({
   profile,
   userId,
-  canViewProfiles = false,
+  showRoutine = false,
   onOpenCourses,
   onOpenLibrary,
+  onOpenLesson,
+  onShowRoutineChange,
 }: {
   profile?: CourseProfile
   userId: string
   canViewProfiles?: boolean
+  showRoutine?: boolean
   onOpenCourses: () => void
   onOpenLibrary: () => void
+  onOpenLesson: (context: Omit<LessonOpenContext, 'nonce'>) => void
+  onShowRoutineChange: (show: boolean) => void
 }) {
   const { language, headerWallpaper } = usePreferences()
   const [selectedProgramId, setSelectedProgramId] = useState('')
-  const [selectedLiveLesson, setSelectedLiveLesson] = useState<StudentLessonItem | null>(null)
-  const [selectedModelTestLesson, setSelectedModelTestLesson] = useState<StudentLessonItem | null>(null)
+  const [subjectSelectionOverride, setSubjectSelectionOverride] = useState<{ programId: string; codes: Set<string> } | null>(null)
+  const [showSubjectFilter, setShowSubjectFilter] = useState(false)
+  const [isSavingSubjectFilter, setIsSavingSubjectFilter] = useState(false)
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
   const displayName = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ')
@@ -152,29 +167,44 @@ export default function HomePage({
     phasesQuery.data?.find((phase) => phase.is_current === true)?.id ??
     phasesQuery.data?.[0]?.id ??
     ''
-  const routineQuery = useQuery({
-    queryKey: ['home-routine-lessons', selectedProgram?.id, effectivePhaseId, batchId],
+  const prioritySubjectsQuery = useQuery({
+    queryKey: ['priority-subjects', selectedProgram?.id, effectivePhaseId],
     enabled: Boolean(selectedProgram?.id),
-    queryFn: () =>
-      fetchAllLessonsForProgram(
-        selectedProgram!.id,
-        effectivePhaseId || null,
-        selectedProgram!.enrollment_details?.batch_id || batchId,
-      ),
+    queryFn: () => fetchPrioritySubjects({ program: selectedProgram!, phaseId: effectivePhaseId || null }),
+  })
+  const courseSubjects = prioritySubjectsQuery.data ?? selectedProgram?.subjects?.map((subject) => ({
+    code: subject.code ?? '', color_code: subject.color_code, display_bn: subject.display_bn, icon: subject.icon,
+  })) ?? []
+  const selectedSubjectCodes =
+    subjectSelectionOverride && subjectSelectionOverride.programId === selectedProgram?.id
+      ? subjectSelectionOverride.codes
+      : selectedProgram?.id && prioritySubjectsQuery.data
+        ? effectiveSelectedSubjectCodes(selectedProgram.id, prioritySubjectsQuery.data)
+        : new Set<string>()
+  const routineQuery = useQuery({
+    queryKey: ['home-weekly-routine', selectedProgram?.id, effectivePhaseId],
+    enabled: Boolean(selectedProgram?.id),
+    queryFn: () => fetchWeeklyRoutine(selectedProgram!.id, effectivePhaseId || null),
   })
   const routineLessons = useMemo(() => {
-    const now = Date.now()
-    const lessons = [...(routineQuery.data ?? [])].sort((first, second) => {
-      const firstTime = Date.parse(first.start_time ?? '') || 0
-      const secondTime = Date.parse(second.start_time ?? '') || 0
-      return firstTime - secondTime
+    const filtered = filterLessonsByPrioritySubjects(
+      routineQuery.data ?? [], selectedSubjectCodes, courseSubjects,
+    )
+    return sortRoutineLessons(filtered).slice(0, 6)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routineQuery.data, selectedSubjectCodes, prioritySubjectsQuery.data])
+
+  const openExactLesson = (lesson: StudentLessonItem) => {
+    onOpenLesson({
+      lesson,
+      programId: lesson.program_id || selectedProgram?.id,
+      phaseId: lesson.phase_id || effectivePhaseId,
+      subjectCode: lesson.subject_id || lesson.live_class?.subject_id || undefined,
+      subjectTitle: lesson.subject_name || lesson.live_class?.subject_name || undefined,
+      chapterId: lesson.chapter_id || lesson.live_class?.chapter_id || undefined,
+      chapterName: lesson.chapter_name || lesson.live_class?.chapter_name || undefined,
     })
-    const upcoming = lessons.filter((lesson) => {
-      const time = Date.parse(lesson.start_time ?? '')
-      return Number.isFinite(time) && time >= now - 2 * 60 * 60 * 1000 && time <= now + 14 * 24 * 60 * 60 * 1000
-    })
-    return (upcoming.length ? upcoming : lessons.slice(-6).reverse()).slice(0, 6)
-  }, [routineQuery.data])
+  }
 
   const continueItems = (localQuery.data?.progress ?? []).filter((item) => !item.isCompleted)
 
@@ -249,6 +279,8 @@ export default function HomePage({
         </div>
       </div>
 
+      <GamificationCard />
+
       {activePrograms.length > 1 && (
         <label className="surface flex flex-wrap items-center gap-3 rounded-[1.5rem] p-4 shadow-sm">
           <span className="font-extrabold">{tr(language, 'Active course', 'চালু কোর্স')}</span>
@@ -281,7 +313,30 @@ export default function HomePage({
               <button
                 className="surface group rounded-[1.75rem] p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
                 key={item.videoKey}
-                onClick={onOpenCourses}
+                onClick={() => {
+                  let lesson: StudentLessonItem | null = null
+                  try { lesson = item.lessonJson ? (JSON.parse(item.lessonJson) as StudentLessonItem) : null } catch { lesson = null }
+                  if (lesson?.id) {
+                    onOpenLesson({
+                      lesson,
+                      programId: item.courseId || lesson.program_id || selectedProgram?.id,
+                      phaseId: item.phaseId || lesson.phase_id || effectivePhaseId,
+                      subjectCode: item.subjectCode || lesson.subject_id || lesson.live_class?.subject_id || undefined,
+                      subjectTitle: item.subjectName || lesson.subject_name || undefined,
+                      chapterId: item.chapterId || lesson.chapter_id || lesson.live_class?.chapter_id || undefined,
+                      chapterName: item.chapterName || lesson.chapter_name || undefined,
+                    })
+                  } else if (item.lessonId) {
+                    onOpenLesson({
+                      lesson: { id: item.lessonId, title: item.title, subject_name: item.subjectName },
+                      programId: item.courseId || selectedProgram?.id,
+                      phaseId: item.phaseId || effectivePhaseId,
+                      subjectCode: item.subjectCode || undefined,
+                      chapterId: item.chapterId || undefined,
+                      chapterName: item.chapterName || undefined,
+                    })
+                  } else onOpenCourses()
+                }}
                 type="button"
               >
                 <span className="flex items-start gap-4">
@@ -309,54 +364,42 @@ export default function HomePage({
         </div>
       )}
 
-      {selectedModelTestLesson && (
-        <Suspense
-          fallback={
-            <div className="surface rounded-[2rem] p-8 text-center font-bold">
-              {tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}
-            </div>
-          }
-        >
-          <ModelTestPanel
-            detail={modelTestContextFromLesson(selectedModelTestLesson, {
-              programId: selectedProgram?.id,
-              phaseId: effectivePhaseId,
-            })}
-            onClose={() => setSelectedModelTestLesson(null)}
-          />
-        </Suspense>
-      )}
-
-      {selectedLiveLesson && (
-        <Suspense
-          fallback={
-            <div className="surface rounded-[2rem] p-8 text-center font-bold">
-              {tr(language, 'Loading live class...', 'লাইভ ক্লাসের তথ্য লোড হচ্ছে...')}
-            </div>
-          }
-        >
-          <LiveClassPanel
-            canViewProfiles={canViewProfiles}
-            lesson={selectedLiveLesson}
-            onClose={() => setSelectedLiveLesson(null)}
-            studentName={displayName || tr(language, 'Student', 'শিক্ষার্থী')}
-            watermark={displayName || profile?.user?.phone || ''}
-          />
-        </Suspense>
-      )}
-
       <div>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-display inline-flex items-center gap-2 text-2xl font-extrabold">
             <CalendarClock className="text-[#0284C7]" />
             {tr(language, 'Routine and upcoming classes', 'রুটিন ও আসন্ন ক্লাস')}
           </h3>
-          {lockedCount > 0 && (
-            <span className="rounded-full bg-amber-500/12 px-4 py-2 text-sm font-extrabold text-amber-700 dark:text-amber-300">
-              {lockedCount} {tr(language, 'locked courses', 'লকড কোর্স')}
-            </span>
-          )}
+          <span className="flex flex-wrap items-center gap-2">
+            {lockedCount > 0 && (
+              <span className="rounded-full bg-amber-500/12 px-4 py-2 text-sm font-extrabold text-amber-700 dark:text-amber-300">
+                {lockedCount} {tr(language, 'locked courses', 'লকড কোর্স')}
+              </span>
+            )}
+            {selectedProgram && (
+              <>
+                <button className="ghost-btn inline-flex items-center gap-2" onClick={() => setShowSubjectFilter(true)} type="button">
+                  <SlidersHorizontal size={17} /> {tr(language, 'Filter', 'ফিল্টার')}
+                </button>
+                <button className="primary-btn !w-auto" onClick={() => onShowRoutineChange(!showRoutine)} type="button">
+                  {showRoutine ? tr(language, 'Hide full routine', 'পুরো রুটিন লুকান') : tr(language, 'Full routine', 'পুরো রুটিন')}
+                </button>
+              </>
+            )}
+          </span>
         </div>
+        {showRoutine && selectedProgram && (
+          <div className="mb-5">
+            <MonthlyRoutinePanel
+              courseSubjects={courseSubjects}
+              onClose={() => onShowRoutineChange(false)}
+              onOpenLesson={openExactLesson}
+              phaseId={effectivePhaseId || null}
+              programId={selectedProgram.id}
+              selectedSubjectCodes={selectedSubjectCodes}
+            />
+          </div>
+        )}
         {!selectedProgram ? (
           <div className="surface rounded-[2rem] p-8 text-center">
             <BookOpen className="mx-auto text-[#0284C7]" size={36} />
@@ -385,7 +428,7 @@ export default function HomePage({
                 <button
                   className="surface group rounded-[1.75rem] p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
                   key={lesson.id}
-                  onClick={() => (isModelTestLesson(lesson) ? setSelectedModelTestLesson(lesson) : live ? setSelectedLiveLesson(lesson) : onOpenCourses())}
+                  onClick={() => openExactLesson(lesson)}
                   type="button"
                 >
                   <span className="flex items-center gap-2">
@@ -393,8 +436,10 @@ export default function HomePage({
                       <span className="rounded-full bg-rose-500 px-3 py-1 text-xs font-extrabold text-white">LIVE</span>
                     ) : (
                       <span className="rounded-full bg-sky-500/12 px-3 py-1 text-xs font-extrabold text-[#0284C7]">
-                        {isLessonExam(lesson)
-                          ? tr(language, 'Exam / Quiz', 'পরীক্ষা / কুইজ')
+                        {isModelTestLesson(lesson)
+                          ? tr(language, 'Model Test', 'মডেল টেস্ট')
+                          : isLessonExam(lesson)
+                            ? tr(language, 'Exam / Quiz', 'পরীক্ষা / কুইজ')
                           : isLessonLiveClass(lesson)
                             ? lessonClassPositionLabel(lesson, language)
                             : tr(language, 'Lesson', 'লেসন')}
@@ -468,6 +513,24 @@ export default function HomePage({
           </div>
         )}
       </div>
+      {showSubjectFilter && selectedProgram && (
+        <SubjectFilterDialog
+          courseTitle={programTitle(selectedProgram)}
+          isLoading={prioritySubjectsQuery.isLoading}
+          isSaving={isSavingSubjectFilter}
+          onDismiss={() => setShowSubjectFilter(false)}
+          onSave={async (selected) => {
+            setIsSavingSubjectFilter(true)
+            try {
+              await saveSubjectFilter(selectedProgram.id, selected)
+              setSubjectSelectionOverride({ programId: selectedProgram.id, codes: selected })
+              setShowSubjectFilter(false)
+            } finally { setIsSavingSubjectFilter(false) }
+          }}
+          selectedSubjectCodes={selectedSubjectCodes}
+          subjects={courseSubjects}
+        />
+      )}
     </section>
   )
 }

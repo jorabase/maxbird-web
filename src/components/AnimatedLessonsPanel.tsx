@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bookmark, BookmarkCheck, CheckCircle2, PlayCircle, Sparkles } from 'lucide-react'
 import { db } from '../lib/db'
 import { fetchTopics, type TopicFullItem } from '../lib/lessons'
 import { tr, usePreferences } from '../lib/preferences'
+import { getWatchedAnimatedUrls, recordAnimatedVideoWatched } from '../lib/gamification'
 
 interface AnimatedLessonsPanelProps {
   chapterId: string
@@ -54,6 +55,13 @@ export default function AnimatedLessonsPanel({
 
   const topics = topicsQuery.data ?? []
   const selectedVideo = selected ? firstVideo(selected) : undefined
+  // Android AnimatedLessonPlayerScreen LaunchedEffect(activeVideoUrl)
+  useEffect(() => {
+    if (selectedVideo?.playback_url) {
+      recordAnimatedVideoWatched(selectedVideo.playback_url)
+      void queryClient.invalidateQueries({ queryKey: ['gamification-stats'] })
+    }
+  }, [queryClient, selectedVideo?.playback_url])
   const watchedCount = topics.filter((topic) => {
     const url = firstVideo(topic)?.playback_url
     return (completedQuery.data ?? []).some(
@@ -184,7 +192,7 @@ export default function AnimatedLessonsPanel({
               )
               const watched = (completedQuery.data ?? []).some(
                 (item) => item.itemId === topic.id || item.itemId === video?.playback_url,
-              )
+              ) || (video?.playback_url ? getWatchedAnimatedUrls().has(video.playback_url) : false)
               return (
                 <article
                   className={`surface-2 overflow-hidden rounded-[1.5rem] transition hover:-translate-y-1 hover:shadow-xl ${

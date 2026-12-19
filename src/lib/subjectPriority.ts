@@ -1,0 +1,149 @@
+// Ported from home/HomeViewModel.kt subject filter + auth/SessionManager.kt
+// priority_subjects_{programId}. Android saves locally first, then (only when
+// selection is non-empty) syncs UpsertUserPrioritySubjects; API failure is
+// ignored and local selection remains. Web local selection is browser-only.
+import { shikhoApi } from './api'
+import type { AcademicSubject, EnrolledProgram, ProgramSubject } from './courses'
+import type { StudentLessonItem } from './lessons'
+
+export type PrioritySubject = AcademicSubject & { display?: string }
+
+const keyFor = (programId: string) => `priority_subjects_${programId}`
+
+export function getSelectedSubjectCodes(programId: string): Set<string> | null {
+  try {
+    const raw = localStorage.getItem(keyFor(programId))
+    if (raw === null) return null
+    const parsed = JSON.parse(raw) as unknown
+    return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [])
+  } catch { return null }
+}
+export function saveSelectedSubjectCodes(programId: string, codes: Iterable<string>): void {
+  try { localStorage.setItem(keyFor(programId), JSON.stringify([...codes])) } catch { /* local only */ }
+}
+
+function normalizeProgramSubjects(subjects?: ProgramSubject[] | null): PrioritySubject[] {
+  return (subjects ?? []).map((s) => ({
+    code: s.code ?? '', color_code: s.color_code, display_bn: s.display_bn, display: s.display, icon: s.icon,
+  }))
+}
+
+async function fetchSubjectsOnce(programId: string, phaseId?: string | null): Promise<PrioritySubject[]> {
+  const hasPhase = Boolean(phaseId?.trim())
+  const response = await shikhoApi.graphql<{
+    academicProgram?: { subjects?: PrioritySubject[] }
+  }>(
+    'GetAcademicSubjects',
+    hasPhase
+      ? `query GetAcademicSubjects($programId: String!, $phase_id: String) {
+          academicProgram(id: $programId, show_subject_progress_bar: true, phase_id: $phase_id) {
+            subjects { code color_code display_bn icon }
+          }
+        }`
+      : `query GetAcademicSubjects($programId: String!) {
+          academicProgram(id: $programId, show_subject_progress_bar: true) {
+            subjects { code color_code display_bn icon }
+          }
+        }`,
+    hasPhase ? { programId, phase_id: phaseId } : { programId },
+  )
+  return response.data?.academicProgram?.subjects ?? []
+}
+
+/** HomeViewModel.loadCourseSubjects() order: program subjects, phase subjects,
+ * subjects without phase, then UserPrioritySubjects only if still empty. */
+export async function fetchPrioritySubjects(input: {
+  program: EnrolledProgram
+  phaseId?: string | null
+}): Promise<PrioritySubject[]> {
+  let subjects = normalizeProgramSubjects(input.program.subjects)
+  let fetched: PrioritySubject[] = []
+  if (input.phaseId?.trim()) {
+    fetched = await fetchSubjectsOnce(input.program.id, input.phaseId).catch(() => [])
+  }
+  if (!fetched.length) {
+    fetched = await fetchSubjectsOnce(input.program.id, null).catch(() => [])
+  }
+  if (fetched.length) subjects = fetched
+  if (!subjects.length) {
+    try {
+      const response = await shikhoApi.graphql<{
+        userPrioritySubjects?: { subjects?: PrioritySubject[] }
+      }>(
+        'UserPrioritySubjects',
+        `query UserPrioritySubjects($academic_program_id: String!) {
+          userPrioritySubjects(academic_program_id: $academic_program_id) {
+            subjects { code color_code display display_bn icon }
+          }
+        }`,
+        { academic_program_id: input.program.id },
+      )
+      subjects = (response.data?.userPrioritySubjects?.subjects ?? []).map((s) => ({
+        ...s, display_bn: s.display_bn ?? s.display,
+      }))
+    } catch { /* Android ignores and keeps empty */ }
+  }
+  const seen = new Set<string>()
+  return subjects.filter((s) => {
+    if (!s.code?.trim() && !s.display_bn?.trim()) return false
+    const key = s.code || s.display_bn || ''
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+export function effectiveSelectedSubjectCodes(
+  programId: string,
+  subjects: PrioritySubject[],
+  current?: Set<string>,
+): Set<string> {
+  const saved = getSelectedSubjectCodes(programId)
+  if (saved !== null) return saved
+  if (current && current.size) return current
+  return new Set(subjects.map((s) => s.code || s.display_bn || '').filter(Boolean))
+}
+
+/** Explicit save only. Local first; backend sync only if non-empty (Android). */
+export async function saveSubjectFilter(programId: string, selected: Set<string>): Promise<void> {
+  saveSelectedSubjectCodes(programId, selected)
+  if (!selected.size) return
+  try {
+    await shikhoApi.graphql(
+      'UpsertUserPrioritySubjects',
+      `mutation UpsertUserPrioritySubjects($program_id: String!, $subjects: [String]!) {
+        upsertUserPrioritySubjects(academic_program_id: $program_id, subjects: $subjects) {
+          id
+          academic_program_id
+        }
+      }`,
+      { program_id: programId, subjects: [...selected] },
+    )
+  } catch { /* Android: ignore API error, rely on local storage */ }
+}
+
+/** HomeUiState.filteredWeeklyRoutine exact matching. */
+export function filterLessonsByPrioritySubjects(
+  lessons: StudentLessonItem[],
+  selectedSubjectCodes: Set<string>,
+  courseSubjects: PrioritySubject[],
+): StudentLessonItem[] {
+  if (selectedSubjectCodes.size === 0 && courseSubjects.length) return []
+  if (selectedSubjectCodes.size === 0) return lessons
+  return lessons.filter((lesson) => {
+    const code = lesson.subject_id ?? lesson.live_class?.subject_id ?? ''
+    const name = lesson.subject_name ?? lesson.live_class?.subject_name ?? ''
+    return [...selectedSubjectCodes].some((selected) =>
+      selected.toLowerCase() === code.toLowerCase() ||
+      selected.toLowerCase() === name.toLowerCase() ||
+      courseSubjects.some((sub) =>
+        ((sub.code ?? '').toLowerCase() === selected.toLowerCase() ||
+          (sub.display_bn != null && sub.display_bn.toLowerCase() === selected.toLowerCase())) &&
+        ((sub.code ?? '').toLowerCase() === code.toLowerCase() ||
+          (sub.display_bn != null &&
+            (name.toLowerCase().includes(sub.display_bn.toLowerCase()) ||
+              code.toLowerCase().includes((sub.code ?? '').toLowerCase())))),
+      ),
+    )
+  })
+}

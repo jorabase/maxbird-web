@@ -30,9 +30,24 @@ const ReportPage = lazy(() => import('./pages/ReportPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 import HomePage from './pages/HomePage'
 import DeviceAccessGate from './components/DeviceAccessGate'
+import {
+  lessonHash,
+  liveHash,
+  loadLessonOpenContext,
+  modelTestHash,
+  navigateHash,
+  parseHashRoute,
+  routineHash,
+  saveLessonOpenContext,
+  tabHash,
+  type AppTab,
+  type LessonOpenContext,
+} from './lib/deepLinks'
+import { isLessonExamExact, isLessonLiveNow } from './lib/liveClass'
+import { isModelTestLesson } from './lib/modelTest'
 
 type AuthStep = 'phone' | 'pin' | 'otp' | 'set-pin' | 'reset-success'
-type Tab = 'home' | 'courses' | 'library' | 'report' | 'settings'
+type Tab = AppTab
 
 interface ProfileData {
   profile?: {
@@ -444,7 +459,122 @@ function MainApp({
   onLogout: () => void
 }) {
   const { language, theme, toggleTheme } = usePreferences()
-  const [tab, setTab] = useState<Tab>('home')
+  const [tab, setTab] = useState<Tab>(() => parseHashRoute(window.location.hash, window.location.search).tab)
+  const [showRoutine, setShowRoutine] = useState(
+    () => parseHashRoute(window.location.hash, window.location.search).showRoutine,
+  )
+  const [routeContext, setRouteContext] = useState<LessonOpenContext | null>(() => {
+    const route = parseHashRoute(window.location.hash, window.location.search)
+    const saved = loadLessonOpenContext()
+    if (saved?.lesson?.id && [route.lessonId, route.liveLessonId].includes(saved.lesson.id)) return saved
+    if (route.programId || route.subjectCode || route.chapterId || route.lessonId || route.liveClassId || route.modelTestId) {
+      return {
+        lesson: route.liveClassId
+          ? {
+              id: route.liveLessonId || route.liveClassId,
+              title: route.title,
+              subject_name: route.subject,
+              content_id: route.liveClassId,
+              user_activity_state: 'LIVE',
+              live_class: { id: route.liveClassId, is_on_going: true, subject_name: route.subject },
+            }
+          : route.modelTestId
+            ? {
+                id: route.lessonId || route.modelTestId,
+                content_id: route.modelTestId,
+                content_type: 'ModelTest',
+                title: route.title,
+                user_activity_state: route.userActivityState,
+                start_time: route.startTime,
+                end_time: route.endTime,
+              }
+            : route.lessonId
+              ? { id: route.lessonId }
+              : null,
+        programId: route.programId,
+        subjectCode: route.subjectCode,
+        chapterId: route.chapterId,
+        nonce: Date.now(),
+      }
+    }
+    return null
+  })
+
+  useEffect(() => {
+    const applyRoute = () => {
+      const route = parseHashRoute(window.location.hash, window.location.search)
+      setTab(route.tab)
+      setShowRoutine(route.showRoutine)
+      if (route.programId || route.subjectCode || route.chapterId || route.lessonId || route.liveClassId || route.modelTestId) {
+        const saved = loadLessonOpenContext()
+        if (saved?.lesson?.id && [route.lessonId, route.liveLessonId].includes(saved.lesson.id)) {
+          setRouteContext({ ...saved, nonce: Date.now() })
+        } else {
+          setRouteContext({
+            lesson: route.liveClassId
+              ? {
+                  id: route.liveLessonId || route.liveClassId,
+                  title: route.title,
+                  subject_name: route.subject,
+                  content_id: route.liveClassId,
+                  user_activity_state: 'LIVE',
+                  live_class: { id: route.liveClassId, is_on_going: true, subject_name: route.subject },
+                }
+              : route.modelTestId
+                ? {
+                    id: route.lessonId || route.modelTestId,
+                    content_id: route.modelTestId,
+                    content_type: 'ModelTest',
+                    title: route.title,
+                    user_activity_state: route.userActivityState,
+                    start_time: route.startTime,
+                    end_time: route.endTime,
+                  }
+                : route.lessonId
+                  ? { id: route.lessonId }
+                  : null,
+            programId: route.programId,
+            subjectCode: route.subjectCode,
+            chapterId: route.chapterId,
+            nonce: Date.now(),
+          })
+        }
+      }
+    }
+    window.addEventListener('hashchange', applyRoute)
+    return () => window.removeEventListener('hashchange', applyRoute)
+  }, [])
+
+  const goTab = (next: Tab) => {
+    setTab(next)
+    if (next !== 'home') setShowRoutine(false)
+    navigateHash(tabHash(next))
+  }
+  const openLesson = (context: Omit<LessonOpenContext, 'nonce'>) => {
+    const saved = saveLessonOpenContext(context)
+    setRouteContext(saved)
+    setTab('courses')
+    const lesson = context.lesson
+    navigateHash(
+      lesson && isModelTestLesson(lesson)
+        ? modelTestHash({
+            modelTestId: lesson.content_id?.trim() || lesson.id,
+            lessonId: lesson.id,
+            title: lesson.title || undefined,
+            userActivityState: lesson.user_activity_state || undefined,
+            startTime: lesson.start_time || undefined,
+            endTime: lesson.end_time || undefined,
+          })
+        : lesson && isLessonLiveNow(lesson) && !isLessonExamExact(lesson)
+          ? liveHash(
+              lesson.live_class?.id?.trim() || lesson.content_id?.trim() || lesson.id,
+              lesson.id,
+              lesson.title || '',
+              lesson.subject_name || lesson.live_class?.subject_name || '',
+            )
+          : lessonHash(saved),
+    )
+  }
 
   const profileQuery = useQuery({
     queryKey: ['profile', userId],
@@ -494,7 +624,7 @@ function MainApp({
                   : 'hover:bg-sky-500/10'
               }`}
               key={id}
-              onClick={() => setTab(id)}
+              onClick={() => goTab(id)}
               type="button"
             >
               <Icon size={20} />
@@ -545,15 +675,27 @@ function MainApp({
         {tab === 'home' && (
           <HomePage
             canViewProfiles={canViewProfiles}
-            onOpenCourses={() => setTab('courses')}
-            onOpenLibrary={() => setTab('library')}
+            onOpenCourses={() => goTab('courses')}
+            onOpenLesson={openLesson}
+            onOpenLibrary={() => goTab('library')}
+            onShowRoutineChange={(show) => {
+              setShowRoutine(show)
+              navigateHash(show ? routineHash() : tabHash('home'))
+            }}
             profile={profile}
+            showRoutine={showRoutine}
             userId={userId}
           />
         )}
 
         {tab === 'courses' && (
-          <CoursesPage canViewProfiles={canViewProfiles} profile={profile} userId={userId} />
+          <CoursesPage
+            canViewProfiles={canViewProfiles}
+            onRouteChange={navigateHash}
+            profile={profile}
+            routeContext={routeContext}
+            userId={userId}
+          />
         )}
 
         {tab === 'library' && (
@@ -600,7 +742,7 @@ function MainApp({
               tab === id ? 'bg-gradient-to-br from-[#0284C7] to-[#00B4D8] text-white' : 'muted'
             }`}
             key={id}
-            onClick={() => setTab(id)}
+            onClick={() => goTab(id)}
             type="button"
           >
             <Icon size={20} />

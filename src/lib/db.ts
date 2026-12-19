@@ -27,6 +27,11 @@ export interface VideoPlaybackProgress {
   title: string
   subjectName?: string | null
   courseId?: string | null
+  phaseId?: string | null
+  subjectCode?: string | null
+  chapterId?: string | null
+  chapterName?: string | null
+  lessonJson?: string | null
   lastPositionMs: number
   totalDurationMs: number
   percentage: number

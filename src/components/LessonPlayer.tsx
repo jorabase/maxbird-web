@@ -9,6 +9,7 @@ import {
   type TopicFullItem,
 } from '../lib/lessons'
 import { tr, usePreferences } from '../lib/preferences'
+import { recordLessonActivity } from '../lib/gamification'
 
 interface LessonPlayerProps {
   lesson: StudentLessonItem
@@ -17,6 +18,10 @@ interface LessonPlayerProps {
   attachments: LessonAttachmentItem[]
   topicVideos: TopicFullItem[]
   programId: string
+  phaseId?: string | null
+  subjectCode?: string | null
+  chapterId?: string | null
+  chapterName?: string | null
   watermark: string
 }
 
@@ -40,6 +45,10 @@ export default function LessonPlayer({
   attachments,
   topicVideos,
   programId,
+  phaseId,
+  subjectCode,
+  chapterId,
+  chapterName,
   watermark,
 }: LessonPlayerProps) {
   const { language } = usePreferences()
@@ -119,6 +128,9 @@ export default function LessonPlayer({
     if (videoRef.current) videoRef.current.playbackRate = speed
   }, [speed])
 
+  // Android LessonDetailPlayerScreen LaunchedEffect(lesson.id)
+  useEffect(() => { if (lesson?.id) recordLessonActivity() }, [lesson?.id])
+
   const saveProgress = async (completed = false) => {
     const video = videoRef.current
     if (!video) return
@@ -130,6 +142,11 @@ export default function LessonPlayer({
       title: lesson.title || 'MaxBird Lesson',
       subjectName: lesson.subject_name ?? lesson.live_class?.subject_name ?? null,
       courseId: programId,
+      phaseId: phaseId ?? lesson.phase_id ?? null,
+      subjectCode: subjectCode ?? lesson.subject_id ?? lesson.live_class?.subject_id ?? null,
+      chapterId: chapterId ?? lesson.chapter_id ?? lesson.live_class?.chapter_id ?? null,
+      chapterName: chapterName ?? lesson.chapter_name ?? lesson.live_class?.chapter_name ?? null,
+      lessonJson: JSON.stringify(lesson),
       lastPositionMs,
       totalDurationMs,
       percentage:

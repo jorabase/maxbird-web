@@ -28,6 +28,7 @@ import {
 } from '../lib/profile'
 
 const SyllabusChangePanel = lazy(() => import('../components/SyllabusChangePanel'))
+import GamificationCard from '../components/GamificationCard'
 
 const SAVED_FILTERS = [
   { id: 'ALL', en: 'All', bn: 'সব' },
@@ -242,6 +243,8 @@ export default function SettingsPage({
           </div>
         </div>
       </div>
+
+      <GamificationCard />
 
       <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
         <h3 className="font-display inline-flex items-center gap-2 text-2xl font-extrabold">
