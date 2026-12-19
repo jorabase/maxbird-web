@@ -28,6 +28,7 @@ import {
 } from '../lib/profile'
 
 const SyllabusChangePanel = lazy(() => import('../components/SyllabusChangePanel'))
+const NotificationSettingsPanel = lazy(() => import('../components/NotificationSettingsPanel'))
 
 const SAVED_FILTERS = [
   { id: 'ALL', en: 'All', bn: 'সব' },
@@ -580,6 +581,22 @@ export default function SettingsPage({
           </p>
         )}
       </div>
+
+      <Suspense
+        fallback={
+          <div className="surface rounded-[2rem] p-8 text-center font-bold">
+            {tr(language, 'Loading notifications…', 'নোটিফিকেশন লোড হচ্ছে…')}
+          </div>
+        }
+      >
+        <NotificationSettingsPanel
+          identity={{
+            phone: profile?.user?.phone,
+            userId,
+            studentName: [profile?.first_name, profile?.last_name].filter(Boolean).join(' '),
+          }}
+        />
+      </Suspense>
 
       <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
         <h3 className="font-display inline-flex items-center gap-2 text-2xl font-extrabold">

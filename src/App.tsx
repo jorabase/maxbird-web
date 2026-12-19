@@ -23,6 +23,7 @@ import {
   shikhoApi,
 } from './lib/api'
 import { tr, usePreferences } from './lib/preferences'
+import { initOneSignal, logoutOneSignal } from './lib/onesignal'
 import CoursesPage from './pages/CoursesPage'
 const LibraryPage = lazy(() => import('./pages/LibraryPage'))
 const ReportPage = lazy(() => import('./pages/ReportPage'))
@@ -454,6 +455,15 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
     [profile],
   )
 
+  useEffect(() => {
+    if (!profile) return
+    void initOneSignal({
+      phone: profile.user?.phone,
+      userId,
+      studentName: displayName,
+    })
+  }, [displayName, profile, userId])
+
   const tabs = [
     { id: 'home' as const, icon: Home, label: tr(language, 'Home', 'হোম') },
     { id: 'courses' as const, icon: BookOpen, label: tr(language, 'Courses', 'পাঠক্রম') },
@@ -627,6 +637,7 @@ export default function App() {
     <MainApp
       onLogout={async () => {
         try {
+          await logoutOneSignal()
           await shikhoApi.logout()
         } finally {
           queryClient.clear()

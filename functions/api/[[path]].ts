@@ -42,6 +42,8 @@ const SUPABASE_RPCS = new Set([
   'submit_course_payment_transaction',
   'start_course_free_trial',
   'is_global_kill_switch_active',
+  'get_onesignal_public_app_id',
+  'sync_student_push_identity',
 ])
 
 const SUPABASE_TABLES = new Set([
