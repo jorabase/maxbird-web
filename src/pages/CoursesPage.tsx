@@ -23,6 +23,7 @@ import {
 } from '../lib/lessons'
 const LessonPlayer = lazy(() => import('../components/LessonPlayer'))
 const PracticeQuizPanel = lazy(() => import('../components/PracticeQuizPanel'))
+const CourseCommercePanel = lazy(() => import('../components/CourseCommercePanel'))
 import { tr, usePreferences } from '../lib/preferences'
 
 export interface CourseProfile {
@@ -76,6 +77,7 @@ export default function CoursesPage({
   const [selectedChapter, setSelectedChapter] = useState<AcademicChapter | null>(null)
   const [selectedLesson, setSelectedLesson] = useState<StudentLessonItem | null>(null)
   const [showPracticeQuiz, setShowPracticeQuiz] = useState(false)
+  const [commerceProgram, setCommerceProgram] = useState<EnrolledProgram | null>(null)
 
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
@@ -679,12 +681,48 @@ export default function CoursesPage({
                     <h4 className="font-display mt-3 text-lg font-extrabold leading-snug">
                       {programTitle(program)}
                     </h4>
+                    <button
+                      className="primary-btn mt-4"
+                      onClick={() => setCommerceProgram(program)}
+                      type="button"
+                    >
+                      {state === 'LOCKED_BLURRED'
+                        ? tr(language, 'Get course access', 'কোর্সে অ্যাক্সেস পান')
+                        : state === 'ACCESS_REQUESTED'
+                          ? tr(language, 'View request status', 'রিকোয়েস্টের অবস্থা দেখুন')
+                          : state === 'PAYMENT_PENDING'
+                            ? tr(language, 'View payment status', 'পেমেন্টের অবস্থা দেখুন')
+                            : tr(language, 'Buy / pay installment', 'কিনুন / কিস্তি পরিশোধ করুন')}
+                    </button>
                   </div>
                 </article>
               )
             })}
           </div>
         </div>
+      )}
+
+      {commerceProgram && (
+        <Suspense fallback={null}>
+          <CourseCommercePanel
+            classCode={profile?.class?.code}
+            group={profile?.study_group}
+            onChanged={() => {
+              void commerceQuery.refetch()
+              void programsQuery.refetch()
+            }}
+            onClose={() => setCommerceProgram(null)}
+            phone={profile?.user?.phone}
+            programId={commerceProgram.id}
+            programTitle={programTitle(commerceProgram)}
+            snapshot={commerceQuery.data}
+            studentName={
+              [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
+              tr(language, 'Student', 'শিক্ষার্থী')
+            }
+            userId={userId}
+          />
+        </Suspense>
       )}
     </section>
   )
