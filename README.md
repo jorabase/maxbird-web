@@ -40,3 +40,25 @@ npm install
 npm run dev
 npm run build
 ```
+
+## Ported modules
+
+- Phone / OTP / PIN / Set PIN auth with exact Android branches
+- Home routine, continue learning, notices, course switcher, header wallpaper
+- Courses, subjects, chapters, lessons and interactive HLS player
+- Practice quiz, chapter exam, performance and solutions
+- Smart Notes chapter/subject PDF resources
+- Animated lessons playlist and player
+- Course access request, free trial, installment and payment submission
+- R2 library, HTML reader, PDF reader and browser voice reading
+- Report card, performance trend and leaderboard
+- Profile editing, school search, saved items, theme/language settings
+- Syllabus change with server-side token refresh into HttpOnly cookies
+
+## Still needs live verification
+
+- Cloudflare Pages deployment URL and deployed commit
+- Server variables: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `LIBRARY_R2_BASE_URL`
+- Real student login, course, video, quiz, exam, library, payment and report data
+- Device activation web compatibility; no live Supabase SQL has been changed
+- Live Class, Model Test, downloads/offline and OneSignal are deferred extras

@@ -24,7 +24,7 @@ import {
 import { db } from '../lib/db'
 import { fetchAllLessonsForProgram, isLessonExam, isLessonLiveClass } from '../lib/lessons'
 import { tr, usePreferences } from '../lib/preferences'
-import { effectiveWallpaperPreset } from './SettingsPage'
+import { effectiveWallpaperPreset } from '../lib/wallpaper'
 import type { CourseProfile } from './CoursesPage'
 
 interface Notice {
