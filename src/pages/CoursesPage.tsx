@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { Suspense, lazy, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, BookOpen, ChevronRight, LockKeyhole, PlayCircle, Sparkles } from 'lucide-react'
+import { ArrowLeft, BookOpen, CalendarClock, CheckCircle2, ChevronRight, LockKeyhole, PlayCircle, Sparkles } from 'lucide-react'
 import {
   fetchAcademicPrograms,
   fetchAcademicSubjects,
@@ -10,9 +10,18 @@ import {
   formatSyllabusBatchId,
   isCourseActivelyUnlocked,
   resolveCourseAccessState,
+  type AcademicChapter,
   type EnrolledProgram,
   type OtherProgram,
 } from '../lib/courses'
+import {
+  fetchChapterLessons,
+  isLessonExam,
+  isLessonLiveClass,
+  resolveLesson,
+  type StudentLessonItem,
+} from '../lib/lessons'
+const LessonPlayer = lazy(() => import('../components/LessonPlayer'))
 import { tr, usePreferences } from '../lib/preferences'
 
 export interface CourseProfile {
@@ -63,6 +72,8 @@ export default function CoursesPage({
   const [selectedProgram, setSelectedProgram] = useState<EnrolledProgram | null>(null)
   const [selectedPhaseId, setSelectedPhaseId] = useState<string>('')
   const [selectedSubjectCode, setSelectedSubjectCode] = useState<string>('')
+  const [selectedChapter, setSelectedChapter] = useState<AcademicChapter | null>(null)
+  const [selectedLesson, setSelectedLesson] = useState<StudentLessonItem | null>(null)
 
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
@@ -118,6 +129,57 @@ export default function CoursesPage({
       fetchPhaseWiseChapters(selectedProgram!.id, effectivePhaseId, selectedSubjectCode),
   })
 
+  const selectedSubject = (subjectsQuery.data?.subjects ?? selectedProgram?.subjects ?? []).find(
+    (subject) => subject.code === selectedSubjectCode,
+  )
+
+  const lessonsQuery = useQuery({
+    queryKey: [
+      'chapter-lessons',
+      selectedProgram?.id,
+      effectivePhaseId,
+      selectedChapter?.id,
+      selectedChapter?.chapter_id,
+      selectedSubjectCode,
+    ],
+    enabled: Boolean(selectedProgram?.id && selectedChapter),
+    queryFn: () =>
+      fetchChapterLessons({
+        chapterId: selectedChapter!.chapter_id || selectedChapter!.id,
+        altChapterId: selectedChapter!.id,
+        chapterName: selectedChapter!.chapter_name || selectedChapter!.name,
+        subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
+        programId: selectedProgram!.id,
+        phaseId: effectivePhaseId || null,
+        batchId: selectedChapter!.batch_id || batchId,
+        otherChapterIds: (chaptersQuery.data ?? [])
+          .filter((chapter) => chapter.id !== selectedChapter!.id)
+          .flatMap((chapter) => [chapter.id, chapter.chapter_id ?? ''])
+          .filter(Boolean),
+        otherChapterNames: (chaptersQuery.data ?? [])
+          .filter((chapter) => chapter.id !== selectedChapter!.id)
+          .map((chapter) => chapter.chapter_name || chapter.name || '')
+          .filter(Boolean),
+      }),
+  })
+
+  const resolvedLessonQuery = useQuery({
+    queryKey: [
+      'resolved-lesson',
+      selectedLesson?.id,
+      selectedLesson?.content_id,
+      selectedLesson?.live_class?.id,
+      selectedChapter?.chapter_id,
+      selectedChapter?.id,
+    ],
+    enabled: Boolean(selectedLesson),
+    queryFn: () =>
+      resolveLesson(
+        selectedLesson!,
+        selectedChapter?.chapter_id || selectedChapter?.id || null,
+      ),
+  })
+
   const { activePrograms, lockedPrograms } = useMemo(() => {
     const enrolled = programsQuery.data?.enrolled ?? []
     const other = programsQuery.data?.other ?? []
@@ -168,6 +230,8 @@ export default function CoursesPage({
             setSelectedProgram(null)
             setSelectedPhaseId('')
             setSelectedSubjectCode('')
+            setSelectedChapter(null)
+            setSelectedLesson(null)
           }}
           type="button"
         >
@@ -207,6 +271,8 @@ export default function CoursesPage({
                 onClick={() => {
                   setSelectedPhaseId(phase.id)
                   setSelectedSubjectCode('')
+                  setSelectedChapter(null)
+                  setSelectedLesson(null)
                 }}
                 type="button"
               >
@@ -232,7 +298,12 @@ export default function CoursesPage({
                   selectedSubjectCode === subject.code ? 'ring-2 ring-[#0284C7]' : ''
                 }`}
                 key={subject.code}
-                onClick={() => subject.code && setSelectedSubjectCode(subject.code)}
+                onClick={() => {
+                  if (!subject.code) return
+                  setSelectedSubjectCode(subject.code)
+                  setSelectedChapter(null)
+                  setSelectedLesson(null)
+                }}
                 type="button"
               >
                 <div className="flex items-start justify-between gap-4">
@@ -287,9 +358,16 @@ export default function CoursesPage({
             )}
             <div className="space-y-3">
               {chaptersQuery.data?.map((chapter, index) => (
-                <article
-                  className="surface flex items-center gap-4 rounded-[1.5rem] p-4 shadow-sm transition hover:shadow-lg sm:p-5"
+                <button
+                  className={`surface flex w-full items-center gap-4 rounded-[1.5rem] p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg sm:p-5 ${
+                    selectedChapter?.id === chapter.id ? 'ring-2 ring-[#0284C7]' : ''
+                  }`}
                   key={chapter.id}
+                  onClick={() => {
+                    setSelectedChapter(chapter)
+                    setSelectedLesson(null)
+                  }}
+                  type="button"
                 >
                   <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sky-500/12 font-display font-extrabold text-[#0284C7]">
                     {chapter.chapter_no ?? chapter.no ?? index + 1}
@@ -304,9 +382,142 @@ export default function CoursesPage({
                     </p>
                   </div>
                   <PlayCircle className="shrink-0 text-[#0284C7]" size={26} />
-                </article>
+                </button>
               ))}
             </div>
+          </div>
+        )}
+
+        {selectedChapter && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="text-sm font-extrabold uppercase tracking-wide text-[#0284C7]">
+                  {selectedSubject?.display_bn || selectedSubjectCode}
+                </p>
+                <h3 className="font-display mt-1 text-2xl font-extrabold">
+                  {selectedChapter.chapter_name ||
+                    selectedChapter.name ||
+                    tr(language, 'Chapter lessons', 'অধ্যায়ের লেসন')}
+                </h3>
+              </div>
+              <span className="surface rounded-full px-4 py-2 text-sm font-extrabold">
+                {lessonsQuery.data?.length ?? 0} {tr(language, 'lessons', 'লেসন')}
+              </span>
+            </div>
+
+            {lessonsQuery.isLoading && (
+              <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                {tr(language, 'Loading lessons…', 'লেসন লোড হচ্ছে…')}
+              </div>
+            )}
+
+            {!lessonsQuery.isLoading && lessonsQuery.data?.length === 0 && (
+              <div className="surface rounded-[2rem] p-8 text-center">
+                <PlayCircle className="mx-auto text-[#0284C7]" size={36} />
+                <p className="mt-3 font-extrabold">
+                  {tr(
+                    language,
+                    'No lesson was returned for this chapter yet.',
+                    'এই অধ্যায়ের জন্য এখনো কোনো লেসন পাওয়া যায়নি।',
+                  )}
+                </p>
+              </div>
+            )}
+
+            <div className="grid gap-3 lg:grid-cols-2">
+              {lessonsQuery.data?.map((lesson) => {
+                const completed =
+                  lesson.user_activity_state?.toUpperCase() === 'COMPLETED' ||
+                  lesson.user_activity_state?.toUpperCase() === 'ATTENDED'
+                const live =
+                  lesson.live_class?.is_on_going === true ||
+                  lesson.user_activity_state?.toUpperCase() === 'LIVE'
+                return (
+                  <button
+                    className={`surface group flex items-start gap-4 rounded-[1.5rem] p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl sm:p-5 ${
+                      selectedLesson?.id === lesson.id ? 'ring-2 ring-[#0284C7]' : ''
+                    }`}
+                    key={lesson.id || `${lesson.content_id}-${lesson.start_time}`}
+                    onClick={() => setSelectedLesson(lesson)}
+                    type="button"
+                  >
+                    <span
+                      className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white"
+                      style={{ background: lesson.color_code || '#0284C7' }}
+                    >
+                      {completed ? <CheckCircle2 size={23} /> : <PlayCircle size={23} />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-extrabold leading-snug">
+                        {lesson.title || tr(language, 'Lesson', 'লেসন')}
+                      </span>
+                      <span className="muted mt-2 flex flex-wrap items-center gap-2 text-sm">
+                        {live && (
+                          <span className="rounded-full bg-rose-500/12 px-2.5 py-1 text-xs font-extrabold text-rose-600 dark:text-rose-300">
+                            LIVE
+                          </span>
+                        )}
+                        {isLessonExam(lesson) && (
+                          <span className="rounded-full bg-amber-500/12 px-2.5 py-1 text-xs font-extrabold text-amber-600 dark:text-amber-300">
+                            {tr(language, 'Exam / Quiz', 'পরীক্ষা / কুইজ')}
+                          </span>
+                        )}
+                        {!isLessonExam(lesson) && isLessonLiveClass(lesson) && (
+                          <span>{tr(language, 'Live class recording', 'লাইভ ক্লাস রেকর্ডিং')}</span>
+                        )}
+                        {lesson.start_time && (
+                          <span className="inline-flex items-center gap-1">
+                            <CalendarClock size={15} />
+                            {new Date(lesson.start_time).toLocaleString(
+                              language === 'bn' ? 'bn-BD' : 'en-GB',
+                              { timeZone: 'Asia/Dhaka' },
+                            )}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                    <ChevronRight className="muted mt-1 shrink-0 transition group-hover:translate-x-1" />
+                  </button>
+                )
+              })}
+            </div>
+
+            {selectedLesson && resolvedLessonQuery.isLoading && (
+              <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                {tr(language, 'Preparing lesson…', 'লেসন প্রস্তুত হচ্ছে…')}
+              </div>
+            )}
+            {selectedLesson && resolvedLessonQuery.isError && (
+              <div className="surface rounded-[2rem] p-8 text-center font-bold text-rose-500">
+                {resolvedLessonQuery.error instanceof Error
+                  ? resolvedLessonQuery.error.message
+                  : tr(language, 'Could not prepare this lesson', 'এই লেসন প্রস্তুত করা যায়নি')}
+              </div>
+            )}
+            {resolvedLessonQuery.data && (
+              <Suspense
+                fallback={
+                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                    {tr(language, 'Loading player…', 'প্লেয়ার লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                <LessonPlayer
+                attachments={resolvedLessonQuery.data.attachments}
+                lesson={resolvedLessonQuery.data.lesson}
+                programId={selectedProgram.id}
+                slideUrl={resolvedLessonQuery.data.slideUrl}
+                topicVideos={resolvedLessonQuery.data.topicVideos}
+                videoUrl={resolvedLessonQuery.data.videoUrl}
+                watermark={
+                  [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
+                  profile?.user?.phone ||
+                  ''
+                }
+                />
+              </Suspense>
+            )}
           </div>
         )}
       </section>
