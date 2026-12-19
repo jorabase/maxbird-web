@@ -64,6 +64,8 @@ import {
 } from './lib/deepLinks'
 import { isLessonExamExact, isLessonLiveNow } from './lib/liveClass'
 import { isModelTestLesson } from './lib/modelTest'
+import { clearCourseCommerceCache } from './lib/courses'
+import { clearLessonCaches } from './lib/lessons'
 
 type AuthStep = 'phone' | 'pin' | 'otp' | 'set-pin' | 'reset-success'
 type Tab = AppTab
@@ -1248,6 +1250,40 @@ function MainApp({
   )
 }
 
+// Logout wipe: in-memory lesson/commerce caches plus every account-scoped
+// localStorage/sessionStorage key. Device identity/approval, language,
+// theme and wallpaper survive (account logout must not clear the approved
+// browser device, and device-local settings stay isolated per product rule).
+const LOGOUT_KEEP_KEYS = new Set([
+  'maxbird_web_device_id',
+  'google_ads_id',
+  'key_pending_requested_local',
+  'activation_support_links_cache',
+  'cached_onesignal_app_id',
+  'cached_onesignal_app_id_fetched_at',
+  'app_language',
+  'app_theme_mode',
+  'pref_reading_theme',
+  'pref_view_mode',
+  'imported_custom_header_themes',
+  'maxbird_web_dismissed_app_update',
+])
+function wipeAccountLocalState() {
+  clearLessonCaches()
+  clearCourseCommerceCache()
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (LOGOUT_KEEP_KEYS.has(key) || key.startsWith('header_wallpaper_')) continue
+      localStorage.removeItem(key)
+    }
+  } catch { /* storage unavailable */ }
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith('maxbird_')) sessionStorage.removeItem(key)
+    }
+  } catch { /* storage unavailable */ }
+}
+
 function AuthenticatedApp({ canViewProfiles }: { canViewProfiles: boolean }) {
   const queryClient = useQueryClient()
   const { language } = usePreferences()
@@ -1301,6 +1337,7 @@ function AuthenticatedApp({ canViewProfiles }: { canViewProfiles: boolean }) {
               await logoutOneSignal()
               await shikhoApi.logout()
             } finally {
+              wipeAccountLocalState()
               queryClient.clear()
               await queryClient.invalidateQueries({ queryKey: ['session'] })
             }
@@ -1314,6 +1351,7 @@ function AuthenticatedApp({ canViewProfiles }: { canViewProfiles: boolean }) {
           await logoutOneSignal()
           await shikhoApi.logout()
         } finally {
+          wipeAccountLocalState()
           queryClient.clear()
           await queryClient.invalidateQueries({ queryKey: ['session'] })
         }

@@ -114,9 +114,11 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
   }
 
   if (!response.ok) {
-    // SessionManager.notifyUnauthorized(): core 401 after proxy refresh
-    // failure means the session expired (auth endpoints excluded).
-    if (response.status === 401 && !path.includes('/auth/') && path !== '/api/session') {
+    // SessionManager.notifyUnauthorized(): only a core GraphQL 401 (after
+    // the proxy's refresh/retry) means the session expired. Analytics,
+    // address/class-list, Supabase, live and auth 401s must not sign the
+    // user out or show the session-expired dialog.
+    if (response.status === 401 && path === '/api/shikho/graphql') {
       window.dispatchEvent(new CustomEvent('maxbird:unauthorized'))
     }
     const record = payload as { error?: string; message?: string } | null

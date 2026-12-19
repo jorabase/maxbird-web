@@ -19,6 +19,7 @@ import {
   formatSyllabusBatchId,
   isCourseActivelyUnlocked,
   type EnrolledProgram,
+  resolveCurrentPhase,
 } from '../lib/courses'
 import {
   effectiveLeaderboardAvatar,
@@ -104,10 +105,7 @@ export default function ReportPage({
     queryFn: () => fetchProgramPhases(selectedProgram!.id),
   })
   const effectivePhaseId =
-    selectedPhaseId ||
-    phasesQuery.data?.find((phase) => phase.is_current === true)?.id ||
-    phasesQuery.data?.[0]?.id ||
-    ''
+    selectedPhaseId || resolveCurrentPhase(phasesQuery.data ?? [])?.id || ''
   const subjectsQuery = useQuery({
     queryKey: ['academic-subjects', selectedProgram?.id, effectivePhaseId],
     enabled: Boolean(selectedProgram?.id),

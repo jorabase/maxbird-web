@@ -77,6 +77,8 @@ export interface LeaderboardUserInfo {
   institution?: string | null
   phone?: string | null
   mobile?: string | null
+  dob?: string | null
+  gender?: string | null
   district?: string | null
   division?: string | null
   group?: string | null
@@ -94,13 +96,19 @@ export interface LeaderboardUserItem {
   student_id?: string | null
   name?: string | null
   full_name?: string | null
+  first_name?: string | null
+  last_name?: string | null
   avatar?: string | null
   photo?: string | null
+  profile_pic?: string | null
+  image?: string | null
   school?: string | null
   college?: string | null
   institution?: string | null
   phone?: string | null
   mobile?: string | null
+  dob?: string | null
+  gender?: string | null
   district?: string | null
   division?: string | null
   group?: string | null
@@ -116,11 +124,16 @@ export interface LeaderboardUserItem {
   user?: LeaderboardUserInfo | null
 }
 
+/** Android LeaderboardMeta: only the total is modelled. */
+export interface LeaderboardMeta {
+  total?: number | null
+}
+
 export interface LeaderboardRankingResponse {
   user_rank?: number | null
   user_marks?: number | null
   data?: LeaderboardUserItem[] | null
-  meta?: Record<string, unknown> | null
+  meta?: LeaderboardMeta | null
 }
 
 const nonBlank = (value?: string | null): string | undefined =>
@@ -164,6 +177,8 @@ export function effectiveLeaderboardAvatar(item: LeaderboardUserItem): string {
     nonBlank(item.user?.image) ??
     nonBlank(item.avatar) ??
     nonBlank(item.photo) ??
+    nonBlank(item.profile_pic) ??
+    nonBlank(item.image) ??
     ''
   )
 }
@@ -182,6 +197,35 @@ export function effectiveLeaderboardCollege(item: LeaderboardUserItem): string {
 
 export function effectiveLeaderboardScore(item: LeaderboardUserItem): number {
   return item.score ?? item.marks ?? 0
+}
+
+/** Digits only (Bengali digits folded), +880/880 prefix folded to 0…. */
+export function normalizeLeaderboardPhone(value?: string | null): string {
+  const digits = (value ?? '')
+    .replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
+    .replace(/\D/g, '')
+  if (digits.startsWith('880') && digits.length > 10) return `0${digits.slice(3)}`
+  if (digits.length === 10 && digits.startsWith('1')) return `0${digits}`
+  return digits
+}
+
+/** Android LeaderboardUserInfo.effectiveGroup, then the item-level fields. */
+export function effectiveLeaderboardGroup(item: LeaderboardUserItem): string {
+  return (
+    nonBlank(item.user?.group) ??
+    nonBlank(item.user?.study_group) ??
+    nonBlank(item.group) ??
+    nonBlank(item.study_group) ??
+    ''
+  )
+}
+
+export function effectiveLeaderboardDob(item: LeaderboardUserItem): string {
+  return nonBlank(item.dob) ?? nonBlank(item.user?.dob) ?? ''
+}
+
+export function effectiveLeaderboardGender(item: LeaderboardUserItem): string {
+  return nonBlank(item.gender) ?? nonBlank(item.user?.gender) ?? ''
 }
 
 function effectiveLeaderboardPhone(item: LeaderboardUserItem): string | null {
@@ -217,15 +261,15 @@ export function resolveLeaderboardUserRank(
   myUserId: string,
   myPhone?: string | null,
 ): { rank: number | null; marks: number | null } {
-  const phone = myPhone?.replace(/-/g, '').trim() ?? ''
+  const phone = normalizeLeaderboardPhone(myPhone)
   const self = items.find((item) => {
     const effectiveId = effectiveLeaderboardUserId(item)
+    const phones = [item.user?.phone, item.user?.mobile, item.phone, item.mobile]
     return (
       (Boolean(effectiveId) && effectiveId === myUserId) ||
-      (Boolean(item.user?.id?.trim()) && item.user?.id === myUserId) ||
-      (Boolean(phone) &&
-        (item.phone?.replace(/-/g, '').includes(phone) === true ||
-          item.user?.phone?.replace(/-/g, '').includes(phone) === true))
+      (Boolean(item.user?.id?.trim()) && item.user?.id?.trim() === myUserId) ||
+      (phone.length >= 7 &&
+        phones.some((value) => normalizeLeaderboardPhone(value).includes(phone)))
     )
   })
   if (self?.rank != null && self.rank > 0) {
@@ -234,27 +278,21 @@ export function resolveLeaderboardUserRank(
   return { rank: apiRank ?? null, marks: apiMarks ?? null }
 }
 
+// Errors propagate (React Query error state / retry); only a successful
+// but empty trend resolves to null.
 export async function fetchQuarterlyReport(
   programId: string,
   phaseId: string,
-): Promise<QuarterlyReportResponse | null> {
-  try {
-    return await shikhoApi.analyticsQuarterly<QuarterlyReportResponse>(programId, phaseId)
-  } catch {
-    return null
-  }
+): Promise<QuarterlyReportResponse> {
+  return shikhoApi.analyticsQuarterly<QuarterlyReportResponse>(programId, phaseId)
 }
 
 export async function fetchPerformanceTrend(
   phaseId: string,
   metric: string,
 ): Promise<PerformanceTrendResponse | null> {
-  try {
-    const trend = await shikhoApi.analyticsTrend<PerformanceTrendResponse>(phaseId, metric)
-    return trend.current_phase?.data_points?.length ? trend : null
-  } catch {
-    return null
-  }
+  const trend = await shikhoApi.analyticsTrend<PerformanceTrendResponse>(phaseId, metric)
+  return trend.current_phase?.data_points?.length ? trend : null
 }
 
 async function cacheLeaderboard(
@@ -288,10 +326,15 @@ async function cacheLeaderboard(
       phone: effectiveLeaderboardPhone(item),
       avatar: effectiveLeaderboardAvatar(item) || null,
       college: effectiveLeaderboardCollege(item) || null,
-      district: item.user?.district ?? item.district ?? null,
-      division: item.user?.division ?? item.division ?? null,
-      studyGroup: item.user?.study_group ?? item.study_group ?? item.group ?? null,
-      passingYear: item.user?.passing_year ?? item.passing_year ?? item.batch ?? null,
+      district: nonBlank(item.user?.district) ?? nonBlank(item.district) ?? null,
+      division: nonBlank(item.user?.division) ?? nonBlank(item.division) ?? null,
+      studyGroup: effectiveLeaderboardGroup(item) || null,
+      passingYear:
+        nonBlank(item.user?.passing_year) ??
+        nonBlank(item.passing_year) ??
+        nonBlank(item.user?.batch) ??
+        nonBlank(item.batch) ??
+        null,
       roll: effectiveLeaderboardRoll(item),
       updatedAt: now,
     }
@@ -300,17 +343,16 @@ async function cacheLeaderboard(
 }
 
 function cachedRowToItem(row: LeaderboardStudent): LeaderboardUserItem {
-  const id = row.userId?.trim() ? row.userId : row.id
+  // Only fields actually stored in the cache row are restored: no invented
+  // user object and no duplicated aliases (school/mobile/marks/full_name).
+  const userId = row.userId?.trim() ? row.userId : undefined
   return {
-    id,
-    user_id: id,
+    id: userId,
+    user_id: userId,
     name: row.name,
-    full_name: row.name,
     avatar: row.avatar,
     college: row.college,
-    school: row.college,
     phone: row.phone,
-    mobile: row.phone,
     district: row.district,
     division: row.division,
     study_group: row.studyGroup,
@@ -318,23 +360,6 @@ function cachedRowToItem(row: LeaderboardStudent): LeaderboardUserItem {
     roll_no: row.roll,
     rank: row.rank,
     score: row.score,
-    marks: row.score,
-    user: {
-      id,
-      user_id: id,
-      name: row.name,
-      full_name: row.name,
-      avatar: row.avatar,
-      college: row.college,
-      school: row.college,
-      phone: row.phone,
-      mobile: row.phone,
-      district: row.district,
-      division: row.division,
-      study_group: row.studyGroup,
-      passing_year: row.passingYear,
-      roll: row.roll,
-    },
   }
 }
 
@@ -403,7 +428,7 @@ export async function fetchLeaderboard(input: {
   if (!items.length) {
     items = await cachedLeaderboard(input.programId, input.phaseId, dbSubjectKey, limit, offset)
   } else {
-    void cacheLeaderboard(items, input.programId, input.phaseId, dbSubjectKey)
+    await cacheLeaderboard(items, input.programId, input.phaseId, dbSubjectKey)
   }
   return {
     user_rank: response?.user_rank ?? null,
@@ -425,23 +450,34 @@ export function leaderboardItemMatches(item: LeaderboardUserItem, query: string)
   const q = query.trim().toLowerCase()
   if (!q) return false
   const user = item.user
-  const contains = (value?: string | null) => value?.toLowerCase().includes(q) === true
-  const phoneContains = (value?: string | null) =>
-    value?.replace(/-/g, '').includes(q) === true
-  return (
-    contains(user?.name) ||
-    contains(item.name) ||
-    contains(item.full_name) ||
-    phoneContains(user?.phone) ||
-    phoneContains(item.phone) ||
-    phoneContains(item.mobile) ||
-    contains(effectiveLeaderboardCollege(item)) ||
-    contains(user?.school) ||
-    contains(item.school) ||
-    contains(item.college) ||
-    contains(item.institution) ||
-    contains(user?.roll) ||
-    contains(item.roll_no)
+  const values: Array<string | null | undefined> = [
+    item.id, item._id, item.user_id, item.student_id,
+    item.name, item.full_name, item.first_name, item.last_name,
+    `${item.first_name?.trim() ?? ''} ${item.last_name?.trim() ?? ''}`,
+    item.avatar, item.photo, item.profile_pic, item.image,
+    item.school, item.college, item.institution,
+    item.dob, item.gender, item.district, item.division,
+    item.group, item.study_group, item.batch, item.passing_year,
+    item.roll_no, item.roll,
+    user?.id, user?._id, user?.user_id, user?.student_id,
+    user?.name, user?.full_name, user?.first_name, user?.last_name,
+    `${user?.first_name?.trim() ?? ''} ${user?.last_name?.trim() ?? ''}`,
+    user?.avatar, user?.photo, user?.profile_pic, user?.image,
+    user?.school, user?.college, user?.institution,
+    user?.dob, user?.gender, user?.district, user?.division,
+    user?.group, user?.study_group, user?.batch, user?.passing_year,
+    user?.roll_no, user?.roll,
+    effectiveLeaderboardName(item),
+    effectiveLeaderboardCollege(item),
+    effectiveLeaderboardGroup(item),
+  ]
+  if (values.some((value) => value?.toLowerCase().includes(q) === true)) return true
+  const queryPhone = normalizeLeaderboardPhone(query)
+  if (queryPhone.length < 3) return false
+  return [item.phone, item.mobile, user?.phone, user?.mobile].some(
+    (value) =>
+      value?.toLowerCase().includes(q) === true ||
+      normalizeLeaderboardPhone(value).includes(queryPhone),
   )
 }
 
@@ -471,7 +507,8 @@ async function searchCachedLeaderboard(
   // ''/'all'/'ALL' any subject; LIKE over name/phone/college/roll/
   // district/division; ORDER BY rank ASC LIMIT 300.
   const rows = await db.leaderboardStudents.toArray().catch(() => [])
-  const q = query.toLowerCase()
+  const q = query.trim().toLowerCase()
+  const queryPhone = normalizeLeaderboardPhone(query)
   return rows
     .filter(
       (row) =>
@@ -479,11 +516,15 @@ async function searchCachedLeaderboard(
         (phaseId === '' || phaseId === 'all' || row.phaseId === phaseId) &&
         (subjectId === '' || subjectId === 'all' || subjectId === 'ALL' || row.subjectId === subjectId) &&
         (row.name.toLowerCase().includes(q) ||
-          row.phone?.includes(query) === true ||
+          row.userId?.toLowerCase().includes(q) === true ||
+          (queryPhone.length >= 3 &&
+            normalizeLeaderboardPhone(row.phone).includes(queryPhone)) ||
           row.college?.toLowerCase().includes(q) === true ||
-          row.roll?.includes(query) === true ||
+          row.roll?.toLowerCase().includes(q) === true ||
           row.district?.toLowerCase().includes(q) === true ||
-          row.division?.toLowerCase().includes(q) === true),
+          row.division?.toLowerCase().includes(q) === true ||
+          row.studyGroup?.toLowerCase().includes(q) === true ||
+          row.passingYear?.toLowerCase().includes(q) === true),
     )
     .sort((first, second) => first.rank - second.rank)
     .slice(0, 300)
@@ -517,26 +558,32 @@ export async function searchLeaderboard(input: {
   const memoryMatches = input.loadedItems.filter((item) => leaderboardItemMatches(item, trimmed))
   const initialMatches = mergeLeaderboardItems([...localItems, ...memoryMatches])
 
-  let serverMatches: LeaderboardUserItem[] = []
-  try {
-    const response = await shikhoApi.analyticsRankings<LeaderboardRankingResponse>({
-      program_id: input.programId,
-      result_type: 'phase',
-      identifier: input.phaseId,
-      scope: 'national',
-      subject_id: targetSubjectCode,
-      metric: 'total_score',
-      pagination: { limit: 100, offset: 0 },
-      search: trimmed,
-      query: trimmed,
-      search_query: trimmed,
-    })
-    serverMatches = (response.data ?? []).filter((item) => leaderboardItemMatches(item, trimmed))
-  } catch {
-    serverMatches = []
+  const serverSearch = async (subjectCode: string): Promise<LeaderboardUserItem[]> => {
+    try {
+      const response = await shikhoApi.analyticsRankings<LeaderboardRankingResponse>({
+        program_id: input.programId,
+        result_type: 'phase',
+        identifier: input.phaseId,
+        scope: 'national',
+        subject_id: subjectCode,
+        metric: 'total_score',
+        pagination: { limit: 100, offset: 0 },
+        search: trimmed,
+        query: trimmed,
+        search_query: trimmed,
+      })
+      return (response.data ?? []).filter((item) => leaderboardItemMatches(item, trimmed))
+    } catch {
+      return []
+    }
+  }
+  let serverMatches = await serverSearch(targetSubjectCode)
+  if (!serverMatches.length && isAll) {
+    // Same '' -> 'all' retry as fetchLeaderboard/Android.
+    serverMatches = await serverSearch('all')
   }
   if (serverMatches.length) {
-    void cacheLeaderboard(serverMatches, input.programId, input.phaseId, dbSubjectKey)
+    await cacheLeaderboard(serverMatches, input.programId, input.phaseId, dbSubjectKey)
   }
   return mergeLeaderboardItems([...initialMatches, ...serverMatches])
 }
@@ -544,7 +591,7 @@ export async function searchLeaderboard(input: {
 const prefetchStarted = new Set<string>()
 
 /**
- * backgroundPrefetchLeaderboard(): pages of 100 from offset 20, up to 35
+ * backgroundPrefetchLeaderboard(): pages of 100 from offset 0, up to 35
  * pages, 150ms apart, cached into Dexie for search. Runs once per
  * program/phase/subject per session and stops when `shouldStop` says so.
  * Returns the cached student count for that leaderboard.
@@ -560,38 +607,57 @@ export async function prefetchLeaderboard(input: {
   const key = `${input.programId}_${input.phaseId}_${dbSubjectKey}`
   const countCached = async () => {
     const rows = await db.leaderboardStudents.toArray().catch(() => [])
-    return rows.length
+    return rows.filter(
+      (row) =>
+        row.programId === input.programId &&
+        row.phaseId === input.phaseId &&
+        (isAll || row.subjectId === dbSubjectKey),
+    ).length
   }
   if (!input.programId || !input.phaseId || prefetchStarted.has(key)) return countCached()
   prefetchStarted.add(key)
+  let fetchedAny = false
   try {
-    let offset = 20
+    // From offset 0 in pages of 100 (web's first page is 50, so Android's
+    // offset-20 start would leave a gap/overlap); '' subject falls back to
+    // 'all' exactly like fetchLeaderboard, then sticks with what worked.
+    let offset = 0
+    let subjectCode = isAll ? '' : input.subjectId
     for (let page = 0; page < 35; page += 1) {
       if (input.shouldStop?.()) break
-      let fetched: LeaderboardUserItem[] = []
-      try {
-        const response = await shikhoApi.analyticsRankings<LeaderboardRankingResponse>({
-          program_id: input.programId,
-          result_type: 'phase',
-          identifier: input.phaseId,
-          scope: 'national',
-          subject_id: isAll ? 'all' : input.subjectId,
-          metric: 'total_score',
-          pagination: { limit: 100, offset },
-        })
-        fetched = response.data ?? []
-      } catch {
-        fetched = []
+      const fetchPage = async (code: string): Promise<LeaderboardUserItem[]> => {
+        try {
+          const response = await shikhoApi.analyticsRankings<LeaderboardRankingResponse>({
+            program_id: input.programId,
+            result_type: 'phase',
+            identifier: input.phaseId,
+            scope: 'national',
+            subject_id: code,
+            metric: 'total_score',
+            pagination: { limit: 100, offset },
+          })
+          return response.data ?? []
+        } catch {
+          return []
+        }
+      }
+      let fetched = await fetchPage(subjectCode)
+      if (!fetched.length && isAll && subjectCode !== 'all') {
+        fetched = await fetchPage('all')
+        if (fetched.length) subjectCode = 'all'
       }
       if (!fetched.length) break
+      fetchedAny = true
       await cacheLeaderboard(fetched, input.programId, input.phaseId, dbSubjectKey)
       offset += fetched.length
-      if (fetched.length < 20) break
+      if (fetched.length < 100) break
       await new Promise((resolve) => window.setTimeout(resolve, 150))
     }
   } catch {
     // Prefetch is best-effort; search still works on loaded/server data.
   }
+  // Nothing fetched (offline/server error): allow a later retry this session.
+  if (!fetchedAny) prefetchStarted.delete(key)
   return countCached()
 }
 

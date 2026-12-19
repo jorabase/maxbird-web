@@ -1,8 +1,13 @@
 // Ported from home/HomeViewModel.kt fetchWeeklyRoutine/fetchMonthlyRoutine,
 // ui/screens/FullRoutineScreen.kt and utils/RoutineDateUtils.kt.
 import { shikhoApi } from './api'
-import { fetchProgramPhases } from './courses'
-import type { StudentLessonItem } from './lessons'
+import { fetchProgramPhases, resolveCurrentPhase } from './courses'
+import { getCompletedLessonIds } from './db'
+import {
+  enrichLessonsWithCompletedState,
+  saveLessonsToCache,
+  type StudentLessonItem,
+} from './lessons'
 import { isLessonLiveNow, parseIsoToDhakaMillis } from './liveClass'
 
 const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000
@@ -87,11 +92,7 @@ async function fetchRoutineRange(input: {
   let phaseId = input.phaseId?.trim() ?? ''
   if (!phaseId) {
     const phases = await fetchProgramPhases(input.programId).catch(() => [])
-    phaseId =
-      phases.find((p) => p.is_current === true)?.id ??
-      phases.find((p) => p.status?.toLowerCase() === 'active')?.id ??
-      phases[0]?.id ??
-      ''
+    phaseId = resolveCurrentPhase(phases)?.id ?? ''
   }
   if (!phaseId) return []
   const iso = (millis: number) => new Date(millis).toISOString().replace(/\.\d{3}Z$/, 'Z')
@@ -119,9 +120,13 @@ async function fetchRoutineRange(input: {
   // Android wraps the routine request in runCatching: HTTP/GraphQL failure
   // yields an empty routine instead of an error state.
   if (response.errors?.length) return []
-  return (response.data?.studentSpecificLessons?.data ?? [])
+  const lessons = (response.data?.studentSpecificLessons?.data ?? [])
     .map((lesson) => ({ ...lesson, program_id: lesson.program_id?.trim() ? lesson.program_id : input.programId, phase_id: lesson.phase_id ?? phaseId }))
     .sort((a, b) => (a.start_time ?? '').localeCompare(b.start_time ?? ''))
+  // Android caches routine lessons and overlays the completed set.
+  saveLessonsToCache(lessons, input.programId)
+  const completedIds = await getCompletedLessonIds().catch(() => new Set<string>())
+  return enrichLessonsWithCompletedState(lessons, completedIds)
 }
 
 /** Current Saturday-Friday week, Android fetchWeeklyRoutine(). */

@@ -24,6 +24,16 @@ interface PagesContext {
 const SHIKHO_BASE_URL = 'https://api.shikho.com'
 const ANALYTICS_BASE_URL = 'https://analytics.shikho.com'
 
+// Upstream fetch timeouts: a hung upstream must fail fast instead of holding
+// the Pages Function (and the browser request) open indefinitely.
+const SHIKHO_TIMEOUT_MS = 20_000
+const ANALYTICS_TIMEOUT_MS = 20_000
+const REFRESH_TIMEOUT_MS = 10_000
+const SUPABASE_TIMEOUT_MS = 15_000
+const LIBRARY_INDEX_TIMEOUT_MS = 15_000
+const LIBRARY_FILE_TIMEOUT_MS = 30_000
+const LIVE_WS_INIT_TIMEOUT_MS = 10_000
+
 const AUTH_ROUTES: Record<string, string> = {
   'user/check': '/auth/v2/user/check',
   'send/sms': '/auth/v2/send/sms',
@@ -188,9 +198,92 @@ function clearSessionCookies(): string[] {
   ]
 }
 
+// Auth token fields must never reach the browser, wherever the upstream
+// nests them. Login/signup strip the broad set (including a bare `token`);
+// GraphQL strips only the auth-token set so unrelated `token` fields in
+// other operations are untouched.
+const AUTH_RESPONSE_TOKEN_KEYS = new Set([
+  'access_token',
+  'refresh_token',
+  'id_token',
+  'auth_token',
+  'session_token',
+  'token',
+  'tokens',
+])
+const GRAPHQL_TOKEN_KEYS = new Set([
+  'access_token',
+  'refresh_token',
+  'id_token',
+  'tokens',
+])
+
+function stripTokenFields(
+  value: unknown,
+  keys: Set<string>,
+): { sanitized: unknown; found: boolean } {
+  if (Array.isArray(value)) {
+    let found = false
+    const sanitized = value.map((item) => {
+      const result = stripTokenFields(item, keys)
+      found = found || result.found
+      return result.sanitized
+    })
+    return { sanitized, found }
+  }
+  if (value && typeof value === 'object') {
+    let found = false
+    const sanitized: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (keys.has(key)) {
+        found = true
+        continue
+      }
+      const result = stripTokenFields(item, keys)
+      found = found || result.found
+      sanitized[key] = result.sanitized
+    }
+    return { sanitized, found }
+  }
+  return { sanitized: value, found: false }
+}
+
+/**
+ * Find auth tokens wherever a reasonable response shape puts them: a
+ * top-level `tokens` object, `data.tokens`, `data.changeSyllabus`, a bare
+ * top-level access_token, etc. Only objects that carry an access or refresh
+ * token count as auth context, so a stray user_id elsewhere is not adopted.
+ */
+function extractAuthTokens(value: unknown): Record<string, unknown> | null {
+  const collected: Record<string, unknown> = {}
+  const queue: unknown[] = [value]
+  let visited = 0
+  while (queue.length > 0 && visited < 5000) {
+    const current = queue.shift()
+    visited += 1
+    if (Array.isArray(current)) {
+      queue.push(...current)
+      continue
+    }
+    if (!current || typeof current !== 'object') continue
+    const record = current as Record<string, unknown>
+    if (tokenString(record.access_token) || tokenString(record.refresh_token)) {
+      for (const key of ['access_token', 'refresh_token', 'id_token', 'user_id']) {
+        if (!tokenString(collected[key]) && tokenString(record[key])) {
+          collected[key] = record[key]
+        }
+      }
+    }
+    queue.push(...Object.values(record))
+  }
+  return tokenString(collected.access_token) ? collected : null
+}
+
 function withCookies(response: Response, cookies: string[]): Response {
-  if (cookies.length === 0) return response
+  // Proxied (authenticated) responses must never be stored by any cache,
+  // whatever Cache-Control the upstream sent.
   const headers = new Headers(response.headers)
+  headers.set('Cache-Control', 'no-store')
   for (const value of cookies) headers.append('Set-Cookie', value)
   return new Response(response.body, {
     status: response.status,
@@ -219,32 +312,64 @@ function upstreamHeaders(accessToken?: string): Headers {
   return headers
 }
 
-async function refreshTokens(
+// Single-flight refresh: concurrent requests carrying the same token share
+// one upstream refresh instead of racing each other (a rotated refresh token
+// could otherwise invalidate the session). Module scope = per isolate,
+// best-effort across isolates. Entries are removed as soon as they settle,
+// so a later 401 refreshes again.
+const refreshInFlight = new Map<
+  string,
+  Promise<{ accessToken: string; cookies: string[] } | null>
+>()
+
+async function performRefresh(
+  cookies: Record<string, string>,
+  token: string,
+): Promise<{ accessToken: string; cookies: string[] } | null> {
+  try {
+    const response = await fetch(`${SHIKHO_BASE_URL}/auth/v2/token/refresh`, {
+      method: 'POST',
+      headers: upstreamHeaders(),
+      body: JSON.stringify({ token }),
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+    })
+    if (!response.ok) return null
+
+    const payload = (await response.json().catch(() => null)) as
+      | { tokens?: Record<string, unknown> }
+      | null
+    // Tokens may be nested (e.g. data.tokens); accept any reasonable shape.
+    const tokens = extractAuthTokens(payload)
+    const accessToken = tokenString(tokens?.access_token)
+    if (!tokens || !accessToken) return null
+
+    const nextTokens = {
+      ...tokens,
+      refresh_token: tokenString(tokens.refresh_token) || token,
+      user_id: tokenString(tokens.user_id) || cookies.mb_user_id || '',
+    }
+    return { accessToken, cookies: sessionCookies(nextTokens, cookies.mb_phone) }
+  } catch {
+    // Timeout/network failure is a failed refresh, not a proxy crash.
+    return null
+  }
+}
+
+function refreshTokens(
   cookies: Record<string, string>,
 ): Promise<{ accessToken: string; cookies: string[] } | null> {
   // Android performTokenRefresh(): refresh token first, access token fallback.
   const token = cookies.mb_refresh_token || cookies.mb_access_token
-  if (!token) return null
+  if (!token) return Promise.resolve(null)
 
-  const response = await fetch(`${SHIKHO_BASE_URL}/auth/v2/token/refresh`, {
-    method: 'POST',
-    headers: upstreamHeaders(),
-    body: JSON.stringify({ token }),
+  const existing = refreshInFlight.get(token)
+  if (existing) return existing
+
+  const pending = performRefresh(cookies, token).finally(() => {
+    if (refreshInFlight.get(token) === pending) refreshInFlight.delete(token)
   })
-  if (!response.ok) return null
-
-  const payload = (await response.json().catch(() => null)) as
-    | { tokens?: Record<string, unknown> }
-    | null
-  const tokens = payload?.tokens
-  const accessToken = tokenString(tokens?.access_token)
-  if (!tokens || !accessToken) return null
-
-  const nextTokens = {
-    ...tokens,
-    refresh_token: tokenString(tokens.refresh_token) || token,
-  }
-  return { accessToken, cookies: sessionCookies(nextTokens, cookies.mb_phone) }
+  refreshInFlight.set(token, pending)
+  return pending
 }
 
 async function proxyShikho(
@@ -252,25 +377,35 @@ async function proxyShikho(
   body: Record<string, unknown>,
   cookies: Record<string, string>,
   authenticated: boolean,
+  options: { clearSessionOn401?: boolean } = {},
 ): Promise<Response> {
   const send = (accessToken?: string) =>
     fetch(`${SHIKHO_BASE_URL}${path}`, {
       method: 'POST',
       headers: upstreamHeaders(accessToken),
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(SHIKHO_TIMEOUT_MS),
     })
 
   let response = await send(authenticated ? cookies.mb_access_token : undefined)
   let extraCookies: string[] = []
 
   // Android auth401Interceptor(): only 401 triggers one refresh and one retry.
-  if (authenticated && response.status === 401 && cookies.mb_access_token) {
-    const refreshed = await refreshTokens(cookies)
+  // Only the core GraphQL route may clear the session cookies when that
+  // refresh fails or the retry is still 401; auth, live and every other
+  // proxied route keep the session (their 401 is not proof it expired).
+  if (authenticated && response.status === 401) {
+    const refreshed =
+      cookies.mb_access_token || cookies.mb_refresh_token
+        ? await refreshTokens(cookies)
+        : null
     if (refreshed) {
-      extraCookies = refreshed.cookies
       response = await send(refreshed.accessToken)
-    } else {
-      // Refresh failed: session expired, clear cookies (SessionManager).
+      extraCookies =
+        response.status === 401 && options.clearSessionOn401
+          ? clearSessionCookies()
+          : refreshed.cookies
+    } else if (options.clearSessionOn401) {
       extraCookies = clearSessionCookies()
     }
   }
@@ -289,29 +424,55 @@ async function handleAuth(
   const body = await readJson(request)
   const authenticated = route === 'logout'
   const upstream = await proxyShikho(upstreamPath, body, cookies, authenticated)
-  const payload = (await upstream.clone().json().catch(() => null)) as
-    | Record<string, unknown>
-    | null
-
-  if ((route === 'login' || route === 'signup') && upstream.ok && payload?.tokens && tokenString((payload.tokens as Record<string, unknown>).access_token) !== '') {
-    const tokens = payload.tokens as Record<string, unknown>
-    const phone = typeof body.phone === 'string' ? body.phone : undefined
-    const { tokens: _tokens, ...safePayload } = payload
-    return withCookies(
-      json(
-        {
-          ...safePayload,
-          authenticated: true,
-          user_id: tokenString(tokens.user_id) || null,
-        },
-        upstream.status,
-      ),
-      sessionCookies(tokens, phone),
-    )
-  }
 
   if (route === 'logout') {
     return withCookies(upstream, clearSessionCookies())
+  }
+
+  if (route === 'login' || route === 'signup') {
+    // Tokens are stripped from every login/signup response: success, error
+    // status, or an unexpected shape. They only ever reach HttpOnly cookies,
+    // and only a successful response carrying an access token authenticates.
+    const text = await upstream.text().catch(() => '')
+    let payload: unknown = null
+    try {
+      payload = text ? (JSON.parse(text) as unknown) : null
+    } catch {
+      payload = null
+    }
+    if (payload === null || typeof payload !== 'object') {
+      // Non-JSON body cannot be proven token-free, so it is not forwarded.
+      return json(
+        {
+          error: upstream.ok
+            ? 'Unexpected response from server. Please try again.'
+            : 'Request failed. Please try again.',
+        },
+        upstream.ok ? 502 : upstream.status,
+      )
+    }
+
+    const tokens = extractAuthTokens(payload)
+    const { sanitized } = stripTokenFields(payload, AUTH_RESPONSE_TOKEN_KEYS)
+    const safePayload = (
+      Array.isArray(sanitized) ? { data: sanitized } : sanitized
+    ) as Record<string, unknown>
+
+    if (upstream.ok && tokens) {
+      const phone = typeof body.phone === 'string' ? body.phone : undefined
+      return withCookies(
+        json(
+          {
+            ...safePayload,
+            authenticated: true,
+            user_id: tokenString(tokens.user_id) || tokenString(safePayload.user_id) || null,
+          },
+          upstream.status,
+        ),
+        sessionCookies(tokens, phone),
+      )
+    }
+    return json(safePayload, upstream.status)
   }
 
   return upstream
@@ -359,7 +520,13 @@ async function handleSupabase(
     return json({ error: 'Not found' }, 404)
   }
 
-  return fetch(url, { ...init, headers: supabaseHeaders(env) })
+  const upstream = await fetch(url, {
+    ...init,
+    headers: supabaseHeaders(env),
+    signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
+  })
+  // A Supabase 401 never clears the Shikho session cookies.
+  return withCookies(upstream, [])
 }
 
 
@@ -443,11 +610,17 @@ async function callSupabaseRpc(
   if (!base || !supabaseAnonKey(env)) {
     return { ok: false, status: 503, data: null }
   }
-  const response = await fetch(`${base}/rest/v1/rpc/${encodeURIComponent(name)}`, {
-    method: 'POST',
-    headers: supabaseHeaders(env),
-    body: JSON.stringify(payload),
-  })
+  let response: Response
+  try {
+    response = await fetch(`${base}/rest/v1/rpc/${encodeURIComponent(name)}`, {
+      method: 'POST',
+      headers: supabaseHeaders(env),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
+    })
+  } catch {
+    return { ok: false, status: 502, data: null }
+  }
   const parsed = (await response.json().catch(() => null)) as unknown
   const data = Array.isArray(parsed)
     ? ((parsed[0] as Record<string, unknown> | undefined) ?? null)
@@ -824,10 +997,18 @@ async function resolveLibraryBaseUrl(env: Env): Promise<string> {
   // active app_updates.download_url when no explicit R2 base is configured.
   const base = supabaseBase(env)
   if (!base || !supabaseAnonKey(env)) return ''
-  const response = await fetch(
-    `${base}/rest/v1/app_updates${SUPABASE_TABLE_QUERIES.app_updates}`,
-    { headers: supabaseHeaders(env) },
-  )
+  let response: Response
+  try {
+    response = await fetch(
+      `${base}/rest/v1/app_updates${SUPABASE_TABLE_QUERIES.app_updates}`,
+      {
+        headers: supabaseHeaders(env),
+        signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
+      },
+    )
+  } catch {
+    return ''
+  }
   if (!response.ok) return ''
   const rows = (await response.json().catch(() => [])) as Array<{
     download_url?: string
@@ -867,6 +1048,7 @@ async function handleLibrary(
       try {
         const upstream = await fetch(candidate, {
           headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+          signal: AbortSignal.timeout(LIBRARY_INDEX_TIMEOUT_MS),
         })
         if (upstream.ok) {
           const text = await upstream.text()
@@ -921,6 +1103,7 @@ async function handleLibrary(
     try {
       upstream = await fetch(target.toString(), {
         headers: { Accept: 'text/html,application/xhtml+xml,*/*' },
+        signal: AbortSignal.timeout(LIBRARY_FILE_TIMEOUT_MS),
       })
     } catch (error) {
       return json(
@@ -957,7 +1140,7 @@ async function handleAnalytics(
   request: Request,
   cookies: Record<string, string>,
 ): Promise<Response> {
-  if (!cookies.mb_access_token) return json({ error: 'Please sign in first.' }, 401)
+  if (!cookies.mb_access_token && !cookies.mb_refresh_token) return json({ error: 'Please sign in first.' }, 401)
 
   let upstreamPath = ''
   let method = 'GET'
@@ -1053,15 +1236,17 @@ async function handleAnalytics(
     return json({ error: 'Not found' }, 404)
   }
 
-  const send = (accessToken: string) =>
+  const send = (accessToken?: string) =>
     fetch(`${ANALYTICS_BASE_URL}${upstreamPath}`, {
       method,
       headers: upstreamHeaders(accessToken),
       body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(ANALYTICS_TIMEOUT_MS),
     })
 
   let response = await send(cookies.mb_access_token)
   let extraCookies: string[] = []
+  // Analytics 401: one refresh + retry, but never clear the session cookies.
   if (response.status === 401) {
     const refreshed = await refreshTokens(cookies)
     if (refreshed) {
@@ -1099,10 +1284,12 @@ async function handleShikhoGet(
     fetch(`${SHIKHO_BASE_URL}${upstreamPath}`, {
       method: 'GET',
       headers: upstreamHeaders(accessToken),
+      signal: AbortSignal.timeout(SHIKHO_TIMEOUT_MS),
     })
   let response = await send(cookies.mb_access_token)
   let extraCookies: string[] = []
-  if (response.status === 401 && cookies.mb_access_token) {
+  // Address/class-list 401: refresh + retry, never clear the session cookies.
+  if (response.status === 401 && (cookies.mb_access_token || cookies.mb_refresh_token)) {
     const refreshed = await refreshTokens(cookies)
     if (refreshed) {
       extraCookies = refreshed.cookies
@@ -1321,6 +1508,7 @@ async function handleLiveWsEndpoint(request: Request): Promise<Response> {
           'accept-type': 'application/json',
           Accept: 'application/json',
         },
+        signal: AbortSignal.timeout(LIVE_WS_INIT_TIMEOUT_MS),
       },
     )
     if (upstream.ok) {
@@ -1390,25 +1578,68 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
     if (route === 'shikho/graphql' && request.method === 'POST') {
       const body = await readJson(request)
-      const upstream = await proxyShikho('/graphql', body, cookies, true)
+      // Core GraphQL is the only route whose failed refresh / retry-401
+      // clears the session cookies.
+      const upstream = await proxyShikho('/graphql', body, cookies, true, {
+        clearSessionOn401: true,
+      })
       // ChangeSyllabus returns fresh auth tokens. Android stores them in
-      // SessionManager; web stores them only in HttpOnly cookies and strips
-      // token fields before the response reaches the browser.
-      if (body.operationName === 'ChangeSyllabus') {
-        const payload = (await upstream.clone().json().catch(() => null)) as
-          | { data?: { changeSyllabus?: Record<string, unknown> | null }; errors?: unknown }
-          | null
-        const tokens = payload?.data?.changeSyllabus
-        if (tokens && typeof tokens === 'object') {
+      // SessionManager; web stores them only in HttpOnly cookies. Stripping
+      // is by response shape, not operation name: auth token fields anywhere
+      // reasonable in the payload (data.changeSyllabus, data.tokens, a
+      // top-level tokens object, nested in errors, ...) never reach the
+      // browser, whatever operation produced them.
+      const text = await upstream.clone().text().catch(() => '')
+      if (/token/i.test(text)) {
+        let payload: unknown = null
+        try {
+          payload = JSON.parse(text) as unknown
+        } catch {
+          payload = null
+        }
+        if (payload && typeof payload === 'object') {
+          const { sanitized, found } = stripTokenFields(payload, GRAPHQL_TOKEN_KEYS)
+          if (found) {
+            const tokens = extractAuthTokens(payload)
+            const safePayload = sanitized as Record<string, unknown>
+            const upstreamCookies = upstream.headers.getSetCookie?.() ?? []
+            // Only a successful response's fresh tokens replace the session;
+            // an error shape is stripped but never stored.
+            const storedCookies =
+              upstream.ok && tokens ? sessionCookies(tokens, cookies.mb_phone) : []
+            if (storedCookies.length > 0) {
+              const data =
+                safePayload.data && typeof safePayload.data === 'object' && !Array.isArray(safePayload.data)
+                  ? (safePayload.data as Record<string, unknown>)
+                  : null
+              if (data) {
+                const changeSyllabus =
+                  data.changeSyllabus &&
+                  typeof data.changeSyllabus === 'object' &&
+                  !Array.isArray(data.changeSyllabus)
+                    ? (data.changeSyllabus as Record<string, unknown>)
+                    : null
+                if (changeSyllabus) {
+                  changeSyllabus.authenticated = true
+                } else if (body.operationName === 'ChangeSyllabus') {
+                  data.changeSyllabus = { authenticated: true }
+                }
+              }
+            }
+            return withCookies(json(safePayload, upstream.status), [
+              ...upstreamCookies,
+              ...storedCookies,
+            ])
+          }
+        } else if (body.operationName === 'ChangeSyllabus') {
+          // A ChangeSyllabus body that mentions tokens but is not JSON
+          // cannot be proven token-free, so it is not forwarded.
           return withCookies(
             json(
-              {
-                data: { changeSyllabus: { authenticated: true } },
-                errors: payload?.errors ?? null,
-              },
-              upstream.status,
+              { error: 'Unexpected response from server. Please try again.' },
+              upstream.ok ? 502 : upstream.status,
             ),
-            sessionCookies(tokens, cookies.mb_phone),
+            upstream.headers.getSetCookie?.() ?? [],
           )
         }
       }

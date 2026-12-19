@@ -15,6 +15,7 @@ import {
   formatSyllabusBatchId,
   isCourseActivelyUnlocked,
   type EnrolledProgram,
+  resolveCurrentPhase,
 } from '../lib/courses'
 import { fetchWeeklyRoutine } from '../lib/routine'
 import {
@@ -112,10 +113,7 @@ export default function NotificationSettingsPanel({
     queryFn: () => fetchProgramPhases(activeProgram!.id),
   })
   const effectivePhaseId =
-    phasesQuery.data?.find((phase) => phase.is_current === true)?.id ??
-    phasesQuery.data?.find((phase) => phase.status?.toUpperCase() === 'ACTIVE')?.id ??
-    phasesQuery.data?.[0]?.id ??
-    ''
+    resolveCurrentPhase(phasesQuery.data ?? [])?.id ?? ''
   const routineQuery = useQuery({
     queryKey: ['home-weekly-routine', activeProgram?.id, effectivePhaseId],
     enabled: Boolean(activeProgram?.id),

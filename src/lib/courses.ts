@@ -104,6 +104,23 @@ export interface PhaseItem {
   report_version?: string | null
 }
 
+/**
+ * Current-phase resolution: is_current -> ACTIVE status -> first phase ->
+ * the saved phase id (only reachable when the server returned no phases,
+ * so the caller still has the id it saved).
+ */
+export function resolveCurrentPhase(
+  phases: PhaseItem[],
+  savedPhaseId?: string | null,
+): PhaseItem | undefined {
+  return (
+    phases.find((phase) => phase.is_current === true) ??
+    phases.find((phase) => phase.status?.trim().toUpperCase() === 'ACTIVE') ??
+    phases[0] ??
+    (savedPhaseId?.trim() ? { id: savedPhaseId.trim() } : undefined)
+  )
+}
+
 export interface AcademicSubject {
   code: string | null
   color_code?: string | null
@@ -1355,13 +1372,13 @@ async function fetchProgramPhasesWithFallback(
     programPhasesByStudent?: { data?: PhaseItem[] } | null
   }>(
     'ProgramPhasesByStudent',
-    `query ProgramPhasesByStudent($program_id: String!) {
-      programPhasesByStudent(program_id: $program_id) {
+    `query ProgramPhasesByStudent($program_id: String!, $course_progress_percentage: Boolean) {
+      programPhasesByStudent(program_id: $program_id, course_progress_percentage: $course_progress_percentage) {
         data { ${PHASE_ITEM_FIELDS}
         }
       }
     }`,
-    { program_id: programId },
+    { program_id: programId, course_progress_percentage: true },
   )
   if (response.data?.programPhasesByStudent) {
     return response.data.programPhasesByStudent.data ?? []
@@ -1371,13 +1388,13 @@ async function fetchProgramPhasesWithFallback(
       programPhases?: { data?: PhaseItem[] } | null
     }>(
       'ProgramPhasesByStudent',
-      `query ProgramPhasesByStudent($program_id: String!) {
-        programPhases(program_id: $program_id) {
+      `query ProgramPhasesByStudent($program_id: String!, $course_progress_percentage: Boolean) {
+        programPhases(program_id: $program_id, course_progress_percentage: $course_progress_percentage) {
           data { ${PHASE_ITEM_FIELDS}
           }
         }
       }`,
-      { program_id: programId },
+      { program_id: programId, course_progress_percentage: true },
     )
     if (fallback.data?.programPhases) {
       return fallback.data.programPhases.data ?? []

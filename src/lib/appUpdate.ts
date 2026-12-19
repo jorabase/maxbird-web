@@ -21,9 +21,9 @@ export interface AppUpdateInfo {
 }
 
 interface AppUpdateRow {
-  latest_version_code?: number | null
+  latest_version_code?: number | string | null
   latest_version_name?: string | null
-  min_supported_version_code?: number | null
+  min_supported_version_code?: number | string | null
   title?: string | null
   changelog?: string | null
   download_url?: string | null
@@ -33,7 +33,14 @@ interface AppUpdateRow {
   kill_switch_title?: string | null
   kill_switch_message?: string | null
   estimated_back_time?: string | null
-  file_size_mb?: number | null
+  file_size_mb?: number | string | null
+}
+
+/** Supabase numeric columns can arrive as strings; coerce, else null. */
+function toNumber(value: number | string | null | undefined): number | null {
+  if (value === null || value === undefined || value === '') return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : null
 }
 
 function cleanStr(value: string | null | undefined, fallback = ''): string {
@@ -93,11 +100,11 @@ export async function fetchLatestAppUpdate(
     }
     return null
   }
-  const versionCode = row.latest_version_code ?? 0
+  const versionCode = toNumber(row.latest_version_code) ?? 0
   return {
     versionCode,
     versionName: cleanStr(row.latest_version_name, '1.0.0'),
-    minSupportedVersionCode: row.min_supported_version_code ?? versionCode,
+    minSupportedVersionCode: toNumber(row.min_supported_version_code) ?? versionCode,
     title: cleanStr(
       row.title,
       language === 'bn' ? 'নির্ধারিত সংস্করণ ইনস্টল করুন' : 'Install Required Version',
@@ -117,8 +124,10 @@ export async function fetchLatestAppUpdate(
     killSwitchTitle: cleanStr(row.kill_switch_title, defaults.title),
     killSwitchMessage: cleanStr(row.kill_switch_message, defaults.message),
     estimatedBackTime: cleanStr(row.estimated_back_time) || null,
-    fileSizeMb:
-      typeof row.file_size_mb === 'number' && row.file_size_mb > 0 ? row.file_size_mb : null,
+    fileSizeMb: (() => {
+      const size = toNumber(row.file_size_mb)
+      return size !== null && size > 0 ? size : null
+    })(),
   }
 }
 

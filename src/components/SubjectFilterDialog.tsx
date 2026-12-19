@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, SlidersHorizontal, X } from 'lucide-react'
 import type { PrioritySubject } from '../lib/subjectPriority'
 import { tr, usePreferences } from '../lib/preferences'
@@ -28,8 +28,20 @@ export default function SubjectFilterDialog({
 }) {
   const { language } = usePreferences()
   const [draft, setDraft] = useState<Set<string>>(new Set(selectedSubjectCodes))
-  const totalCount = subjects.length
-  const selectedCount = draft.size
+  // Draft syncs when the dialog opens / subjects (or the saved selection)
+  // load in; keyed by content so parent re-renders never wipe user toggles.
+  const syncKey = `${subjects.map((subject) => subject.code ?? '').join(',')}|${[...selectedSubjectCodes].sort().join(',')}`
+  useEffect(() => {
+    setDraft(new Set(selectedSubjectCodes))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncKey])
+  const presentCodes = new Set(
+    subjects
+      .map((subject) => subject.code)
+      .filter((code): code is string => Boolean(code?.trim())),
+  )
+  const totalCount = presentCodes.size
+  const selectedCount = [...draft].filter((code) => presentCodes.has(code)).length
   const toggle = (code: string) => setDraft((current) => {
     const next = new Set(current)
     if (next.has(code)) next.delete(code)
@@ -60,7 +72,9 @@ export default function SubjectFilterDialog({
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <span className="rounded-full bg-sky-500/12 px-4 py-2 text-sm font-extrabold text-[#0284C7]">
-            {selectedCount === 0
+            {!isLoading && subjects.length === 0
+              ? tr(language, 'No subjects', 'কোনো বিষয় নেই')
+              : selectedCount === 0
               ? tr(language, 'All subjects (Default)', 'সব বিষয় সিলেক্টেড (ডিফল্ট)')
               : tr(
                   language,
@@ -70,7 +84,8 @@ export default function SubjectFilterDialog({
           </span>
           <span className="flex gap-2">
             <button
-              className="ghost-btn !px-4 !py-2 text-sm"
+              className="ghost-btn !px-4 !py-2 text-sm disabled:opacity-50"
+              disabled={isSaving}
               onClick={() =>
                 // Android selectAllSubjects: mapNotNull { it.code } only.
                 setDraft(
@@ -85,7 +100,7 @@ export default function SubjectFilterDialog({
             >
               {tr(language, 'All', 'সবগুলো')}
             </button>
-            <button className="ghost-btn !px-4 !py-2 text-sm !text-rose-500" onClick={() => setDraft(new Set())} type="button">
+            <button className="ghost-btn !px-4 !py-2 text-sm !text-rose-500 disabled:opacity-50" disabled={isSaving} onClick={() => setDraft(new Set())} type="button">
               {tr(language, 'Reset', 'রিসেট')}
             </button>
           </span>
@@ -103,7 +118,8 @@ export default function SubjectFilterDialog({
               const selected = draft.has(code)
               return (
                 <button
-                  className={`flex items-center gap-3 rounded-[1.25rem] border-2 p-4 text-left font-extrabold transition hover:-translate-y-0.5 ${selected ? 'border-[#0284C7] bg-sky-500/10' : 'border-transparent bg-slate-500/8'}`}
+                  className={`flex items-center gap-3 rounded-[1.25rem] border-2 p-4 text-left font-extrabold transition hover:-translate-y-0.5 disabled:opacity-50 ${selected ? 'border-[#0284C7] bg-sky-500/10' : 'border-transparent bg-slate-500/8'}`}
+                  disabled={isSaving}
                   key={code}
                   onClick={() => toggle(code)}
                   type="button"
@@ -127,7 +143,7 @@ export default function SubjectFilterDialog({
           <button className="ghost-btn flex-1 disabled:opacity-50" disabled={isSaving} onClick={onDismiss} type="button">
             {tr(language, 'Cancel', 'বাতিল')}
           </button>
-          <button className="primary-btn flex-1" disabled={isSaving} onClick={() => onSave(draft)} type="button">
+          <button className="primary-btn flex-1 disabled:opacity-50" disabled={isSaving} onClick={() => onSave(draft)} type="button">
             {isSaving ? tr(language, 'Saving...', 'সেভ হচ্ছে...') : tr(language, 'Save', 'সেভ করুন')}
           </button>
         </div>

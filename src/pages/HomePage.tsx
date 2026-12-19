@@ -1,7 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Bell,
   BookOpen,
   CalendarClock,
   CheckCircle2,
@@ -21,6 +20,7 @@ import {
   formatSyllabusBatchId,
   isCourseActivelyUnlocked,
   type EnrolledProgram,
+  resolveCurrentPhase,
 } from '../lib/courses'
 import { db } from '../lib/db'
 import {
@@ -48,16 +48,17 @@ import { fetchWeeklyRoutine, sortRoutineLessons } from '../lib/routine'
 import type { LessonOpenContext } from '../lib/deepLinks'
 import { tr, usePreferences } from '../lib/preferences'
 import LiveHeaderBackground from '../components/LiveHeaderBackground'
+import HomeNoticeCarousel from '../components/HomeNoticeCarousel'
+import NoticePopupDialog from '../components/NoticePopupDialog'
+import {
+  markNoticePopupDismissed,
+  parseNotices,
+  popupNotices,
+  safeNoticeUrl,
+  shouldShowNoticePopup,
+  type AppNotice,
+} from '../lib/notices'
 import type { CourseProfile } from './CoursesPage'
-
-interface Notice {
-  id: string
-  title: string
-  description: string
-  image_url?: string | null
-  action_url?: string | null
-  action_button_text?: string | null
-}
 
 function programTitle(program?: EnrolledProgram | null): string {
   return program?.title_bn?.trim() || 'MaxBird Course'
@@ -100,6 +101,8 @@ export default function HomePage({
   const [subjectSelectionOverride, setSubjectSelectionOverride] = useState<{ programId: string; codes: Set<string> } | null>(null)
   const [showSubjectFilter, setShowSubjectFilter] = useState(false)
   const [isSavingSubjectFilter, setIsSavingSubjectFilter] = useState(false)
+  const [showNoticePopup, setShowNoticePopup] = useState(false)
+  const noticePopupCheckedRef = useRef(false)
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
   const displayName = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ')
@@ -126,11 +129,36 @@ export default function HomePage({
   const noticesQuery = useQuery({
     queryKey: ['app-notices'],
     queryFn: () =>
-      shikhoApi.supabaseTable<Notice[]>(
+      shikhoApi.supabaseTable<unknown>(
         'app_notices',
         '?is_active=eq.true&order=priority.desc,created_at.desc',
       ),
   })
+  const notices = useMemo(
+    () => parseNotices(noticesQuery.data, language),
+    [language, noticesQuery.data],
+  )
+  const noticePopups = useMemo(() => popupNotices(notices), [notices])
+
+  // HomeViewModel.fetchAppNotices: decide the startup popup once, after the
+  // first successful fetch of this mount (shouldShowPopup suppression rules).
+  useEffect(() => {
+    if (noticePopupCheckedRef.current || !noticesQuery.isSuccess) return
+    noticePopupCheckedRef.current = true
+    if (shouldShowNoticePopup(notices)) setShowNoticePopup(true)
+  }, [notices, noticesQuery.isSuccess])
+
+  // HomeScreen.handleNoticeAction: safe URLs only, opened in a new tab
+  // (PDFs too on web; Android used its in-app PDF viewer).
+  const openNoticeAction = (notice: AppNotice) => {
+    const url = safeNoticeUrl(notice.actionUrl)
+    if (url) window.open(url, '_blank', 'noopener,noreferrer')
+  }
+  const dismissNoticePopup = (dontShowAgainToday: boolean) => {
+    markNoticePopupDismissed(notices, dontShowAgainToday)
+    setShowNoticePopup(false)
+  }
+
   const localQuery = useQuery({
     queryKey: ['home-local-progress'],
     queryFn: async () => {
@@ -164,9 +192,7 @@ export default function HomePage({
     queryFn: () => fetchProgramPhases(selectedProgram!.id),
   })
   const effectivePhaseId =
-    phasesQuery.data?.find((phase) => phase.is_current === true)?.id ??
-    phasesQuery.data?.[0]?.id ??
-    ''
+    resolveCurrentPhase(phasesQuery.data ?? [])?.id ?? ''
   const prioritySubjectsQuery = useQuery({
     queryKey: ['priority-subjects', selectedProgram?.id, effectivePhaseId],
     enabled: Boolean(selectedProgram?.id),
@@ -269,6 +295,10 @@ export default function HomePage({
           </div>
         </div>
       </div>
+
+      {notices.length > 0 && (
+        <HomeNoticeCarousel notices={notices} onNoticeClick={openNoticeAction} />
+      )}
 
       <GamificationCard />
 
@@ -458,52 +488,17 @@ export default function HomePage({
         )}
       </div>
 
-      <div>
-        <h3 className="font-display mb-4 inline-flex items-center gap-2 text-2xl font-extrabold">
-          <Bell className="text-[#0284C7]" />
-          {tr(language, 'Notices', 'নোটিশ')}
-        </h3>
-        {noticesQuery.isLoading ? (
-          <div className="surface rounded-[2rem] p-8 text-center font-bold">
-            {tr(language, 'Loading notices…', 'নোটিশ লোড হচ্ছে…')}
-          </div>
-        ) : noticesQuery.isError ? (
-          <div className="surface rounded-[2rem] p-8 text-center font-bold text-rose-500">
-            {noticesQuery.error instanceof Error
-              ? noticesQuery.error.message
-              : tr(language, 'Notices are unavailable', 'নোটিশ পাওয়া যাচ্ছে না')}
-          </div>
-        ) : noticesQuery.data?.length === 0 ? (
-          <div className="surface rounded-[2rem] p-8 text-center font-bold">
-            {tr(language, 'No active notices', 'কোনো সক্রিয় নোটিশ নেই')}
-          </div>
-        ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {noticesQuery.data?.map((notice) => (
-              <article
-                className="surface overflow-hidden rounded-[1.75rem] shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
-                key={notice.id}
-              >
-                {notice.image_url && <img alt="" className="h-40 w-full object-cover" src={notice.image_url} />}
-                <div className="p-5">
-                  <h4 className="font-display text-lg font-extrabold">{notice.title}</h4>
-                  <p className="muted mt-2 line-clamp-3">{notice.description}</p>
-                  {notice.action_url && (
-                    <a
-                      className="mt-4 inline-flex font-extrabold text-[#0284C7]"
-                      href={notice.action_url}
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      {notice.action_button_text || tr(language, 'View details', 'বিস্তারিত দেখুন')}
-                    </a>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </div>
+      {showNoticePopup && noticePopups.length > 0 && (
+        <NoticePopupDialog
+          notices={noticePopups}
+          onDismiss={dismissNoticePopup}
+          onNoticeActionClick={(notice) => {
+            // Android: dismiss (not "don't show today"), then open the action.
+            dismissNoticePopup(false)
+            openNoticeAction(notice)
+          }}
+        />
+      )}
       {showSubjectFilter && selectedProgram && (
         <SubjectFilterDialog
           courseTitle={programTitle(selectedProgram)}

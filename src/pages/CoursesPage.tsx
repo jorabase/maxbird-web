@@ -16,6 +16,7 @@ import {
   type AcademicChapter,
   type EnrolledProgram,
   type OtherProgram,
+  resolveCurrentPhase,
 } from '../lib/courses'
 import {
   fetchChapterLessons,
@@ -162,10 +163,7 @@ export default function CoursesPage({
   })
 
   const effectivePhaseId =
-    selectedPhaseId ||
-    phasesQuery.data?.find((phase) => phase.is_current === true)?.id ||
-    phasesQuery.data?.[0]?.id ||
-    ''
+    selectedPhaseId || resolveCurrentPhase(phasesQuery.data ?? [])?.id || ''
 
   const subjectsQuery = useQuery({
     queryKey: ['academic-subjects', selectedProgram?.id, effectivePhaseId],
