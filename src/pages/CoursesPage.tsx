@@ -28,11 +28,13 @@ const SmartNotesPanel = lazy(() => import('../components/SmartNotesPanel'))
 const ChapterExamPanel = lazy(() => import('../components/ChapterExamPanel'))
 const AnimatedLessonsPanel = lazy(() => import('../components/AnimatedLessonsPanel'))
 const LiveClassPanel = lazy(() => import('../components/LiveClassPanel'))
+const ModelTestPanel = lazy(() => import('../components/ModelTestPanel'))
 import {
   isLessonExamExact,
   isLessonLiveNow,
   lessonClassPositionLabel,
 } from '../lib/liveClass'
+import { isModelTestLesson, modelTestContextFromLesson, type ModelTestContext } from '../lib/modelTest'
 import { tr, usePreferences } from '../lib/preferences'
 
 export interface CourseProfile {
@@ -90,6 +92,11 @@ export default function CoursesPage({
   const [showChapterExam, setShowChapterExam] = useState(false)
   const [showAnimatedLessons, setShowAnimatedLessons] = useState(false)
   const [commerceProgram, setCommerceProgram] = useState<EnrolledProgram | null>(null)
+  const [modelTestDashboard, setModelTestDashboard] = useState<{
+    programId: string; phaseId: string; subjectCode: string; subjectTitle: string; subjectColor?: string | null
+  } | null>(null)
+  const [modelTestDetail, setModelTestDetail] = useState<ModelTestContext | null>(null)
+  const [dashboardClassLesson, setDashboardClassLesson] = useState<StudentLessonItem | null>(null)
 
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
@@ -190,6 +197,7 @@ export default function CoursesPage({
     ],
     enabled: Boolean(
       selectedLesson &&
+        !isModelTestLesson(selectedLesson) &&
         !isLessonExamExact(selectedLesson) &&
         !isLessonLiveNow(selectedLesson),
     ),
@@ -198,6 +206,12 @@ export default function CoursesPage({
         selectedLesson!,
         selectedChapter?.chapter_id || selectedChapter?.id || null,
       ),
+  })
+
+  const dashboardClassQuery = useQuery({
+    queryKey: ['dashboard-class-lesson', dashboardClassLesson?.id, dashboardClassLesson?.content_id],
+    enabled: Boolean(dashboardClassLesson && !isLessonLiveNow(dashboardClassLesson)),
+    queryFn: () => resolveLesson(dashboardClassLesson!, null),
   })
 
   const { activePrograms, lockedPrograms } = useMemo(() => {
@@ -253,6 +267,9 @@ export default function CoursesPage({
             setSelectedChapter(null)
             setSelectedLesson(null)
             setShowPracticeQuiz(false)
+            setModelTestDashboard(null)
+            setModelTestDetail(null)
+            setDashboardClassLesson(null)
           }}
           type="button"
         >
@@ -325,7 +342,24 @@ export default function CoursesPage({
                 key={subject.code}
                 onClick={() => {
                   if (!subject.code) return
+                  const phases = phasesQuery.data ?? []
+                  const isModelTestCourse =
+                    phases.find((phase) => phase.id === effectivePhaseId)?.type?.toLowerCase() === 'modeltest' ||
+                    phases.some((phase) => phase.type?.toLowerCase() === 'modeltest')
                   setSelectedSubjectCode(subject.code)
+                  setModelTestDetail(null)
+                  setDashboardClassLesson(null)
+                  setModelTestDashboard(
+                    isModelTestCourse
+                      ? {
+                          programId: selectedProgram.id,
+                          phaseId: effectivePhaseId,
+                          subjectCode: subject.code,
+                          subjectTitle: subject.display_bn || subject.code,
+                          subjectColor: subject.color_code,
+                        }
+                      : null,
+                  )
                   setSelectedChapter(null)
                   setSelectedLesson(null)
             setShowPracticeQuiz(false)
@@ -366,7 +400,57 @@ export default function CoursesPage({
           })}
         </div>
 
-        {selectedSubjectCode && (
+        {(modelTestDashboard || modelTestDetail) && !dashboardClassLesson && (
+          <Suspense
+            fallback={
+              <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                {tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}
+              </div>
+            }
+          >
+            <ModelTestPanel
+              dashboard={modelTestDashboard ?? undefined}
+              detail={modelTestDetail ?? undefined}
+              onClose={() => { setModelTestDashboard(null); setModelTestDetail(null) }}
+              onOpenClassLesson={(lesson) => setDashboardClassLesson(lesson)}
+              onShortcut={() => { setModelTestDashboard(null); setModelTestDetail(null) }}
+            />
+          </Suspense>
+        )}
+
+        {dashboardClassLesson && isLessonLiveNow(dashboardClassLesson) && (
+          <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading live class...', 'লাইভ ক্লাসের তথ্য লোড হচ্ছে...')}</div>}>
+            <LiveClassPanel
+              lesson={dashboardClassLesson}
+              onClose={() => setDashboardClassLesson(null)}
+              studentName={[profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || tr(language, 'Student', 'শিক্ষার্থী')}
+              watermark={[profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || profile?.user?.phone || ''}
+            />
+          </Suspense>
+        )}
+        {dashboardClassLesson && !isLessonLiveNow(dashboardClassLesson) && dashboardClassQuery.isLoading && (
+          <div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Preparing lesson…', 'লেসন প্রস্তুত হচ্ছে…')}</div>
+        )}
+        {dashboardClassLesson && !isLessonLiveNow(dashboardClassLesson) && dashboardClassQuery.isError && (
+          <div className="surface rounded-[2rem] p-8 text-center font-bold text-rose-500">
+            {dashboardClassQuery.error instanceof Error ? dashboardClassQuery.error.message : tr(language, 'Could not prepare this lesson', 'এই লেসন প্রস্তুত করা যায়নি')}
+          </div>
+        )}
+        {dashboardClassLesson && dashboardClassQuery.data && (
+          <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading player…', 'প্লেয়ার লোড হচ্ছে…')}</div>}>
+            <LessonPlayer
+              attachments={dashboardClassQuery.data.attachments}
+              lesson={dashboardClassQuery.data.lesson}
+              programId={selectedProgram.id}
+              slideUrl={dashboardClassQuery.data.slideUrl}
+              topicVideos={dashboardClassQuery.data.topicVideos}
+              videoUrl={dashboardClassQuery.data.videoUrl}
+              watermark={[profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || profile?.user?.phone || ''}
+            />
+          </Suspense>
+        )}
+
+        {selectedSubjectCode && !modelTestDashboard && !modelTestDetail && (
           <div>
             <h3 className="font-display mb-4 text-2xl font-extrabold">
               {tr(language, 'Chapters', 'অধ্যায়সমূহ')}
@@ -529,24 +613,24 @@ export default function CoursesPage({
                 <ChapterExamPanel
                   context={{
                     sessionId:
-                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson))?.session_id ||
-                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson))?.content_id ||
+                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson))?.session_id ||
+                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson))?.content_id ||
                       '',
                     lessonId:
-                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson))?.id || '',
+                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson))?.id || '',
                     chapterId: selectedChapter.chapter_id || selectedChapter.id,
                     altChapterId: selectedChapter.id,
                     chapterName: selectedChapter.chapter_name || selectedChapter.name || '',
                     subjectCode: selectedSubjectCode,
                     subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
                     examTitle:
-                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson))?.title ||
+                      (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson))?.title ||
                       selectedChapter.chapter_name ||
                       selectedChapter.name ||
                       tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'),
                     classCode: profile?.class?.code,
                     group: profile?.study_group,
-                    lesson: (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson)) ?? null,
+                    lesson: (lessonsQuery.data ?? []).find((lesson) => isLessonExam(lesson) && !isModelTestLesson(lesson)) ?? null,
                     siblingLessons: lessonsQuery.data ?? [],
                   }}
                   programId={selectedProgram.id}
@@ -678,7 +762,27 @@ export default function CoursesPage({
                   />
                 </Suspense>
               )}
-            {selectedLesson && isLessonExam(selectedLesson) && (
+            {selectedLesson && isModelTestLesson(selectedLesson) && (
+              <Suspense
+                fallback={
+                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                    {tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                <ModelTestPanel
+                  detail={modelTestContextFromLesson(selectedLesson, {
+                    programId: selectedProgram.id,
+                    phaseId: effectivePhaseId,
+                    subjectCode: selectedSubjectCode,
+                    subjectTitle: selectedSubject?.display_bn || selectedSubjectCode,
+                    subjectColor: selectedSubject?.color_code,
+                  })}
+                  onClose={() => setSelectedLesson(null)}
+                />
+              </Suspense>
+            )}
+            {selectedLesson && isLessonExam(selectedLesson) && !isModelTestLesson(selectedLesson) && (
               <Suspense
                 fallback={
                   <div className="surface rounded-[2rem] p-8 text-center font-bold">
@@ -705,19 +809,19 @@ export default function CoursesPage({
                 />
               </Suspense>
             )}
-            {selectedLesson && !isLessonExamExact(selectedLesson) && !isLessonLiveNow(selectedLesson) && resolvedLessonQuery.isLoading && (
+            {selectedLesson && !isModelTestLesson(selectedLesson) && !isLessonExamExact(selectedLesson) && !isLessonLiveNow(selectedLesson) && resolvedLessonQuery.isLoading && (
               <div className="surface rounded-[2rem] p-8 text-center font-bold">
                 {tr(language, 'Preparing lesson…', 'লেসন প্রস্তুত হচ্ছে…')}
               </div>
             )}
-            {selectedLesson && !isLessonExamExact(selectedLesson) && !isLessonLiveNow(selectedLesson) && resolvedLessonQuery.isError && (
+            {selectedLesson && !isModelTestLesson(selectedLesson) && !isLessonExamExact(selectedLesson) && !isLessonLiveNow(selectedLesson) && resolvedLessonQuery.isError && (
               <div className="surface rounded-[2rem] p-8 text-center font-bold text-rose-500">
                 {resolvedLessonQuery.error instanceof Error
                   ? resolvedLessonQuery.error.message
                   : tr(language, 'Could not prepare this lesson', 'এই লেসন প্রস্তুত করা যায়নি')}
               </div>
             )}
-            {resolvedLessonQuery.data && selectedLesson && !isLessonExamExact(selectedLesson) && !isLessonLiveNow(selectedLesson) && (
+            {resolvedLessonQuery.data && selectedLesson && !isModelTestLesson(selectedLesson) && !isLessonExamExact(selectedLesson) && !isLessonLiveNow(selectedLesson) && (
               <Suspense
                 fallback={
                   <div className="surface rounded-[2rem] p-8 text-center font-bold">

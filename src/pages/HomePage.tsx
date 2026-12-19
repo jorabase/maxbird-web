@@ -35,6 +35,8 @@ import {
 } from '../lib/liveClass'
 
 const LiveClassPanel = lazy(() => import('../components/LiveClassPanel'))
+const ModelTestPanel = lazy(() => import('../components/ModelTestPanel'))
+import { isModelTestLesson, modelTestContextFromLesson } from '../lib/modelTest'
 import { tr, usePreferences } from '../lib/preferences'
 import { effectiveWallpaperPreset } from '../lib/wallpaper'
 import type { CourseProfile } from './CoursesPage'
@@ -80,6 +82,7 @@ export default function HomePage({
   const { language, headerWallpaper } = usePreferences()
   const [selectedProgramId, setSelectedProgramId] = useState('')
   const [selectedLiveLesson, setSelectedLiveLesson] = useState<StudentLessonItem | null>(null)
+  const [selectedModelTestLesson, setSelectedModelTestLesson] = useState<StudentLessonItem | null>(null)
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
   const displayName = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ')
@@ -304,6 +307,24 @@ export default function HomePage({
         </div>
       )}
 
+      {selectedModelTestLesson && (
+        <Suspense
+          fallback={
+            <div className="surface rounded-[2rem] p-8 text-center font-bold">
+              {tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}
+            </div>
+          }
+        >
+          <ModelTestPanel
+            detail={modelTestContextFromLesson(selectedModelTestLesson, {
+              programId: selectedProgram?.id,
+              phaseId: effectivePhaseId,
+            })}
+            onClose={() => setSelectedModelTestLesson(null)}
+          />
+        </Suspense>
+      )}
+
       {selectedLiveLesson && (
         <Suspense
           fallback={
@@ -361,7 +382,7 @@ export default function HomePage({
                 <button
                   className="surface group rounded-[1.75rem] p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
                   key={lesson.id}
-                  onClick={() => (live ? setSelectedLiveLesson(lesson) : onOpenCourses())}
+                  onClick={() => (isModelTestLesson(lesson) ? setSelectedModelTestLesson(lesson) : live ? setSelectedLiveLesson(lesson) : onOpenCourses())}
                   type="button"
                 >
                   <span className="flex items-center gap-2">
