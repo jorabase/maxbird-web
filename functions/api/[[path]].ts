@@ -48,6 +48,7 @@ const SUPABASE_TABLES = new Set([
   'activation_support_links',
   'app_notices',
   'course_payment_settings',
+  'app_updates',
 ])
 
 function json(data: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -278,6 +279,139 @@ async function handleSupabase(
   })
 }
 
+
+function extractPublicOrigin(rawUrl: string): string {
+  try {
+    const url = new URL(rawUrl)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return ''
+    const host = url.hostname.toLowerCase()
+    if (
+      host.includes('github.com') ||
+      host.includes('drive.google.com') ||
+      host.includes('t.me') ||
+      host.includes('telegram')
+    ) {
+      return ''
+    }
+    return url.origin
+  } catch {
+    return ''
+  }
+}
+
+async function resolveLibraryBaseUrl(env: Env): Promise<string> {
+  const configured = env.LIBRARY_R2_BASE_URL?.trim().replace(/\/$/, '') ?? ''
+  if (configured.startsWith('https://') || configured.startsWith('http://')) {
+    return configured
+  }
+
+  // LibraryRepository.resolveR2BaseUrl(): discover the R2 origin from the
+  // active app_updates.download_url when no explicit R2 base is configured.
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return ''
+  const base = env.SUPABASE_URL.replace(/\/$/, '')
+  const response = await fetch(
+    `${base}/rest/v1/app_updates?select=download_url&is_active=eq.true&order=updated_at.desc,created_at.desc&limit=1`,
+    {
+      headers: {
+        Accept: 'application/json',
+        apikey: env.SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
+      },
+    },
+  )
+  if (!response.ok) return ''
+  const rows = (await response.json().catch(() => [])) as Array<{
+    download_url?: string
+  }>
+  return extractPublicOrigin(rows[0]?.download_url ?? '')
+}
+
+async function handleLibrary(
+  route: string,
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const baseUrl = await resolveLibraryBaseUrl(env)
+  if (!baseUrl) {
+    return json(
+      {
+        error:
+          'Cloudflare R2 link is not configured yet. Upload books from the admin app or set the R2 link to see books here.',
+      },
+      503,
+    )
+  }
+
+  if (route === 'library/index') {
+    const incoming = new URL(request.url)
+    const forceRefresh = incoming.searchParams.get('refresh') === '1'
+    const cacheBuster = forceRefresh
+      ? `?t=${Date.now()}`
+      : `?v=${Math.floor(Date.now() / 60000)}`
+    const candidates = [
+      `${baseUrl}/library/library_index.json${cacheBuster}`,
+      `${baseUrl}/library_index.json${cacheBuster}`,
+    ]
+    let lastStatus = 404
+    for (const candidate of candidates) {
+      const upstream = await fetch(candidate, {
+        headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+      })
+      lastStatus = upstream.status
+      if (!upstream.ok) continue
+      const text = await upstream.text()
+      if (!text.trim().startsWith('{')) continue
+      return new Response(text, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Library-R2-Base-Url': baseUrl,
+        },
+      })
+    }
+    return json(
+      {
+        error:
+          lastStatus === 404
+            ? 'No books have been uploaded to the library yet (library_index.json not found).'
+            : `Could not load library from server (HTTP ${lastStatus}).`,
+      },
+      lastStatus === 404 ? 404 : 502,
+    )
+  }
+
+  if (route === 'library/file') {
+    const incoming = new URL(request.url)
+    const rawUrl = incoming.searchParams.get('url') ?? ''
+    let target: URL
+    try {
+      target = new URL(rawUrl, `${baseUrl}/`)
+    } catch {
+      return json({ error: 'Book link not found.' }, 400)
+    }
+    // Only proxy files from the resolved R2 origin; never arbitrary URLs.
+    if (target.origin !== new URL(baseUrl).origin) {
+      return json({ error: 'Book link is outside the library storage.' }, 403)
+    }
+    const upstream = await fetch(target.toString(), {
+      headers: { Accept: 'text/html,application/xhtml+xml,application/pdf,*/*' },
+    })
+    if (!upstream.ok) {
+      return json({ error: `Failed to load book (HTTP ${upstream.status}).` }, 502)
+    }
+    const headers = new Headers()
+    headers.set(
+      'Content-Type',
+      upstream.headers.get('Content-Type') ?? 'text/html; charset=utf-8',
+    )
+    headers.set('Cache-Control', 'private, max-age=300')
+    return new Response(upstream.body, { status: 200, headers })
+  }
+
+  return json({ error: 'Not found' }, 404)
+}
+
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context
   const url = new URL(request.url)
@@ -304,7 +438,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     }
 
     if (route === 'library-config' && request.method === 'GET') {
-      return json({ library_r2_base_url: env.LIBRARY_R2_BASE_URL ?? '' })
+      return json({ library_r2_base_url: await resolveLibraryBaseUrl(env) })
+    }
+
+    if (route.startsWith('library/') && request.method === 'GET') {
+      return handleLibrary(route, request, env)
     }
 
     if (route.startsWith('shikho/auth/') && request.method === 'POST') {

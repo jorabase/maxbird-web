@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpen,
@@ -24,6 +24,7 @@ import {
 } from './lib/api'
 import { tr, usePreferences } from './lib/preferences'
 import CoursesPage from './pages/CoursesPage'
+const LibraryPage = lazy(() => import('./pages/LibraryPage'))
 
 type AuthStep = 'phone' | 'pin' | 'otp' | 'set-pin' | 'reset-success'
 type Tab = 'home' | 'courses' | 'library' | 'settings'
@@ -630,14 +631,15 @@ function MainApp({ userId, onLogout }: { userId: string; onLogout: () => void })
         {tab === 'courses' && <CoursesPage profile={profile} userId={userId} />}
 
         {tab === 'library' && (
-          <EmptyState
-            title={tr(language, 'Library is being connected', 'লাইব্রেরি সংযোগ করা হচ্ছে')}
-            description={tr(
-              language,
-              'Books will load from the configured Cloudflare R2 library index.',
-              'Configured Cloudflare R2 library index থেকে বই লোড হবে।',
-            )}
-          />
+          <Suspense
+            fallback={
+              <div className="surface rounded-[2rem] p-10 text-center font-bold">
+                {tr(language, 'Loading library…', 'লাইব্রেরি লোড হচ্ছে…')}
+              </div>
+            }
+          >
+            <LibraryPage />
+          </Suspense>
         )}
 
         {tab === 'settings' && (
