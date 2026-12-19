@@ -1527,6 +1527,41 @@ export async function fetchPhaseWiseChapters(
   return response.data?.listAcademicProgramChapters?.data ?? []
 }
 
+/**
+ * Phaseless programs (CourseRepository.fetchProgramChapters): chapters come
+ * straight from AcademicProgramChapters with program_id + subject_id, no
+ * phase_id. Field selection is Android's exact phaseless selection.
+ */
+export async function fetchProgramChapters(
+  programId: string,
+  subjectCode: string,
+): Promise<AcademicChapter[]> {
+  const response = await shikhoApi.graphql<{
+    listAcademicProgramChapters?: { data?: AcademicChapter[] }
+  }>(
+    'AcademicProgramChapters',
+    `query AcademicProgramChapters($program_id: String!, $subject_id: String!) {
+      listAcademicProgramChapters(program_id: $program_id, subject_id: $subject_id, show_chapter_progress_bar: true) {
+        data {
+          id
+          chapter_id
+          chapter_name
+          chapter_no
+          status
+          class_counter
+          exam_counter
+          chapters_progress_percentage
+        }
+      }
+    }`,
+    { program_id: programId, subject_id: subjectCode },
+  )
+  if (response.errors?.length) {
+    throw new Error(response.errors.map((error) => error.message).filter(Boolean).join(', '))
+  }
+  return response.data?.listAcademicProgramChapters?.data ?? []
+}
+
 // JSONObject.optDouble(key, fallback): numbers pass through, numeric
 // strings parse, everything else (null, boolean, object, blank/garbage
 // string) yields the fallback. Callers apply Android's NaN -> 0 where it

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bookmark, BookmarkCheck, FileText, NotebookTabs, X } from 'lucide-react'
+import { Bookmark, BookmarkCheck, FileText, Loader2, NotebookTabs, RefreshCw, X } from 'lucide-react'
 import { db } from '../lib/db'
 import { buildNoteContentJson } from '../lib/savedItems'
 import SlideViewerDialog from './SlideViewerDialog'
@@ -35,7 +35,8 @@ export default function SmartNotesPanel({
 }: SmartNotesPanelProps) {
   const { language } = usePreferences()
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<'chapter' | 'subject'>('subject')
+  const [tab, setTab] = useState<'chapter' | 'subject'>(chapterId?.trim() ? 'chapter' : 'subject')
+  const [openingKey, setOpeningKey] = useState<string | null>(null)
   const [selectedTitle, setSelectedTitle] = useState('')
   const [attachments, setAttachments] = useState<SmartNoteAttachment[]>([])
   const [activeAttachment, setActiveAttachment] = useState<SmartNoteAttachment | null>(null)
@@ -88,6 +89,7 @@ export default function SmartNotesPanel({
           : tr(language, 'No PDF found for this resource', 'এই রিসোর্সের কোন পিডিএফ পাওয়া যায়নি'),
       )
     },
+    onSettled: () => setOpeningKey(null),
     onError: (error) => {
       setMessage(
         error instanceof Error
@@ -180,45 +182,83 @@ export default function SmartNotesPanel({
           {tr(language, 'Loading smart notes…', 'স্মার্ট নোট লোড হচ্ছে…')}
         </p>
       ) : error ? (
-        <p className="mt-8 text-center font-bold text-rose-500">
-          {error instanceof Error
-            ? error.message
-            : tr(language, 'Failed to load resources', 'রিসোর্স লোড করতে সমস্যা হয়েছে')}
-        </p>
+        <div className="mt-8 text-center">
+          <p className="font-bold text-rose-500">
+            {error instanceof Error
+              ? error.message
+              : tr(language, 'Failed to load resources', 'রিসোর্স লোড করতে সমস্যা হয়েছে')}
+          </p>
+          <button
+            className="ghost-btn mx-auto mt-5 inline-flex items-center gap-2"
+            onClick={() => void (tab === 'chapter' ? chapterQuery.refetch() : subjectQuery.refetch())}
+            type="button"
+          >
+            <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
+          </button>
+        </div>
       ) : resources?.length ? (
-        <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {resources.map((resource, index) => (
-            <button
-              className="surface-2 group rounded-[1.5rem] p-5 text-left transition hover:-translate-y-1 hover:shadow-xl disabled:opacity-50"
-              disabled={openMutation.isPending}
-              key={resource.id ?? `${resource.title}-${index}`}
-              onClick={() => openMutation.mutate(resource)}
-              type="button"
-            >
-              {resource.icon_url ? (
-                <img alt="" className="h-12 w-12 object-contain" src={resource.icon_url} />
-              ) : (
-                <span className="grid h-12 w-12 place-items-center rounded-2xl bg-sky-500/12 text-[#0284C7]">
-                  <FileText />
+        <div className="mt-6 grid grid-cols-3 gap-2 sm:gap-4 xl:grid-cols-4">
+          {resources.map((resource, index) => {
+            const cardKey = resource.id ?? `${resource.title}-${index}`
+            const opening = openMutation.isPending && openingKey === cardKey
+            return (
+              <button
+                className="surface-2 group rounded-[1.25rem] p-3 text-left transition hover:-translate-y-1 hover:shadow-xl disabled:opacity-60 sm:rounded-[1.5rem] sm:p-5"
+                disabled={openMutation.isPending}
+                key={cardKey}
+                onClick={() => {
+                  setOpeningKey(cardKey)
+                  openMutation.mutate(resource)
+                }}
+                type="button"
+              >
+                {resource.icon_url ? (
+                  <img alt="" className="h-10 w-10 object-contain sm:h-12 sm:w-12" src={resource.icon_url} />
+                ) : (
+                  <span className="grid h-10 w-10 place-items-center rounded-2xl bg-sky-500/12 text-[#0284C7] sm:h-12 sm:w-12">
+                    <FileText />
+                  </span>
+                )}
+                <span className="mt-3 line-clamp-3 block text-[13px] font-extrabold leading-snug sm:mt-4 sm:text-base">
+                  {resource.title || tr(language, 'PDF Notes', 'পিডিএফ নোট')}
                 </span>
-              )}
-              <span className="mt-4 block font-extrabold leading-snug">
-                {resource.title || tr(language, 'PDF Notes', 'পিডিএফ নোট')}
-              </span>
-              <span className="muted mt-2 block text-sm font-bold">
-                {openMutation.isPending
-                  ? tr(language, 'Opening…', 'খোলা হচ্ছে…')
-                  : tr(language, 'Open PDF', 'PDF খুলুন')}
-              </span>
-            </button>
-          ))}
+                <span className="muted mt-2 flex items-center gap-1.5 text-xs font-bold sm:text-sm">
+                  {opening ? (
+                    <>
+                      <Loader2 aria-hidden className="animate-spin" size={14} />
+                      {tr(language, 'Opening…', 'খোলা হচ্ছে…')}
+                    </>
+                  ) : (
+                    tr(language, 'Open PDF', 'PDF খুলুন')
+                  )}
+                </span>
+              </button>
+            )
+          })}
         </div>
       ) : (
         <div className="mt-8 text-center">
           <FileText className="mx-auto text-[#0284C7]" size={36} />
           <p className="mt-3 font-bold">
-            {tr(language, 'No smart notes were returned here yet.', 'এখানে এখনো কোনো স্মার্ট নোট পাওয়া যায়নি।')}
+            {tab === 'chapter'
+              ? tr(
+                  language,
+                  'No resources found for this chapter',
+                  'এই অধ্যায়ের জন্য কোনো রিসোর্স পাওয়া যায়নি',
+                )
+              : tr(
+                  language,
+                  'No resources found for this subject',
+                  'এই বিষয়ের জন্য কোনো রিসোর্স পাওয়া যায়নি',
+                )}
           </p>
+          <button
+            className="ghost-btn mx-auto mt-5 inline-flex items-center gap-2"
+            onClick={() => void (tab === 'chapter' ? chapterQuery.refetch() : subjectQuery.refetch())}
+            type="button"
+          >
+            <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
+          </button>
         </div>
       )}
 

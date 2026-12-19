@@ -471,6 +471,20 @@ export function isLessonExam(lesson: StudentLessonItem): boolean {
   )
 }
 
+/**
+ * Exam session id chain used everywhere an exam is opened:
+ * session_id || live_class.session_id || content_id || id.
+ */
+export function examSessionId(lesson: StudentLessonItem): string {
+  return (
+    lesson.session_id?.trim() ||
+    lesson.live_class?.session_id?.trim() ||
+    lesson.content_id?.trim() ||
+    lesson.id ||
+    ''
+  )
+}
+
 export function isLessonLiveClass(lesson: StudentLessonItem): boolean {
   return (
     lesson.content_type?.toLowerCase() === 'liveclass' ||
@@ -1021,6 +1035,8 @@ export async function fetchLessonsWithPhase(input: {
   chapterName?: string | null
   batchId?: string | null
   subjectTitle?: string | null
+  otherChapterIds?: string[]
+  otherChapterNames?: string[]
 }): Promise<StudentLessonItem[]> {
   const allLessons = await fetchAllLessonsForProgram(
     input.programId,
@@ -1033,8 +1049,8 @@ export async function fetchLessonsWithPhase(input: {
     [input.chapterId],
     input.chapterName,
     input.subjectTitle,
-    [],
-    [],
+    input.otherChapterIds ?? [],
+    input.otherChapterNames ?? [],
     input.programId,
   )
 }
@@ -1045,6 +1061,8 @@ export async function fetchLessonsStandard(input: {
   chapterName?: string | null
   batchId?: string | null
   subjectTitle?: string | null
+  otherChapterIds?: string[]
+  otherChapterNames?: string[]
 }): Promise<StudentLessonItem[]> {
   const allLessons = await fetchAllLessonsForProgram(
     input.programId,
@@ -1057,8 +1075,8 @@ export async function fetchLessonsStandard(input: {
     [input.chapterId],
     input.chapterName,
     input.subjectTitle,
-    [],
-    [],
+    input.otherChapterIds ?? [],
+    input.otherChapterNames ?? [],
     input.programId,
   )
 }
@@ -1071,8 +1089,8 @@ export async function fetchChapterLessons(input: {
   programId: string
   phaseId?: string | null
   batchId?: string | null
-  // Accepted for caller compatibility; Android fetchChapterLessons does
-  // not pass other-chapter ids/names into filterLessons.
+  // Sibling chapters of the same subject: lessons belonging to them are
+  // excluded by filterLessonsForChapter (id match first, then name match).
   otherChapterIds?: string[]
   otherChapterNames?: string[]
 }): Promise<StudentLessonItem[]> {
@@ -1097,6 +1115,8 @@ export async function fetchChapterLessons(input: {
               chapterName: input.chapterName,
               batchId: input.batchId,
               subjectTitle: input.subjectTitle,
+              otherChapterIds: input.otherChapterIds,
+              otherChapterNames: input.otherChapterNames,
             })
           : await fetchLessonsStandard({
               chapterId,
@@ -1104,6 +1124,8 @@ export async function fetchChapterLessons(input: {
               chapterName: input.chapterName,
               batchId: input.batchId,
               subjectTitle: input.subjectTitle,
+              otherChapterIds: input.otherChapterIds,
+              otherChapterNames: input.otherChapterNames,
             })
         if (programLessons.length) {
           collected.push(...programLessons)
@@ -1133,8 +1155,8 @@ export async function fetchChapterLessons(input: {
     ),
     input.chapterName,
     input.subjectTitle,
-    [],
-    [],
+    input.otherChapterIds ?? [],
+    input.otherChapterNames ?? [],
     input.programId,
   )
   if (cached.length) return cached

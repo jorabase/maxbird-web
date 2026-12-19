@@ -76,6 +76,35 @@ function programTitle(program?: EnrolledProgram | null): string {
   return program?.title_bn?.trim() || 'MaxBird Course'
 }
 
+/**
+ * CourseSwitcherBottomSheet program badge. Precedence:
+ * Free > Trial Ended > Enrolled > Free Trial > Program, from is_free and
+ * enrollment_details (type / trial_end_date) as returned by the server.
+ */
+function programBadge(
+  program: EnrolledProgram,
+  language: 'bn' | 'en',
+): { label: string; color: string } {
+  const details = program.enrollment_details
+  const type = (details?.type ?? '').toLowerCase()
+  const trialType = type.includes('trial')
+  const trialEnd = details?.trial_end_date ? Date.parse(details.trial_end_date) : Number.NaN
+  const hasTrialEnd = Number.isFinite(trialEnd)
+  if (program.is_free === true) {
+    return { label: tr(language, 'Free', 'সম্পূর্ণ ফ্রি'), color: '#10B981' }
+  }
+  if (trialType && hasTrialEnd && trialEnd < Date.now()) {
+    return { label: tr(language, 'Trial Ended', 'ফ্রি ট্রায়াল শেষ'), color: '#E11D48' }
+  }
+  if (details && !trialType) {
+    return { label: tr(language, 'Enrolled', 'ভর্তি হয়েছো'), color: '#0284C7' }
+  }
+  if (trialType || (hasTrialEnd && trialEnd >= Date.now())) {
+    return { label: tr(language, 'Free Trial', 'ফ্রি ট্রায়াল'), color: '#8B5CF6' }
+  }
+  return { label: tr(language, 'Program', 'প্রোগ্রাম'), color: '#64748B' }
+}
+
 function formatLessonTime(value: string | null | undefined, language: 'bn' | 'en'): string {
   if (!value) return ''
   const date = new Date(value)
@@ -787,44 +816,94 @@ export default function HomePage({
         </section>
       )}
 
-      {/* CourseSwitcherBottomSheet (web sheet; same select/browse actions). */}
+      {/* CourseSwitcherBottomSheet: exact title/subtitle, program badge
+          precedence Free > Trial Ended > Enrolled > Free Trial > Program,
+          radio always visible, Browse only in the empty state. */}
       {showCourseSwitcher && (
         <div className="home5-sheet-backdrop" role="presentation" onClick={() => setShowCourseSwitcher(false)}>
           <div
-            aria-label={tr(language, 'Switch Course', 'কোর্স পরিবর্তন')}
+            aria-label={tr(language, 'Switch Course', 'কোর্স সুইচ করো')}
             aria-modal="true"
             className="home5-sheet surface"
             onClick={(event) => event.stopPropagation()}
             role="dialog"
           >
             <div className="home5-sheet-handle" />
-            <h3 className="font-display text-xl font-extrabold">{tr(language, 'Switch Course', 'কোর্স পরিবর্তন')}</h3>
-            <div className="mt-4 space-y-2">
-              {activePrograms.map((program) => (
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-display text-xl font-extrabold">
+                  {tr(language, 'Switch Course', 'কোর্স সুইচ করো')}
+                </h3>
+                <p className="muted mt-1 text-sm font-semibold">
+                  {tr(language, 'Your unlocked & active courses:', 'তোমার সক্রিয় কোর্সসমূহ:')}
+                </p>
+              </div>
+              <button
+                aria-label={tr(language, 'Close', 'বন্ধ করুন')}
+                className="ghost-btn shrink-0 !rounded-full !p-2"
+                onClick={() => setShowCourseSwitcher(false)}
+                type="button"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {activePrograms.length === 0 ? (
+              <div className="py-6 text-center">
+                <GraduationCap className="mx-auto text-[#0284C7]" size={36} />
+                <p className="mt-3 font-extrabold">
+                  {tr(language, 'No active courses found', 'কোনো সক্রিয় কোর্স পাওয়া যায়নি')}
+                </p>
+                <p className="muted mx-auto mt-1 max-w-sm text-sm font-semibold">
+                  {tr(
+                    language,
+                    'Browse courses to enroll or start a free trial.',
+                    'ভর্তি হতে বা ফ্রি ট্রায়াল শুরু করতে কোর্স দেখুন।',
+                  )}
+                </p>
                 <button
-                  className={`home5-sheet-row ${program.id === selectedProgram?.id ? 'is-active' : ''}`}
-                  key={program.id}
-                  onClick={() => { setSelectedProgramId(program.id); setShowCourseSwitcher(false) }}
+                  className="primary-btn mx-auto mt-5 inline-flex !w-auto items-center justify-center gap-2 px-6"
+                  onClick={() => { setShowCourseSwitcher(false); onOpenCourses() }}
                   type="button"
                 >
-                  <GraduationCap size={19} />
-                  <span className="min-w-0 flex-1 truncate text-left font-bold">{programTitle(program)}</span>
-                  {program.id === selectedProgram?.id && <CheckCircle2 size={19} />}
+                  <School size={18} /> {tr(language, 'Browse Courses', 'কোর্স দেখুন')}
                 </button>
-              ))}
-              {activePrograms.length === 0 && (
-                <p className="muted py-3 text-center text-sm font-semibold">
-                  {tr(language, 'No Active Courses', 'কোনো সক্রিয় কোর্স নেই')}
-                </p>
-              )}
-            </div>
-            <button
-              className="primary-btn mt-4 inline-flex items-center justify-center gap-2"
-              onClick={() => { setShowCourseSwitcher(false); onOpenCourses() }}
-              type="button"
-            >
-              <School size={18} /> {tr(language, 'Browse Courses', 'কোর্স দেখুন')}
-            </button>
+              </div>
+            ) : (
+              <div className="mt-4 max-h-[60vh] space-y-2 overflow-y-auto pr-1">
+                {activePrograms.map((program) => {
+                  const selected = program.id === selectedProgram?.id
+                  const badge = programBadge(program, language)
+                  return (
+                    <button
+                      aria-pressed={selected}
+                      className={`home5-sheet-row ${selected ? 'is-active' : ''}`}
+                      key={program.id}
+                      onClick={() => { setSelectedProgramId(program.id); setShowCourseSwitcher(false) }}
+                      type="button"
+                    >
+                      <span
+                        aria-hidden
+                        className="grid h-6 w-6 shrink-0 place-items-center rounded-full border-2"
+                        style={{ borderColor: selected ? '#0284C7' : 'var(--border)' }}
+                      >
+                        {selected && <span className="h-3 w-3 rounded-full bg-[#0284C7]" />}
+                      </span>
+                      <GraduationCap className="shrink-0" size={19} />
+                      <span className="min-w-0 flex-1 text-left">
+                        <span className="block truncate font-bold">{programTitle(program)}</span>
+                        <span
+                          className="mt-1 inline-block rounded-full px-2.5 py-0.5 text-[11px] font-extrabold"
+                          style={{ background: `${badge.color}1F`, color: badge.color }}
+                        >
+                          {badge.label}
+                        </span>
+                      </span>
+                      {selected && <CheckCircle2 className="shrink-0" size={19} />}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

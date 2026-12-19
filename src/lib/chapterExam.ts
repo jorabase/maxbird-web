@@ -2,7 +2,7 @@
 // Candidate order, GraphQL operations, practice-MCQ fallback, submit payloads,
 // performance/solution fallback order and local summary direction match Android.
 import { shikhoApi } from './api'
-import { cleanChapterTitle, isLessonExam, type StudentLessonItem } from './lessons'
+import { cleanChapterTitle, examSessionId, isLessonExam, type StudentLessonItem } from './lessons'
 import {
   indexToBengaliLetter,
   isAnswerCorrect,
@@ -84,9 +84,11 @@ function distinct(values: Array<string | null | undefined>): string[] {
 function directCandidates(context: ChapterExamContext): string[] {
   return distinct([
     context.sessionId,
+    context.lesson ? examSessionId(context.lesson) : undefined,
     context.lessonId,
     context.lesson?.content_id,
     context.lesson?.session_id,
+    context.lesson?.live_class?.session_id,
   ])
 }
 
@@ -125,7 +127,7 @@ function siblingCandidates(context: ChapterExamContext): string[] {
       return secondLive - firstLive
     })
   return distinct(
-    lessons.flatMap((lesson) => [lesson.session_id, lesson.content_id, lesson.id]),
+    lessons.flatMap((lesson) => [examSessionId(lesson), lesson.session_id, lesson.live_class?.session_id, lesson.content_id, lesson.id]),
   )
 }
 
