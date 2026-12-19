@@ -43,7 +43,6 @@ const SUPABASE_RPCS = new Set([
   'start_course_free_trial',
   'is_global_kill_switch_active',
   'get_onesignal_public_app_id',
-  'sync_student_push_identity',
 ])
 
 const SUPABASE_TABLES = new Set([
@@ -514,6 +513,234 @@ async function handleShikhoGet(
   return withCookies(response, extraCookies)
 }
 
+
+const LIVE_DEFAULT_WS_URL = 'wss://prod-in3.100ms.live/v2/ws'
+
+function cleanId(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function extractRoomIdFromJoinLink(joinLink: string): string {
+  if (!joinLink) return ''
+  const meeting = joinLink.match(/\/meeting\/([a-zA-Z0-9_-]+)/)?.[1]
+  if (meeting) return meeting
+  return joinLink.match(/[?&]room_?id=([a-zA-Z0-9_-]+)/i)?.[1] ?? ''
+}
+
+async function executeJoinLiveClassMutation(
+  primaryId: string,
+  secondaryId: string,
+  cookies: Record<string, string>,
+): Promise<{ roomId: string; error: string; errorBn: string; cookies: string[] }> {
+  // LiveClassService.executeJoinLiveClassMutation(): exact server spelling
+  // joinLiveCLass. No official-app impersonation headers are sent.
+  const upstream = await proxyShikho(
+    '/graphql',
+    {
+      operationName: 'JoinLiveClass',
+      query:
+        'mutation JoinLiveClass($joinLiveCLassId: String!, $lesson_id: String!) { joinLiveCLass(id: $joinLiveCLassId, lesson_id: $lesson_id) { join_link provider hms_room_id } }',
+      variables: { joinLiveCLassId: primaryId, lesson_id: secondaryId },
+    },
+    cookies,
+    true,
+  )
+  const setCookies = upstream.headers.getSetCookie?.() ?? []
+  if (!upstream.ok) {
+    return {
+      roomId: '',
+      error: `Could not connect to server (Code ${upstream.status})`,
+      errorBn: `সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি (কোড ${upstream.status})`,
+      cookies: setCookies,
+    }
+  }
+  const payload = (await upstream.json().catch(() => null)) as
+    | {
+        data?: {
+          joinLiveCLass?: {
+            join_link?: string | null
+            provider?: string | null
+            hms_room_id?: string | null
+          } | null
+        } | null
+        errors?: Array<{ message?: string }> | null
+      }
+    | null
+  const joined = payload?.data?.joinLiveCLass
+  const directRoomId = cleanId(joined?.hms_room_id)
+  const joinLink = cleanId(joined?.join_link)
+  const roomId =
+    directRoomId && directRoomId.toLowerCase() !== 'null'
+      ? directRoomId
+      : extractRoomIdFromJoinLink(joinLink.toLowerCase() === 'null' ? '' : joinLink)
+  return {
+    roomId,
+    error: payload?.errors?.[0]?.message?.trim() ?? '',
+    errorBn: '',
+    cookies: setCookies,
+  }
+}
+
+async function handleLiveJoinRoom(
+  request: Request,
+  cookies: Record<string, string>,
+): Promise<Response> {
+  if (!cookies.mb_access_token) {
+    return json(
+      {
+        error: 'Authentication not found. Please log in.',
+        error_bn: 'ব্যবহারকারীর অথেন্টিকেশন পাওয়া যায়নি। অনুগ্রহ করে লগইন করুন।',
+      },
+      401,
+    )
+  }
+  const body = await readJson(request)
+  const classId = cleanId(body.class_id)
+  const lessonId = cleanId(body.lesson_id) || classId
+  if (!classId) return json({ error: 'class_id is required' }, 400)
+
+  const first = await executeJoinLiveClassMutation(classId, lessonId, cookies)
+  let roomId = first.roomId
+  let lastError = first.error
+  let lastErrorBn = first.errorBn
+  let extraCookies = first.cookies
+
+  if (!roomId && classId !== lessonId && lessonId) {
+    const swapped = await executeJoinLiveClassMutation(lessonId, classId, cookies)
+    extraCookies = [...extraCookies, ...swapped.cookies]
+    if (swapped.roomId) {
+      roomId = swapped.roomId
+    } else if (swapped.error && !lastError) {
+      lastError = swapped.error
+      lastErrorBn = swapped.errorBn
+    }
+  }
+
+  // Android fallback, only after both mutation attempts fail.
+  if (!roomId && classId.length >= 20 && classId.length <= 36 && !classId.includes(' ')) {
+    roomId = classId
+  }
+
+  if (!roomId) {
+    return withCookies(
+      json(
+        {
+          error: lastError || 'Live class room not found or class has not started yet.',
+          error_bn:
+            lastErrorBn || 'লাইভ ক্লাসের রুম পাওয়া যায়নি বা ক্লাসটি এখনো শুরু হয়নি।',
+        },
+        404,
+      ),
+      extraCookies,
+    )
+  }
+  return withCookies(json({ room_id: roomId }), extraCookies)
+}
+
+async function requestHmsTokenOnce(
+  body: Record<string, unknown>,
+  cookies: Record<string, string>,
+): Promise<{ token: string; status: number; cookies: string[] }> {
+  const upstream = await proxyShikho('/hms/token', body, cookies, true)
+  const setCookies = upstream.headers.getSetCookie?.() ?? []
+  if (!upstream.ok) return { token: '', status: upstream.status, cookies: setCookies }
+  const payload = (await upstream.json().catch(() => null)) as
+    | { token?: string; data?: { token?: string } }
+    | null
+  const token = cleanId(payload?.token) || cleanId(payload?.data?.token)
+  return {
+    token: token.toLowerCase() === 'null' ? '' : token,
+    status: upstream.status,
+    cookies: setCookies,
+  }
+}
+
+async function handleLiveHmsToken(
+  request: Request,
+  cookies: Record<string, string>,
+): Promise<Response> {
+  if (!cookies.mb_access_token) {
+    return json(
+      {
+        error: 'Authentication not found. Please log in.',
+        error_bn: 'ব্যবহারকারীর অথেন্টিকেশন পাওয়া যায়নি। অনুগ্রহ করে লগইন করুন।',
+      },
+      401,
+    )
+  }
+  const body = await readJson(request)
+  // Only room_id is accepted from the browser. Role/user/name overrides are
+  // never forwarded; the token is issued for the signed-in student only.
+  const roomId = cleanId(body.room_id)
+  if (!roomId) return json({ error: 'room_id is required' }, 400)
+
+  const webAttempt = await requestHmsTokenOnce({ room_id: roomId, type: 'web' }, cookies)
+  if (webAttempt.token) {
+    return withCookies(json({ token: webAttempt.token }), webAttempt.cookies)
+  }
+  const plainAttempt = await requestHmsTokenOnce({ room_id: roomId }, cookies)
+  const extraCookies = [...webAttempt.cookies, ...plainAttempt.cookies]
+  if (plainAttempt.token) {
+    return withCookies(json({ token: plainAttempt.token }), extraCookies)
+  }
+  const status = plainAttempt.status || webAttempt.status
+  return withCookies(
+    json(
+      {
+        error:
+          status && status !== 200
+            ? `Failed to fetch live class token (Code ${status})`
+            : 'Failed to fetch live class token',
+        error_bn:
+          status && status !== 200
+            ? `লাইভ ক্লাস টোকেন সংগ্রহে ত্রুটি হয়েছে (কোড ${status})`
+            : 'লাইভ ক্লাস টোকেন সংগ্রহে ত্রুটি হয়েছে',
+      },
+      status && status !== 200 ? status : 502,
+    ),
+    extraCookies,
+  )
+}
+
+async function handleLiveWsEndpoint(request: Request): Promise<Response> {
+  const body = await readJson(request)
+  const token = cleanId(body.token)
+  const userAgentV2 = cleanId(body.user_agent_v2)
+  if (!token || !userAgentV2) return json({ error: 'token and user_agent_v2 are required' }, 400)
+
+  try {
+    const upstream = await fetch(
+      `https://prod-init.100ms.live/init?user_agent_v2=${encodeURIComponent(userAgentV2)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'accept-type': 'application/json',
+          Accept: 'application/json',
+        },
+      },
+    )
+    if (upstream.ok) {
+      const payload = (await upstream.json().catch(() => null)) as { endpoint?: string } | null
+      const endpoint = cleanId(payload?.endpoint)
+      try {
+        const parsed = new URL(endpoint)
+        if (
+          (parsed.protocol === 'wss:' || parsed.protocol === 'ws:') &&
+          (parsed.hostname === '100ms.live' || parsed.hostname.endsWith('.100ms.live'))
+        ) {
+          return json({ endpoint })
+        }
+      } catch {
+        // Fall through to the Android default endpoint.
+      }
+    }
+  } catch {
+    // Android falls back to DEFAULT_WS_URL on any init lookup failure.
+  }
+  return json({ endpoint: LIVE_DEFAULT_WS_URL })
+}
+
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context
   const url = new URL(request.url)
@@ -589,6 +816,18 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       const [, kind, name] = route.split('/')
       if (!kind || !name) return json({ error: 'Not found' }, 404)
       return handleSupabase(kind, name, request, env)
+    }
+
+    if (route === 'live/join-room' && request.method === 'POST') {
+      return handleLiveJoinRoom(request, cookies)
+    }
+
+    if (route === 'live/hms-token' && request.method === 'POST') {
+      return handleLiveHmsToken(request, cookies)
+    }
+
+    if (route === 'live/ws-endpoint' && request.method === 'POST') {
+      return handleLiveWsEndpoint(request)
     }
 
     if (route.startsWith('analytics/')) {

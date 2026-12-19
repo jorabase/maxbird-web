@@ -27,6 +27,12 @@ const CourseCommercePanel = lazy(() => import('../components/CourseCommercePanel
 const SmartNotesPanel = lazy(() => import('../components/SmartNotesPanel'))
 const ChapterExamPanel = lazy(() => import('../components/ChapterExamPanel'))
 const AnimatedLessonsPanel = lazy(() => import('../components/AnimatedLessonsPanel'))
+const LiveClassPanel = lazy(() => import('../components/LiveClassPanel'))
+import {
+  isLessonExamExact,
+  isLessonLiveNow,
+  lessonClassPositionLabel,
+} from '../lib/liveClass'
 import { tr, usePreferences } from '../lib/preferences'
 
 export interface CourseProfile {
@@ -182,7 +188,11 @@ export default function CoursesPage({
       selectedChapter?.chapter_id,
       selectedChapter?.id,
     ],
-    enabled: Boolean(selectedLesson),
+    enabled: Boolean(
+      selectedLesson &&
+        !isLessonExamExact(selectedLesson) &&
+        !isLessonLiveNow(selectedLesson),
+    ),
     queryFn: () =>
       resolveLesson(
         selectedLesson!,
@@ -592,9 +602,7 @@ export default function CoursesPage({
                 const completed =
                   lesson.user_activity_state?.toUpperCase() === 'COMPLETED' ||
                   lesson.user_activity_state?.toUpperCase() === 'ATTENDED'
-                const live =
-                  lesson.live_class?.is_on_going === true ||
-                  lesson.user_activity_state?.toUpperCase() === 'LIVE'
+                const live = isLessonLiveNow(lesson)
                 return (
                   <button
                     className={`surface group flex items-start gap-4 rounded-[1.5rem] p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl sm:p-5 ${
@@ -626,7 +634,7 @@ export default function CoursesPage({
                           </span>
                         )}
                         {!isLessonExam(lesson) && isLessonLiveClass(lesson) && (
-                          <span>{tr(language, 'Live class recording', 'লাইভ ক্লাস রেকর্ডিং')}</span>
+                          <span>{lessonClassPositionLabel(lesson, language)}</span>
                         )}
                         {lesson.start_time && (
                           <span className="inline-flex items-center gap-1">
@@ -645,6 +653,31 @@ export default function CoursesPage({
               })}
             </div>
 
+            {selectedLesson &&
+              !isLessonExamExact(selectedLesson) &&
+              isLessonLiveNow(selectedLesson) && (
+                <Suspense
+                  fallback={
+                    <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                      {tr(language, 'Loading live class...', 'লাইভ ক্লাসের তথ্য লোড হচ্ছে...')}
+                    </div>
+                  }
+                >
+                  <LiveClassPanel
+                    lesson={selectedLesson}
+                    onClose={() => setSelectedLesson(null)}
+                    studentName={
+                      [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
+                      tr(language, 'Student', 'শিক্ষার্থী')
+                    }
+                    watermark={
+                      [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
+                      profile?.user?.phone ||
+                      ''
+                    }
+                  />
+                </Suspense>
+              )}
             {selectedLesson && isLessonExam(selectedLesson) && (
               <Suspense
                 fallback={
@@ -672,19 +705,19 @@ export default function CoursesPage({
                 />
               </Suspense>
             )}
-            {selectedLesson && resolvedLessonQuery.isLoading && (
+            {selectedLesson && !isLessonExamExact(selectedLesson) && !isLessonLiveNow(selectedLesson) && resolvedLessonQuery.isLoading && (
               <div className="surface rounded-[2rem] p-8 text-center font-bold">
                 {tr(language, 'Preparing lesson…', 'লেসন প্রস্তুত হচ্ছে…')}
               </div>
             )}
-            {selectedLesson && resolvedLessonQuery.isError && (
+            {selectedLesson && !isLessonExamExact(selectedLesson) && !isLessonLiveNow(selectedLesson) && resolvedLessonQuery.isError && (
               <div className="surface rounded-[2rem] p-8 text-center font-bold text-rose-500">
                 {resolvedLessonQuery.error instanceof Error
                   ? resolvedLessonQuery.error.message
                   : tr(language, 'Could not prepare this lesson', 'এই লেসন প্রস্তুত করা যায়নি')}
               </div>
             )}
-            {resolvedLessonQuery.data && !(selectedLesson && isLessonExam(selectedLesson)) && (
+            {resolvedLessonQuery.data && selectedLesson && !isLessonExamExact(selectedLesson) && !isLessonLiveNow(selectedLesson) && (
               <Suspense
                 fallback={
                   <div className="surface rounded-[2rem] p-8 text-center font-bold">

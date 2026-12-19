@@ -223,17 +223,21 @@ export function attachmentUrl(attachment: LessonAttachmentItem): string | null {
 }
 
 export function lessonCandidateStreamUrls(lesson: StudentLessonItem): string[] {
-  const direct =
-    validUrl(lesson.live_class?.playback_url) ??
-    validUrl(lesson.live_class?.recording_url) ??
-    validUrl(lesson.live_class?.stream_url) ??
-    validUrl(lesson.live_class?.video_url) ??
-    validUrl(lesson.live_class?.hls_url) ??
-    validUrl(lesson.live_class?.url) ??
-    validUrl(lesson.recording_url) ??
-    validUrl(lesson.video_url) ??
-    validUrl(lesson.stream_url)
-  return direct ? [direct] : []
+  // ApiModels.candidateStreamUrls exact order.
+  const direct = [
+    lesson.live_class?.playback_url,
+    lesson.live_class?.recording_url,
+    lesson.live_class?.stream_url,
+    lesson.live_class?.video_url,
+    lesson.live_class?.url,
+    lesson.live_class?.hls_url,
+    lesson.recording_url,
+    lesson.stream_url,
+    lesson.video_url,
+  ]
+    .map((url) => validUrl(url))
+    .filter((url): url is string => Boolean(url))
+  return [...new Set(direct)]
 }
 
 export function isLessonExam(lesson: StudentLessonItem): boolean {

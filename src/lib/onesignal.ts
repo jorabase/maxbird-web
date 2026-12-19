@@ -1,9 +1,13 @@
 // Ported from MaxBirdN OneSignalPushManager.kt.
 // Android identity/tags are preserved exactly:
 // external id = normalized 11-digit phone, otherwise device hash/id;
-// tags role/is_admin/device_hash/display_device_id/student_name/student_phone/
-// student_key/shikho_user_id. Browser PushSubscription id replaces Android
-// onesignal_player_id; there is no web FCM token, so p_fcm_token stays ''.
+// Account tags match Android. Device tags are web-scoped
+// (platform/web_device_hash) so website login cannot overwrite the Android
+// app's device_hash/display_device_id tags or settings. Supabase push-identity
+// sync is intentionally not called from web until its live function is
+// inspected: with a web device id and blank FCM token it could overwrite the
+// Android enrollment push identity. The web subscription still joins the same
+// OneSignal external ID (student phone), so targeted pushes reach both.
 import { getWebDeviceId, normalizeDigits, shikhoApi } from './api'
 
 export interface OneSignalIdentity {
@@ -51,10 +55,7 @@ declare global {
 const APP_ID_CACHE_KEY = 'cached_onesignal_app_id'
 const APP_ID_FETCHED_AT_KEY = 'cached_onesignal_app_id_fetched_at'
 const PLAYER_ID_KEY = 'onesignal_player_id'
-const LAST_SUPABASE_SYNC_SIG_KEY = 'last_supabase_push_sync_sig'
-const LAST_SUPABASE_SYNC_AT_KEY = 'last_supabase_push_sync_at'
 const APP_ID_CACHE_TTL_MS = 12 * 60 * 60 * 1000
-const SUPABASE_PUSH_SYNC_TTL_MS = 6 * 60 * 60 * 1000
 const SDK_URL = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js'
 
 let sdkPromise: Promise<OneSignalSdk> | null = null
@@ -67,6 +68,7 @@ interface NormalizedIdentity {
 
 let currentIdentity: NormalizedIdentity = { phone: '', userId: '', studentName: '' }
 let changeListenerAttached = false
+let autoPermissionListenerAttached = false
 
 export function normalizeStudentPhone(phone?: string | null): string {
   const digits = normalizeDigits(phone ?? '').replace(/\D/g, '')
@@ -113,32 +115,6 @@ function loadSdk(): Promise<OneSignalSdk> {
   return sdkPromise
 }
 
-async function syncPushIdentityToSupabase(subscriptionId: string): Promise<void> {
-  const deviceHash = getWebDeviceId()
-  const displayDeviceId = deviceHash
-  const studentPhone = normalizeStudentPhone(currentIdentity.phone)
-  const studentKey = studentPhone || deviceHash
-  const studentName = currentIdentity.studentName.trim() || 'শিক্ষার্থী'
-  const appVersion = 'web'
-  const signature = `${deviceHash}|${displayDeviceId}|${studentPhone}|${studentKey}|${subscriptionId}||${appVersion}`
-  const cachedSig = localStorage.getItem(LAST_SUPABASE_SYNC_SIG_KEY) ?? ''
-  const cachedAt = Number(localStorage.getItem(LAST_SUPABASE_SYNC_AT_KEY) ?? 0)
-  if (signature === cachedSig && cachedAt > 0 && Date.now() - cachedAt < SUPABASE_PUSH_SYNC_TTL_MS) return
-
-  await shikhoApi.supabaseRpc('sync_student_push_identity', {
-    p_device_hash: deviceHash,
-    p_display_device_id: displayDeviceId,
-    p_student_phone: studentPhone,
-    p_student_key: studentKey,
-    p_onesignal_player_id: subscriptionId,
-    p_fcm_token: '',
-    p_app_version: appVersion,
-  })
-  localStorage.setItem(LAST_SUPABASE_SYNC_SIG_KEY, signature)
-  localStorage.setItem(LAST_SUPABASE_SYNC_AT_KEY, String(Date.now()))
-  void studentName
-}
-
 async function applyIdentity(oneSignal: OneSignalSdk): Promise<void> {
   const deviceHash = getWebDeviceId()
   const studentPhone = normalizeStudentPhone(currentIdentity.phone)
@@ -147,8 +123,8 @@ async function applyIdentity(oneSignal: OneSignalSdk): Promise<void> {
   const tags: Record<string, string> = {
     role: 'student',
     is_admin: 'false',
-    device_hash: deviceHash,
-    display_device_id: deviceHash,
+    platform: 'web',
+    web_device_hash: deviceHash,
     student_name: currentIdentity.studentName.trim() || 'শিক্ষার্থী',
     student_key: studentPhone || deviceHash,
   }
@@ -159,7 +135,6 @@ async function applyIdentity(oneSignal: OneSignalSdk): Promise<void> {
   const subscriptionId = oneSignal.User.PushSubscription.id?.trim() ?? ''
   if (subscriptionId) {
     localStorage.setItem(PLAYER_ID_KEY, subscriptionId)
-    await syncPushIdentityToSupabase(subscriptionId).catch(() => undefined)
   }
 }
 
@@ -191,6 +166,27 @@ export async function initOneSignal(identity: OneSignalIdentity): Promise<OneSig
       })
     }
     await applyIdentity(oneSignal)
+    // No on/off toggle on the website: subscribe automatically like the app.
+    // Browsers require a user gesture for the first permission prompt, so ask
+    // on the student's first tap/click/key press instead of showing a toggle.
+    if (Notification.permission === 'granted') {
+      await oneSignal.User.PushSubscription.optIn().catch(() => undefined)
+      await applyIdentity(oneSignal).catch(() => undefined)
+    } else if (Notification.permission === 'default' && !autoPermissionListenerAttached) {
+      autoPermissionListenerAttached = true
+      const requestOnGesture = () => {
+        window.removeEventListener('pointerdown', requestOnGesture)
+        window.removeEventListener('keydown', requestOnGesture)
+        void oneSignal.Notifications.requestPermission()
+          .then(async (granted) => {
+            if (granted) await oneSignal.User.PushSubscription.optIn()
+            await applyIdentity(oneSignal)
+          })
+          .catch(() => undefined)
+      }
+      window.addEventListener('pointerdown', requestOnGesture, { once: true })
+      window.addEventListener('keydown', requestOnGesture, { once: true })
+    }
     return getOneSignalStatus(oneSignal)
   } catch (error) {
     return {
@@ -212,22 +208,6 @@ export function getOneSignalStatus(oneSignal?: OneSignalSdk): OneSignalStatus {
       oneSignal?.User.PushSubscription.id?.trim() || localStorage.getItem(PLAYER_ID_KEY) || '',
     externalId: externalIdFor(currentIdentity),
   }
-}
-
-export async function enableOneSignal(identity: OneSignalIdentity): Promise<OneSignalStatus> {
-  const status = await initOneSignal(identity)
-  if (!status.supported || status.error) return status
-  const oneSignal = await loadSdk()
-  const granted = await oneSignal.Notifications.requestPermission()
-  if (granted) await oneSignal.User.PushSubscription.optIn()
-  await applyIdentity(oneSignal)
-  return getOneSignalStatus(oneSignal)
-}
-
-export async function disableOneSignal(): Promise<OneSignalStatus> {
-  const oneSignal = await loadSdk()
-  await oneSignal.User.PushSubscription.optOut()
-  return getOneSignalStatus(oneSignal)
 }
 
 export async function logoutOneSignal(): Promise<void> {

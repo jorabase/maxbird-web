@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Suspense, lazy, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Bell,
@@ -22,7 +22,19 @@ import {
   type EnrolledProgram,
 } from '../lib/courses'
 import { db } from '../lib/db'
-import { fetchAllLessonsForProgram, isLessonExam, isLessonLiveClass } from '../lib/lessons'
+import {
+  fetchAllLessonsForProgram,
+  isLessonExam,
+  isLessonLiveClass,
+  type StudentLessonItem,
+} from '../lib/lessons'
+import {
+  isLessonExamExact,
+  isLessonLiveNow,
+  lessonClassPositionLabel,
+} from '../lib/liveClass'
+
+const LiveClassPanel = lazy(() => import('../components/LiveClassPanel'))
 import { tr, usePreferences } from '../lib/preferences'
 import { effectiveWallpaperPreset } from '../lib/wallpaper'
 import type { CourseProfile } from './CoursesPage'
@@ -67,6 +79,7 @@ export default function HomePage({
 }) {
   const { language, headerWallpaper } = usePreferences()
   const [selectedProgramId, setSelectedProgramId] = useState('')
+  const [selectedLiveLesson, setSelectedLiveLesson] = useState<StudentLessonItem | null>(null)
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
   const displayName = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ')
@@ -291,6 +304,23 @@ export default function HomePage({
         </div>
       )}
 
+      {selectedLiveLesson && (
+        <Suspense
+          fallback={
+            <div className="surface rounded-[2rem] p-8 text-center font-bold">
+              {tr(language, 'Loading live class...', 'লাইভ ক্লাসের তথ্য লোড হচ্ছে...')}
+            </div>
+          }
+        >
+          <LiveClassPanel
+            lesson={selectedLiveLesson}
+            onClose={() => setSelectedLiveLesson(null)}
+            studentName={displayName || tr(language, 'Student', 'শিক্ষার্থী')}
+            watermark={displayName || profile?.user?.phone || ''}
+          />
+        </Suspense>
+      )}
+
       <div>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-display inline-flex items-center gap-2 text-2xl font-extrabold">
@@ -326,12 +356,12 @@ export default function HomePage({
         ) : routineLessons.length ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {routineLessons.map((lesson) => {
-              const live = lesson.live_class?.is_on_going === true || lesson.user_activity_state === 'LIVE'
+              const live = isLessonLiveNow(lesson) && !isLessonExamExact(lesson)
               return (
                 <button
                   className="surface group rounded-[1.75rem] p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
                   key={lesson.id}
-                  onClick={onOpenCourses}
+                  onClick={() => (live ? setSelectedLiveLesson(lesson) : onOpenCourses())}
                   type="button"
                 >
                   <span className="flex items-center gap-2">
@@ -342,7 +372,7 @@ export default function HomePage({
                         {isLessonExam(lesson)
                           ? tr(language, 'Exam / Quiz', 'পরীক্ষা / কুইজ')
                           : isLessonLiveClass(lesson)
-                            ? tr(language, 'Live class recording', 'লাইভ ক্লাসের রেকর্ডিং')
+                            ? lessonClassPositionLabel(lesson, language)
                             : tr(language, 'Lesson', 'লেসন')}
                       </span>
                     )}
