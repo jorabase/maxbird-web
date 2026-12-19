@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpen,
@@ -31,6 +31,14 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 import HomePage from './pages/HomePage'
 import DeviceAccessGate from './components/DeviceAccessGate'
 import AppUpdateBanner from './components/AppUpdateBanner'
+import {
+  GridLoadingSkeleton,
+  ListLoadingSkeleton,
+  NetworkStatusBanner,
+  ProfileLoadingSkeleton,
+  ReportLoadingSkeleton,
+  SplashOverlay,
+} from './components/ShellFoundation'
 import {
   lessonHash,
   liveHash,
@@ -77,8 +85,10 @@ function BrandMark() {
         <GraduationCap size={24} />
       </div>
       <div>
-        <div className="font-display text-xl font-extrabold tracking-tight">MaxBird</div>
-        <div className="muted text-xs">Learn • Practice • Grow</div>
+        <div className="font-display text-xl font-extrabold tracking-tight">
+          Max<span className="text-[#D97706] dark:text-[#F6C86E]">Bird</span>
+        </div>
+        <div className="muted text-xs">Smart Digital Classroom</div>
       </div>
     </div>
   )
@@ -748,10 +758,22 @@ function MainApp({
     return () => window.removeEventListener('hashchange', applyRoute)
   }, [])
 
+  const tabOrder: Tab[] = ['home', 'courses', 'library', 'report', 'settings']
+  const [tabDirection, setTabDirection] = useState<'forward' | 'back'>('forward')
+
   const goTab = (next: Tab) => {
+    // MainContainerScreen: haptic on tab change; re-tapping the current tab
+    // scrolls home/settings to top (web: same for every tab).
+    try { navigator.vibrate?.(10) } catch { /* unsupported */ }
+    if (next === tab) {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      return
+    }
+    setTabDirection(tabOrder.indexOf(next) >= tabOrder.indexOf(tab) ? 'forward' : 'back')
     setTab(next)
     if (next !== 'home') setShowRoutine(false)
     navigateHash(tabHash(next))
+    window.scrollTo({ top: 0 })
   }
   const openLesson = (context: Omit<LessonOpenContext, 'nonce'>) => {
     const saved = saveLessonOpenContext(context)
@@ -806,34 +828,54 @@ function MainApp({
     })
   }, [displayName, profile, userId])
 
+  // NavigationItem.kt titles/descriptions + MainContainerScreen TabTheme
+  // pill colors (Downloads tab is excluded on web; Report takes its slot
+  // with the sky theme).
+  const dark = theme === 'dark'
   const tabs = [
-    { id: 'home' as const, icon: Home, label: tr(language, 'Home', 'হোম') },
-    { id: 'courses' as const, icon: BookOpen, label: tr(language, 'Courses', 'পাঠক্রম') },
-    { id: 'library' as const, icon: Library, label: tr(language, 'Library', 'লাইব্রেরি') },
-    { id: 'report' as const, icon: Trophy, label: tr(language, 'Report', 'রিপোর্ট') },
-    { id: 'settings' as const, icon: Settings, label: tr(language, 'Settings', 'সেটিংস') },
+    { id: 'home' as const, icon: Home, label: tr(language, 'Home', 'হোম'), desc: tr(language, 'Home dashboard & classroom', 'হোম ড্যাশবোর্ড ও ক্লাসরুম'), pillBg: dark ? '#281A07' : '#FEF3C7', pillBorder: '#F59E0B', pillIcon: dark ? '#FBBF24' : '#B45309' },
+    { id: 'courses' as const, icon: BookOpen, label: tr(language, 'Courses', 'পাঠক্রম'), desc: tr(language, 'Enrolled courses & subjects', 'সকল এনরোল্ড ও অফার করা পাঠক্রম'), pillBg: dark ? '#072541' : '#E0F2FE', pillBorder: '#0284C7', pillIcon: dark ? '#38BDF8' : '#0369A1' },
+    { id: 'library' as const, icon: Library, label: tr(language, 'Library', 'লাইব্রেরি'), desc: tr(language, 'Digital books & audio reader', 'ডিজিটাল বই, অধ্যায় ও অডিও রিডার'), pillBg: dark ? '#06291E' : '#D1FAE5', pillBorder: '#10B981', pillIcon: dark ? '#34D399' : '#047857' },
+    { id: 'report' as const, icon: Trophy, label: tr(language, 'Report', 'রিপোর্ট'), desc: tr(language, 'Results, trend & leaderboard', 'রেজাল্ট, ট্রেন্ড ও লিডারবোর্ড'), pillBg: dark ? '#0B243E' : '#E0F2FE', pillBorder: '#0EA5E9', pillIcon: dark ? '#7DD3FC' : '#0284C7' },
+    { id: 'settings' as const, icon: Settings, label: tr(language, 'Settings', 'সেটিংস'), desc: tr(language, 'Profile, preferences & app settings', 'প্রোফাইল, নোটিফিকেশন ও অ্যাপ সেটিংস'), pillBg: dark ? '#21123A' : '#F3E8FF', pillBorder: '#A855F7', pillIcon: dark ? '#C084FC' : '#7E22CE' },
   ]
+  const pillStyle = (t: (typeof tabs)[number]): CSSProperties =>
+    ({
+      '--pill-bg': t.pillBg,
+      '--pill-border': t.pillBorder,
+      '--pill-icon': t.pillIcon,
+      '--pill-text': dark ? '#FFFFFF' : '#0F172A',
+    }) as CSSProperties
 
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[280px_1fr]">
-      <aside className="surface sticky top-0 z-20 hidden h-screen flex-col p-6 lg:flex">
+    <div className="app-ambient min-h-screen lg:grid lg:grid-cols-[300px_1fr]">
+      <aside className="glass sticky top-0 z-20 hidden h-screen flex-col border-y-0 border-l-0 p-6 lg:flex">
         <BrandMark />
-        <nav className="mt-10 space-y-2">
-          {tabs.map(({ id, icon: Icon, label }) => (
-            <button
-              className={`flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left font-bold transition ${
-                tab === id
-                  ? 'bg-gradient-to-r from-[#0284C7] to-[#00B4D8] text-white shadow-lg shadow-sky-500/20'
-                  : 'hover:bg-sky-500/10'
-              }`}
-              key={id}
-              onClick={() => goTab(id)}
-              type="button"
-            >
-              <Icon size={20} />
-              {label}
-            </button>
-          ))}
+        <nav aria-label={tr(language, 'Main', 'প্রধান')} className="mt-10 space-y-2">
+          {tabs.map((t) => {
+            const Icon = t.icon
+            const active = tab === t.id
+            return (
+              <button
+                aria-current={active ? 'page' : undefined}
+                className={`nav-pill flex w-full items-center gap-3 rounded-2xl border border-transparent px-4 py-3 text-left ${active ? 'shadow-lg' : 'hover:bg-sky-500/10'}`}
+                key={t.id}
+                onClick={() => goTab(t.id)}
+                style={pillStyle(t)}
+                title={t.desc}
+                type="button"
+              >
+                <span className="nav-icon grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-500/10">
+                  <Icon size={20} />
+                </span>
+                <span className="min-w-0">
+                  <span className="block font-extrabold leading-tight">{t.label}</span>
+                  <span className="muted block truncate text-xs font-medium">{t.desc}</span>
+                </span>
+                {active && <span className="ml-auto h-2 w-2 shrink-0 rounded-full" style={{ background: t.pillBorder }} />}
+              </button>
+            )
+          })}
         </nav>
         <div className="mt-auto space-y-2">
           <button className="ghost-btn flex w-full items-center gap-3" onClick={toggleTheme} type="button">
@@ -847,9 +889,9 @@ function MainApp({
         </div>
       </aside>
 
-      <main className="mx-auto w-full max-w-7xl px-4 pb-28 pt-6 sm:px-8 lg:pb-10">
+      <main className="mx-auto w-full max-w-7xl px-4 pb-[calc(7.5rem+env(safe-area-inset-bottom))] pt-6 sm:px-8 lg:pb-10">
         <AppUpdateBanner />
-        <header className="mb-8 flex items-center justify-between gap-4">
+        <header className="glass sticky top-3 z-10 mb-8 flex items-center justify-between gap-4 rounded-[1.75rem] px-4 py-3 shadow-sm sm:px-5">
           <div className="lg:hidden">
             <BrandMark />
           </div>
@@ -861,7 +903,7 @@ function MainApp({
               {displayName || tr(language, 'MaxBird student', 'MaxBird শিক্ষার্থী')}
             </h1>
           </div>
-          <div className="surface flex items-center gap-3 rounded-full py-2 pl-2 pr-4">
+          <button aria-label={tr(language, 'Settings', 'সেটিংস')} className="surface flex items-center gap-3 rounded-full py-2 pl-2 pr-4 text-left transition hover:-translate-y-0.5 hover:shadow-lg" onClick={() => goTab('settings')} type="button">
             {profile?.avatar ? (
               <img alt="" className="h-10 w-10 rounded-full object-cover" src={profile.avatar} />
             ) : (
@@ -873,9 +915,10 @@ function MainApp({
               <div className="text-sm font-extrabold">{displayName || 'MaxBird'}</div>
               <div className="muted text-xs">{profile?.class?.display || profile?.study_group || ''}</div>
             </div>
-          </div>
+          </button>
         </header>
 
+        <div className={tabDirection === 'forward' ? 'page-enter-forward' : 'page-enter-back'} key={tab}>
         {tab === 'home' && (
           <HomePage
             canViewProfiles={canViewProfiles}
@@ -903,57 +946,47 @@ function MainApp({
         )}
 
         {tab === 'library' && (
-          <Suspense
-            fallback={
-              <div className="surface rounded-[2rem] p-10 text-center font-bold">
-                {tr(language, 'Loading library…', 'লাইব্রেরি লোড হচ্ছে…')}
-              </div>
-            }
-          >
+          <Suspense fallback={<GridLoadingSkeleton />}>
             <LibraryPage />
           </Suspense>
         )}
 
         {tab === 'report' && (
-          <Suspense
-            fallback={
-              <div className="surface rounded-[2rem] p-10 text-center font-bold">
-                {tr(language, 'Loading report…', 'রিপোর্ট লোড হচ্ছে…')}
-              </div>
-            }
-          >
+          <Suspense fallback={<ReportLoadingSkeleton />}>
             <ReportPage canViewProfiles={canViewProfiles} profile={profile} userId={userId} />
           </Suspense>
         )}
 
         {tab === 'settings' && (
-          <Suspense
-            fallback={
-              <div className="surface rounded-[2rem] p-10 text-center font-bold">
-                {tr(language, 'Loading settings…', 'সেটিংস লোড হচ্ছে…')}
-              </div>
-            }
-          >
+          <Suspense fallback={<ProfileLoadingSkeleton />}>
             <SettingsPage canViewProfiles={canViewProfiles} onLogout={onLogout} userId={userId} />
           </Suspense>
         )}
+        </div>
       </main>
 
-      <nav className="surface fixed inset-x-3 bottom-3 z-30 grid grid-cols-5 rounded-[1.75rem] p-2 shadow-2xl lg:hidden">
-        {tabs.map(({ id, icon: Icon, label }) => (
-          <button
-            className={`flex flex-col items-center gap-1 rounded-2xl px-2 py-2 text-xs font-extrabold transition ${
-              tab === id ? 'bg-gradient-to-br from-[#0284C7] to-[#00B4D8] text-white' : 'muted'
-            }`}
-            key={id}
-            onClick={() => goTab(id)}
-            type="button"
-          >
-            <Icon size={20} />
-            {label}
-          </button>
-        ))}
-      </nav>
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-[var(--canvas)] via-[var(--canvas)]/80 to-transparent px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-6 lg:hidden">
+        <nav aria-label={tr(language, 'Main', 'প্রধান')} className="nav-dock pointer-events-auto mx-auto grid max-w-[520px] grid-cols-5 rounded-[33px] p-1.5">
+          {tabs.map((t) => {
+            const Icon = t.icon
+            const active = tab === t.id
+            return (
+              <button
+                aria-current={active ? 'page' : undefined}
+                aria-label={t.label}
+                className={`nav-pill flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-[27px] border border-transparent px-1 py-1.5 text-[11px] font-extrabold ${active ? '' : 'muted'}`}
+                key={t.id}
+                onClick={() => goTab(t.id)}
+                style={pillStyle(t)}
+                type="button"
+              >
+                <span className="nav-icon"><Icon size={21} strokeWidth={active ? 2.6 : 2} /></span>
+                <span className="max-w-full truncate">{t.label}</span>
+              </button>
+            )
+          })}
+        </nav>
+      </div>
     </div>
   )
 }
@@ -972,11 +1005,9 @@ function AuthenticatedApp({ canViewProfiles }: { canViewProfiles: boolean }) {
 
   if (sessionQuery.isLoading) {
     return (
-      <main className="grid min-h-screen place-items-center px-4">
-        <div className="text-center">
-          <BrandMark />
-          <p className="muted mt-5 font-semibold">Loading…</p>
-        </div>
+      <main className="mx-auto w-full max-w-3xl px-4 pt-10">
+        <BrandMark />
+        <ListLoadingSkeleton itemCount={5} showHeaderBanner />
       </main>
     )
   }
@@ -1011,9 +1042,16 @@ function AuthenticatedApp({ canViewProfiles }: { canViewProfiles: boolean }) {
 export default function App() {
   // Android gate order: approved device first, then account login/app.
   // Account logout therefore does not clear browser-device approval.
+  // Splash (SplashScreen.kt) overlays while the gate/session load beneath;
+  // NetworkStatusBanner (MainActivity overlay) sits above everything.
+  const [splashDone, setSplashDone] = useState(false)
   return (
-    <DeviceAccessGate>
-      {(canViewProfiles) => <AuthenticatedApp canViewProfiles={canViewProfiles} />}
-    </DeviceAccessGate>
+    <>
+      <NetworkStatusBanner />
+      <DeviceAccessGate>
+        {(canViewProfiles) => <AuthenticatedApp canViewProfiles={canViewProfiles} />}
+      </DeviceAccessGate>
+      {!splashDone && <SplashOverlay onDone={() => setSplashDone(true)} />}
+    </>
   )
 }
