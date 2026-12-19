@@ -24,6 +24,7 @@ import {
 const LessonPlayer = lazy(() => import('../components/LessonPlayer'))
 const PracticeQuizPanel = lazy(() => import('../components/PracticeQuizPanel'))
 const CourseCommercePanel = lazy(() => import('../components/CourseCommercePanel'))
+const SmartNotesPanel = lazy(() => import('../components/SmartNotesPanel'))
 import { tr, usePreferences } from '../lib/preferences'
 
 export interface CourseProfile {
@@ -77,6 +78,7 @@ export default function CoursesPage({
   const [selectedChapter, setSelectedChapter] = useState<AcademicChapter | null>(null)
   const [selectedLesson, setSelectedLesson] = useState<StudentLessonItem | null>(null)
   const [showPracticeQuiz, setShowPracticeQuiz] = useState(false)
+  const [showSmartNotes, setShowSmartNotes] = useState(false)
   const [commerceProgram, setCommerceProgram] = useState<EnrolledProgram | null>(null)
 
   const className = profile?.class?.code?.trim() ?? ''
@@ -279,6 +281,7 @@ export default function CoursesPage({
                   setSelectedChapter(null)
                   setSelectedLesson(null)
             setShowPracticeQuiz(false)
+                  setShowSmartNotes(false)
                 }}
                 type="button"
               >
@@ -310,6 +313,7 @@ export default function CoursesPage({
                   setSelectedChapter(null)
                   setSelectedLesson(null)
             setShowPracticeQuiz(false)
+                  setShowSmartNotes(false)
                 }}
                 type="button"
               >
@@ -374,6 +378,7 @@ export default function CoursesPage({
                     setSelectedChapter(chapter)
                     setSelectedLesson(null)
             setShowPracticeQuiz(false)
+                    setShowSmartNotes(false)
                   }}
                   type="button"
                 >
@@ -414,13 +419,22 @@ export default function CoursesPage({
                   {lessonsQuery.data?.length ?? 0} {tr(language, 'lessons', 'লেসন')}
                 </span>
                 <button
-                  className="primary-btn"
+                  className="primary-btn !w-auto"
                   onClick={() => setShowPracticeQuiz((value) => !value)}
                   type="button"
                 >
                   {showPracticeQuiz
                     ? tr(language, 'Hide practice quiz', 'প্র্যাকটিস কুইজ লুকান')
                     : tr(language, 'Practice Quiz', 'প্র্যাকটিস কুইজ')}
+                </button>
+                <button
+                  className="ghost-btn"
+                  onClick={() => setShowSmartNotes((value) => !value)}
+                  type="button"
+                >
+                  {showSmartNotes
+                    ? tr(language, 'Hide smart notes', 'স্মার্ট নোট লুকান')
+                    : tr(language, 'Smart Notes', 'স্মার্ট নোট')}
                 </button>
               </div>
             </div>
@@ -442,6 +456,26 @@ export default function CoursesPage({
                   subjectTitle={selectedSubject?.display_bn || selectedSubjectCode}
                   targetChapterId={selectedChapter.chapter_id || selectedChapter.id}
                   targetChapterName={selectedChapter.chapter_name || selectedChapter.name}
+                />
+              </Suspense>
+            )}
+
+            {showSmartNotes && (
+              <Suspense
+                fallback={
+                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                    {tr(language, 'Loading smart notes…', 'স্মার্ট নোট লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                <SmartNotesPanel
+                  altChapterId={selectedChapter.id}
+                  chapterId={selectedChapter.chapter_id || selectedChapter.id}
+                  chapterName={selectedChapter.chapter_name || selectedChapter.name}
+                  phaseId={effectivePhaseId || null}
+                  programId={selectedProgram.id}
+                  subjectCode={selectedSubjectCode}
+                  subjectTitle={selectedSubject?.display_bn || selectedSubjectCode}
                 />
               </Suspense>
             )}
