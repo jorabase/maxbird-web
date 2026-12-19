@@ -305,3 +305,47 @@ body { font-size:15px; line-height:22px; letter-spacing:.15px; }
 .auth-logo-float{animation:auth-float 2.4s ease-in-out infinite alternate}
 .auth-spinner{width:22px;height:22px;border-radius:999px;border:2.5px solid rgb(255 255 255/.35);border-top-color:#fff;animation:auth-spin .7s linear infinite;display:inline-block}
 @keyframes auth-spin{to{transform:rotate(360deg)}}
+
+/* Round 3A auth: SetPinScreen.kt + ResetSuccessScreen.kt */
+/* SetPin emerald digit accent (#10B981 / #34D399), light + dark via tokens. */
+.digit-boxes-emerald .digit-box.is-next{border-color:#10B981;background:rgb(16 185 129/.12)}
+.digit-boxes-emerald .digit-box.is-filled{border-color:rgb(16 185 129/.55)}
+.digit-boxes-emerald:focus-within .digit-box.is-next{box-shadow:0 0 0 3px rgb(16 185 129/.22)}
+/* SetPin Save button: Android #10B981, 52dp, 16dp radius; spinner replaces label. */
+.auth-save-pin-btn{width:100%;height:52px;border:0;border-radius:16px;background:var(--gradient-emerald);color:#fff;font-size:16px;font-weight:700;box-shadow:0 12px 28px rgb(16 185 129/.30);display:flex;align-items:center;justify-content:center;gap:8px;transition:transform .16s ease,box-shadow .16s ease,filter .16s ease}
+.auth-save-pin-btn:hover:not(:disabled){transform:translateY(-1px);filter:brightness(1.06);box-shadow:0 16px 34px rgb(16 185 129/.36)}
+.auth-save-pin-btn:active:not(:disabled){transform:translateY(0) scale(.99)}
+.auth-save-pin-btn:focus-visible{outline:3px solid rgb(52 211 153/.7);outline-offset:2px}
+/* ResetSuccess badge: 84px halo, 60px core, soft pulsing glow (comment in .kt). */
+.auth-success-badge{position:relative;width:84px;height:84px;margin-inline:auto;display:grid;place-items:center;border-radius:999px;background:rgb(16 185 129/.15)}
+.auth-success-core{position:relative;z-index:1;width:60px;height:60px;display:grid;place-items:center;border-radius:999px;background:#10B981;color:#fff;box-shadow:0 10px 26px rgb(16 185 129/.42);animation:auth-success-pop .55s cubic-bezier(.34,1.56,.64,1) both}
+.auth-success-ring{position:absolute;inset:0;border-radius:999px;border:1.5px solid rgb(16 185 129/.45);animation:auth-success-pulse 2.2s ease-out infinite;pointer-events:none}
+.auth-success-ring-b{animation-delay:1.1s}
+@keyframes auth-success-pop{from{opacity:0;transform:scale(.55)}to{opacity:1;transform:scale(1)}}
+@keyframes auth-success-pulse{0%{opacity:.75;transform:scale(.82)}70%{opacity:0;transform:scale(1.28)}100%{opacity:0;transform:scale(1.28)}}
+@media (prefers-reduced-motion: reduce){
+  .auth-success-core,.auth-success-ring{animation:none}
+  .auth-success-ring{display:none}
+}
+
+/* DeviceAccessGate (Round 3B) — unique gateb-* names, appended at end. */
+@keyframes gateb-card-in { from { opacity: 0; transform: scale(.96) translateY(8px); } to { opacity: 1; transform: none; } }
+.gateb-card { animation: gateb-card-in .32s cubic-bezier(.2,.7,.2,1) both; }
+.gateb-lang-btn { font-weight: 800; min-width: 64px; }
+.gateb-device-chip { cursor: pointer; transition: transform .16s ease, border-color .16s ease; }
+.gateb-device-chip:hover { transform: translateY(-1px); border-color: rgb(52 211 153 / .55); }
+.gateb-device-chip:active { transform: scale(.98); }
+.gateb-steps { display: flex; gap: 8px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+.gateb-step { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px 8px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 700; transition: all .25s ease; }
+.gateb-step-dot { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; }
+.gateb-step.is-done { color: #059669; border-color: rgb(16 185 129 / .45); }
+.gateb-step.is-done .gateb-step-dot { background: #10B981; border-color: #10B981; color: #fff; }
+.gateb-step.is-current { color: var(--text); border-color: rgb(56 189 248 / .6); box-shadow: 0 8px 22px rgb(2 132 199 / .16); }
+.gateb-step.is-current .gateb-step-dot { background: var(--gradient-accent); border-color: transparent; color: #fff; }
+.gateb-enter-btn { background: linear-gradient(135deg, #10B981, #059669 55%, #16A34A); box-shadow: 0 12px 28px rgb(16 185 129 / .3); }
+.gateb-support-link { --gateb-brand: #34D399; transition: transform .16s ease, border-color .16s ease; }
+.gateb-support-link:hover { transform: translateY(-2px); border-color: var(--gateb-brand); }
+.gateb-support-link:active { transform: scale(.99); }
+.gateb-support-icon { display: grid; place-items: center; width: 42px; height: 42px; flex-shrink: 0; border-radius: 12px; color: var(--gateb-brand); background: color-mix(in srgb, var(--gateb-brand) 16%, transparent); border: 1px solid color-mix(in srgb, var(--gateb-brand) 45%, transparent); }
+.gateb-support-arrow { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 999px; color: var(--gateb-brand); background: color-mix(in srgb, var(--gateb-brand) 14%, transparent); border: 1px solid color-mix(in srgb, var(--gateb-brand) 32%, transparent); transition: transform .16s ease; }
+.gateb-support-link:hover .gateb-support-arrow { transform: translateX(2px); }

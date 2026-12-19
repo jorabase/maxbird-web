@@ -8,9 +8,82 @@ import type { StudentLessonItem } from './lessons'
 
 // Android subject code is nullable: null falls back to display_bn, an
 // empty-string code does not.
-export type PrioritySubject = Omit<AcademicSubject, 'code'> & {
-  code: string | null
-  display?: string
+export type PrioritySubject = AcademicSubject
+
+// ApiModels.SubjectProgressCardItem / SubjectRunningChapterItem, exact fields.
+export interface SubjectRunningChapterItem {
+  chapter_id?: string | null
+  title?: string | null
+  completed_classes_count?: number | null
+  total_classes_count?: number | null
+  next_exam_start_time?: string | null
+  is_urgency_active?: boolean | null
+  is_live_exam_completed?: boolean | null
+  progress_percentage?: number | null
+  status?: string | null
+}
+
+export interface SubjectProgressCardItem {
+  subject_id?: string | null
+  subject_name?: string | null
+  subject_icon?: string | null
+  running_chapters?: SubjectRunningChapterItem[] | null
+}
+
+export interface UserPrioritySubjectsPayload {
+  id?: string | null
+  user_id?: string | null
+  academic_program_id?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+  subjects?: PrioritySubject[] | null
+  subject_progress_cards?: SubjectProgressCardItem[] | null
+}
+
+const SUBJECT_PROGRESS_CARDS_SELECTION = `
+            subject_progress_cards {
+              subject_id
+              subject_name
+              subject_icon
+              running_chapters {
+                chapter_id
+                title
+                completed_classes_count
+                total_classes_count
+                next_exam_start_time
+                is_urgency_active
+                is_live_exam_completed
+                progress_percentage
+                status
+              }
+            }`
+
+/**
+ * Home UI helper: subject_progress_cards from UserPrioritySubjects.
+ * Separate query (Android's own UserPrioritySubjects selection does not
+ * include the cards), so a schema without them returns [] instead of
+ * breaking the subject-filter fallback above.
+ */
+export async function fetchSubjectProgressCards(
+  programId: string,
+): Promise<SubjectProgressCardItem[]> {
+  try {
+    const response = await shikhoApi.graphql<{
+      userPrioritySubjects?: UserPrioritySubjectsPayload | null
+    }>(
+      'UserPrioritySubjects',
+      `query UserPrioritySubjects($academic_program_id: String!) {
+        userPrioritySubjects(academic_program_id: $academic_program_id) {
+          id
+          academic_program_id${SUBJECT_PROGRESS_CARDS_SELECTION}
+        }
+      }`,
+      { academic_program_id: programId },
+    )
+    return response.data?.userPrioritySubjects?.subject_progress_cards ?? []
+  } catch {
+    return []
+  }
 }
 
 const keyFor = (programId: string) => `priority_subjects_${programId}`
@@ -42,12 +115,12 @@ async function fetchSubjectsOnce(programId: string, phaseId?: string | null): Pr
     hasPhase
       ? `query GetAcademicSubjects($programId: String!, $phase_id: String) {
           academicProgram(id: $programId, show_subject_progress_bar: true, phase_id: $phase_id) {
-            subjects { code color_code display_bn icon }
+            subjects { code color_code display display_bn icon }
           }
         }`
       : `query GetAcademicSubjects($programId: String!) {
           academicProgram(id: $programId, show_subject_progress_bar: true) {
-            subjects { code color_code display_bn icon }
+            subjects { code color_code display display_bn icon }
           }
         }`,
     hasPhase ? { programId, phase_id: phaseId } : { programId },

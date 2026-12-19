@@ -71,15 +71,8 @@ const SUPABASE_RPC_KEYS: Record<string, string[]> = {
   start_course_free_trial: ['p_student_key', 'p_program_id', 'p_program_title'],
   is_global_kill_switch_active: [],
   get_onesignal_public_app_id: [],
-  sync_student_push_identity: [
-    'p_device_hash',
-    'p_display_device_id',
-    'p_student_phone',
-    'p_student_key',
-    'p_onesignal_player_id',
-    'p_fcm_token',
-    'p_app_version',
-  ],
+  // sync_student_push_identity is deliberately NOT allowlisted: calling it
+  // from web could overwrite the Android device's push identity.
 }
 
 // Exact Android PostgREST table queries.
@@ -165,11 +158,19 @@ function clearCookie(name: string): string {
   return `${name}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`
 }
 
+// Numeric user_id/token values from upstream are coerced via String(value)
+// when present; anything else (null/object/boolean) stays absent.
+function tokenString(value: unknown): string {
+  return typeof value === 'string' || typeof value === 'number'
+    ? String(value)
+    : ''
+}
+
 function sessionCookies(tokens: Record<string, unknown>, phone?: string): string[] {
   const cookies: string[] = []
-  const accessToken = typeof tokens.access_token === 'string' ? tokens.access_token : ''
-  const refreshToken = typeof tokens.refresh_token === 'string' ? tokens.refresh_token : ''
-  const userId = typeof tokens.user_id === 'string' ? tokens.user_id : ''
+  const accessToken = tokenString(tokens.access_token)
+  const refreshToken = tokenString(tokens.refresh_token)
+  const userId = tokenString(tokens.user_id)
 
   if (accessToken) cookies.push(cookie('mb_access_token', accessToken, 60 * 60 * 24 * 30))
   if (refreshToken) cookies.push(cookie('mb_refresh_token', refreshToken, 60 * 60 * 24 * 90))
@@ -236,15 +237,12 @@ async function refreshTokens(
     | { tokens?: Record<string, unknown> }
     | null
   const tokens = payload?.tokens
-  const accessToken = typeof tokens?.access_token === 'string' ? tokens.access_token : ''
+  const accessToken = tokenString(tokens?.access_token)
   if (!tokens || !accessToken) return null
 
   const nextTokens = {
     ...tokens,
-    refresh_token:
-      typeof tokens.refresh_token === 'string' && tokens.refresh_token
-        ? tokens.refresh_token
-        : token,
+    refresh_token: tokenString(tokens.refresh_token) || token,
   }
   return { accessToken, cookies: sessionCookies(nextTokens, cookies.mb_phone) }
 }
@@ -295,7 +293,7 @@ async function handleAuth(
     | Record<string, unknown>
     | null
 
-  if ((route === 'login' || route === 'signup') && upstream.ok && payload?.tokens && typeof (payload.tokens as Record<string, unknown>).access_token === 'string') {
+  if ((route === 'login' || route === 'signup') && upstream.ok && payload?.tokens && tokenString((payload.tokens as Record<string, unknown>).access_token) !== '') {
     const tokens = payload.tokens as Record<string, unknown>
     const phone = typeof body.phone === 'string' ? body.phone : undefined
     const { tokens: _tokens, ...safePayload } = payload
@@ -304,7 +302,7 @@ async function handleAuth(
         {
           ...safePayload,
           authenticated: true,
-          user_id: typeof tokens.user_id === 'string' ? tokens.user_id : null,
+          user_id: tokenString(tokens.user_id) || null,
         },
         upstream.status,
       ),
@@ -402,15 +400,6 @@ function sanitizeAccessText(value: unknown, maxLength: number): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLength)
-}
-
-function sanitizeAccessPhone(value: unknown): string {
-  if (typeof value !== 'string') return ''
-  const digits = value
-    .replace(/[০-৯]/g, (digit) => String('০১২৩৪৫৬৭৮৯'.indexOf(digit)))
-    .replace(/\D/g, '')
-    .slice(0, 15)
-  return digits.length >= 10 ? digits : ''
 }
 
 async function webDeviceHash(deviceId: string): Promise<string> {
@@ -571,12 +560,18 @@ function normalizeAccessResult(
   }
 }
 
-function accessResponse(result: AccessResult & { token?: string }, httpStatus = 200): Response {
+function accessResponse(
+  result: AccessResult & { token?: string },
+  httpStatus = 200,
+  options: { clearToken?: boolean } = {},
+): Response {
   const { token, ...safeResult } = result
   const cookies: string[] = []
   if (result.status === 'approved' && token) {
     cookies.push(cookie(ACCESS_DEVICE_TOKEN_COOKIE, token, 60 * 60 * 24 * 365))
-  } else if (result.status !== 'approved') {
+  } else if (options.clearToken ?? result.status === 'blocked') {
+    // Android clearActivation() runs on blocked/revoked only. A pending,
+    // unverified, or transient-error check does not erase the stored token.
     cookies.push(clearCookie(ACCESS_DEVICE_TOKEN_COOKIE))
   }
   return withCookies(json(safeResult, httpStatus), cookies)
@@ -625,7 +620,7 @@ async function handleAccessCheckOrRequest(
   route: string,
   request: Request,
   env: Env,
-  cookies: Record<string, string>,
+  _cookies: Record<string, string>,
 ): Promise<Response> {
   if (!supabaseBase(env) || !supabaseAnonKey(env)) {
     return json(
@@ -674,17 +669,18 @@ async function handleAccessCheckOrRequest(
         502,
       )
     }
-    return accessResponse(normalizeAccessResult(upstream.data, 'check'))
+    const checked = normalizeAccessResult(upstream.data, 'check')
+    if (checked.status === 'approved' && !checked.token) {
+      checked.token = `VERIFIED-${identity.deviceHash}`
+    }
+    return accessResponse(checked)
   }
 
+  // Android submitStudentVerificationRequest: p_student_note is the optional
+  // student name only (blank stays blank). Phone/class are never appended,
+  // and this route never writes Android settings or push identity.
   const studentName = sanitizeAccessText(body.student_name, 100)
-  const studentPhone =
-    sanitizeAccessPhone(cookies.mb_phone) || sanitizeAccessPhone(body.student_phone)
-  const studentClass = sanitizeAccessText(body.student_class, 60)
-  const studentNote = [studentName, studentPhone, studentClass]
-    .filter(Boolean)
-    .join(' | ')
-    .slice(0, 220)
+  const studentNote = studentName
 
   const upstream = await callSupabaseRpc(env, 'request_student_verification', {
     ...commonPayload,
@@ -704,6 +700,9 @@ async function handleAccessCheckOrRequest(
     )
   }
   const result = normalizeAccessResult(upstream.data, 'request', studentName)
+  if (result.status === 'approved' && !result.token) {
+    result.token = `VERIFIED-${identity.deviceHash}`
+  }
   return accessResponse(result, result.status === 'error' ? 502 : 200)
 }
 
@@ -782,14 +781,18 @@ async function handleAccessHeartbeat(
     )
   }
 
-  return accessResponse({
-    status: blocked ? 'blocked' : 'not_requested',
+  return accessResponse(
+    {
+      status: blocked ? 'blocked' : 'not_requested',
     is_approved: false,
     can_view_profiles: false,
-    // Android Revoked(reason) reads only the reason field.
-    reason,
-    student_name: accessString(data, ['student_note', 'student_name']),
-  })
+      // Android Revoked(reason) reads only the reason field.
+      reason,
+      student_name: accessString(data, ['student_note', 'student_name']),
+    },
+    200,
+    { clearToken: true },
+  )
 }
 
 function extractPublicOrigin(rawUrl: string): string {

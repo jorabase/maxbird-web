@@ -71,6 +71,10 @@ export interface LiveClassDetails {
   slide_url?: string | null
   is_free?: boolean | null
   is_locked?: boolean | null
+  join_link?: string | null
+  provider?: string | null
+  hms_room_id?: string | null
+  blocked_chat?: boolean | null
 }
 
 export interface StudentLessonItem {
@@ -171,8 +175,8 @@ export interface MasterChapterItem {
   id: string
   name?: string | null
   chapter_name?: string | null
-  no?: number | null
-  chapter_no?: number | null
+  no?: string | number | null
+  chapter_no?: string | number | null
   all_topics_free?: boolean | null
   topics?: { meta?: { count?: number | null } | null } | null
 }
@@ -202,6 +206,8 @@ live_class {
   subject_id
   id
   type
+  is_free
+  is_locked
 }
 model_test {
   result_publish_time
@@ -211,9 +217,35 @@ model_test {
 topics {
   id
   name
+  title
+  description
 }
 color_code
-phase_id`
+phase_id
+subject_code
+chapter_name
+program_id
+class_type
+type
+tag
+slide_url
+session_id
+is_free
+is_locked
+video_url
+stream_url
+recording_url
+attachments {
+  id
+  title
+  name
+  url
+  link
+  file_url
+  path
+  file_type
+  is_solution_sheet
+}`
 
 const MINIMAL_FRAGMENT = `
 id
@@ -235,6 +267,46 @@ user_activity_state`
 function validUrl(value?: string | null): string | null {
   const clean = value?.trim()
   return clean && clean !== 'null' ? clean : null
+}
+
+// ApiModels.StudentLessonItem.isFree / isLocked, exact direction.
+// Locked stays locked: no enrolment/lock field is ever rewritten here.
+export function isLessonFree(lesson: StudentLessonItem): boolean {
+  return (
+    lesson.is_free === true ||
+    lesson.access_level?.toLowerCase() === 'free' ||
+    lesson.live_class?.is_free === true
+  )
+}
+
+export function isLessonLocked(lesson: StudentLessonItem): boolean {
+  return (
+    lesson.is_locked === true ||
+    lesson.access_level?.toLowerCase() === 'locked'
+  )
+}
+
+export const lessonIsFree = isLessonFree
+export const lessonIsLocked = isLessonLocked
+
+// ApiModels.LiveClassDetails.candidateStreamUrls exact order:
+// playback -> recording -> stream -> video -> hls -> url (first valid only
+// in Android; web keeps every valid candidate in that order for fallback).
+export function academicLiveClassCandidateUrls(
+  item: AcademicProgramLiveClassItem | null | undefined,
+): string[] {
+  if (!item) return []
+  const direct = [
+    item.playback_url,
+    item.recording_url,
+    item.stream_url,
+    item.video_url,
+    item.hls_url,
+    item.url,
+  ]
+    .map((url) => validUrl(url))
+    .filter((url): url is string => Boolean(url))
+  return [...new Set(direct)]
 }
 
 // LessonAttachmentItem.downloadUrl: url ?: link ?: file_url ?: path
@@ -1090,12 +1162,12 @@ export async function fetchLiveClassDetails(
   if (!liveClassId.trim()) return null
   if (!forceRefresh) {
     const cached = liveClassDetailsCache.get(liveClassId)
-    if (cached?.playback_url?.trim() && cached.playback_url !== 'null') {
+    if (cached && academicLiveClassCandidateUrls(cached).length) {
       return cached
     }
   }
   const remember = (item: AcademicProgramLiveClassItem | null) => {
-    if (item?.playback_url?.trim() && item.playback_url !== 'null') {
+    if (item && academicLiveClassCandidateUrls(item).length) {
       liveClassDetailsCache.set(liveClassId, item)
     }
     return item
@@ -1113,12 +1185,18 @@ export async function fetchLiveClassDetails(
         id
         on_going
         playback_url
+        recording_url
+        stream_url
+        video_url
+        url
+        hls_url
         start_time
         study_materials { file_url id name }
         subject { code color_code display display_bn icon }
-        teacher { bio id marketing_avatar marketing_points name subjects university_degree }
+        teacher { bio id first_name last_name name avatar marketing_avatar image subject designation marketing_points subjects university_degree }
+        instructor { bio id first_name last_name name avatar marketing_avatar image subject designation marketing_points subjects university_degree }
         title
-        topics { id name }
+        topics { id name title description }
       }
     }`,
   )
@@ -1378,8 +1456,9 @@ export async function resolveLesson(
         liveClassData = details
         foundWorkingId = candidateId
       }
-      // Android breaks on non-blank playback_url, even literal "null".
-      if (details.playback_url?.trim()) {
+      // Break on the first candidate with any valid playback URL
+      // (playback/recording/stream/video/hls/url), not playback_url alone.
+      if (academicLiveClassCandidateUrls(details).length) {
         liveClassData = details
         foundWorkingId = candidateId
         break
@@ -1387,15 +1466,7 @@ export async function resolveLesson(
     }
   }
 
-  const playable = (value?: string | null) =>
-    value?.trim() && value !== 'null' ? value : null
-  const pbUrl =
-    playable(liveClassData?.playback_url) ??
-    playable(liveClassData?.recording_url) ??
-    playable(liveClassData?.stream_url) ??
-    playable(liveClassData?.video_url) ??
-    playable(liveClassData?.url) ??
-    playable(liveClassData?.hls_url)
+  const pbUrl = academicLiveClassCandidateUrls(liveClassData)[0] ?? null
 
   // Android only synthesizes an updated lesson when liveClassData exists;
   // otherwise the enriched input stands (player uses its candidate URLs).
@@ -1487,6 +1558,8 @@ export async function resolveLesson(
         liveClassData.teacher ??
         liveClassData.instructor ??
         enriched.live_class?.teacher,
+      instructor:
+        liveClassData.instructor ?? enriched.live_class?.instructor,
       topics: liveClassData.topics?.length
         ? liveClassData.topics
         : enriched.live_class?.topics,

@@ -22,13 +22,13 @@ export interface EnrolledProgram {
   course_feature_list?: string[]
   has_animated_video?: boolean
   is_free?: boolean
-  phase_pricing?: unknown
+  phase_pricing?: number | null
   trial_enabled?: boolean
-  trial_duration?: unknown
+  trial_duration?: number | null
   serial?: number
   subjects?: ProgramSubject[]
   quarter_discount_price?: number
-  full_program_discount_price?: number
+  full_program_discount_price?: string | number | null
   enrollment_details?: {
     expiry_date?: string
     type?: string
@@ -49,16 +49,16 @@ export interface OtherProgram {
   title_bn?: string
   facebook_group_url?: string
   banner_url?: string
-  phase_pricing?: unknown
+  phase_pricing?: number | null
   is_free?: boolean
   has_animated_video?: boolean
-  full_program_discount_price?: number
+  full_program_discount_price?: string | number | null
   pricing?: {
     sale_price_quarterly?: number
     sale_price_full?: number
   }
   trial_enabled?: boolean
-  trial_duration?: unknown
+  trial_duration?: number | null
 }
 
 export interface AcademicProgramData {
@@ -68,25 +68,48 @@ export interface AcademicProgramData {
   }
 }
 
+// ApiModels.OtherProgram.full_program_discount_price is String? while
+// phase_pricing is Double? and trial_duration Int?. Coerce the discount
+// price at use: numbers pass through, numeric strings parse, else null.
+export function fullProgramDiscountPriceValue(
+  value: string | number | null | undefined,
+): number | null {
+  if (typeof value === 'number') return Number.isNaN(value) ? null : value
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value.trim())
+    return Number.isNaN(parsed) ? null : parsed
+  }
+  return null
+}
+
 export interface PhaseItem {
   id: string
-  academic_program_id?: string
-  title?: string
-  status?: string
-  is_current?: boolean
-  has_enrolment?: boolean
-  has_free_trial_enrolment?: boolean
-  course_progress_percentage?: number
-  start_date?: string
-  end_date?: string
-  type?: string
+  academic_program_id?: string | null
+  batch_id?: string | null
+  title?: string | null
+  status?: string | null
+  is_current?: boolean | null
+  has_enrolment?: boolean | null
+  has_free_trial_enrolment?: boolean | null
+  is_backlog?: boolean | null
+  is_last_month?: boolean | null
+  is_purchasable?: boolean | null
+  course_progress_percentage?: number | null
+  start_date?: string | null
+  end_date?: string | null
+  type?: string | null
+  facebook_group_url?: string | null
+  syllabus_attachment_url?: string | null
+  report_exists?: boolean | null
+  report_version?: string | null
 }
 
 export interface AcademicSubject {
-  code: string
-  color_code?: string
-  display_bn?: string
-  icon?: string
+  code: string | null
+  color_code?: string | null
+  display?: string | null
+  display_bn?: string | null
+  icon?: string | null
 }
 
 export interface SubjectProgress {
@@ -98,19 +121,67 @@ export interface SubjectProgress {
 
 export interface AcademicChapter {
   id: string
-  batch_id?: string
-  chapter_id?: string
-  chapter_name?: string
-  name?: string
-  chapter_no?: number
-  no?: number
-  program_id?: string
-  status?: string
-  subject_icon?: string
-  class_counter?: number
-  exam_counter?: number
-  chapters_progress_percentage?: number
-  all_topics_free?: boolean
+  batch_id?: string | null
+  chapter_id?: string | null
+  chapter_name?: string | null
+  name?: string | null
+  chapter_no?: string | number | null
+  no?: string | number | null
+  program_id?: string | null
+  status?: string | null
+  subject_icon?: string | null
+  class_counter?: number | null
+  exam_counter?: number | null
+  chapters_progress_percentage?: number | null
+  all_topics_free?: boolean | null
+  topics?: { meta?: { count?: number | null } | null } | null
+}
+
+// ApiModels.AcademicChapterItem derived values, exact status sets.
+export function academicChapterEffectiveName(
+  chapter: AcademicChapter,
+  language: 'bn' | 'en' = 'bn',
+): string {
+  return chapter.chapter_name ?? chapter.name ?? (language === 'en' ? 'Chapter' : 'অধ্যায়')
+}
+
+export function academicChapterEffectiveNo(
+  chapter: AcademicChapter,
+): string | number | null {
+  return chapter.chapter_no ?? chapter.no ?? null
+}
+
+export function academicChapterTopicCount(
+  chapter: AcademicChapter,
+): number | null {
+  return chapter.topics?.meta?.count ?? null
+}
+
+export function academicChapterDisplayProgress(chapter: AcademicChapter): number {
+  return Math.trunc(chapter.chapters_progress_percentage ?? 0)
+}
+
+const ACADEMIC_CHAPTER_COMPLETED_STATUSES = new Set([
+  'COMPLETED', 'FINISHED', 'DONE', 'ENDED', 'ATTENDED', 'PASSED',
+  'ARCHIVED', 'PAST', 'PUBLISHED', 'COMPLETED_TEACHING',
+])
+const ACADEMIC_CHAPTER_IN_PROGRESS_STATUSES = new Set([
+  'IN_PROGRESS', 'ON_GOING', 'ONGOING', 'ACTIVE', 'RUNNING', 'CURRENT', 'LIVE',
+])
+
+export function academicChapterIsCompleted(chapter: AcademicChapter): boolean {
+  const status = chapter.status?.toUpperCase() ?? ''
+  if (ACADEMIC_CHAPTER_COMPLETED_STATUSES.has(status)) return true
+  if (academicChapterDisplayProgress(chapter) >= 100) return true
+  if (!status.trim() && ((chapter.class_counter ?? 0) > 0 || (chapter.exam_counter ?? 0) > 0)) return true
+  return false
+}
+
+export function academicChapterIsInProgress(chapter: AcademicChapter): boolean {
+  const status = chapter.status?.toUpperCase() ?? ''
+  if (ACADEMIC_CHAPTER_IN_PROGRESS_STATUSES.has(status)) return true
+  const progress = academicChapterDisplayProgress(chapter)
+  return progress >= 1 && progress <= 99
 }
 
 export type CourseAccessState =
@@ -1252,71 +1323,91 @@ export async function fetchEnrolledProgramsForEnrollmentDetails(input: {
   return response.data?.listAcademicProgramByEnrollment?.enrolled_programs ?? []
 }
 
-export async function fetchProgramPhases(programId: string): Promise<PhaseItem[]> {
-  const response = await shikhoApi.graphql<{
-    programPhasesByStudent?: { data?: PhaseItem[] }
-  }>(
-    'ProgramPhasesByStudent',
-    `query ProgramPhasesByStudent($program_id: String!) {
-      programPhasesByStudent(program_id: $program_id) {
-        data {
+const PHASE_ITEM_FIELDS = `
           id
           academic_program_id
+          batch_id
           title
           status
           is_current
           has_enrolment
           has_free_trial_enrolment
+          is_backlog
+          is_last_month
+          is_purchasable
           course_progress_percentage
           start_date
           end_date
           type
-        }
-      }
-    }`,
-    { program_id: programId },
-  )
-  if (response.errors?.length) {
-    throw new Error(response.errors.map((error) => error.message).filter(Boolean).join(', '))
-  }
-  return response.data?.programPhasesByStudent?.data ?? []
-}
+          facebook_group_url
+          syllabus_attachment_url
+          report_exists
+          report_version`
 
-// CourseEnrollmentDetailsScreen's own ProgramPhasesByStudent query (fewer
-// fields than the shared fetchProgramPhases).
-export async function fetchProgramPhasesForEnrollmentDetails(
+// ApiModels.ProgramPhasesData carries both programPhasesByStudent and
+// programPhases. Android queries only the former; web falls back to the
+// latter (separate query, so a schema without it cannot break the primary)
+// only when programPhasesByStudent is null.
+async function fetchProgramPhasesWithFallback(
   programId: string,
 ): Promise<PhaseItem[]> {
   const response = await shikhoApi.graphql<{
-    programPhasesByStudent?: { data?: PhaseItem[] }
+    programPhasesByStudent?: { data?: PhaseItem[] } | null
   }>(
     'ProgramPhasesByStudent',
     `query ProgramPhasesByStudent($program_id: String!) {
       programPhasesByStudent(program_id: $program_id) {
-        data {
-          id
-          academic_program_id
-          title
-          has_enrolment
-          status
-          is_current
-          start_date
-          end_date
+        data { ${PHASE_ITEM_FIELDS}
         }
       }
     }`,
     { program_id: programId },
   )
+  if (response.data?.programPhasesByStudent) {
+    return response.data.programPhasesByStudent.data ?? []
+  }
+  try {
+    const fallback = await shikhoApi.graphql<{
+      programPhases?: { data?: PhaseItem[] } | null
+    }>(
+      'ProgramPhasesByStudent',
+      `query ProgramPhasesByStudent($program_id: String!) {
+        programPhases(program_id: $program_id) {
+          data { ${PHASE_ITEM_FIELDS}
+          }
+        }
+      }`,
+      { program_id: programId },
+    )
+    if (fallback.data?.programPhases) {
+      return fallback.data.programPhases.data ?? []
+    }
+  } catch {
+    /* keep the primary result/error below */
+  }
   if (response.errors?.length) {
     throw new Error(response.errors.map((error) => error.message).filter(Boolean).join(', '))
   }
-  return response.data?.programPhasesByStudent?.data ?? []
+  return []
+}
+
+export async function fetchProgramPhases(programId: string): Promise<PhaseItem[]> {
+  return fetchProgramPhasesWithFallback(programId)
+}
+
+// CourseEnrollmentDetailsScreen's own ProgramPhasesByStudent query; web
+// selects the full PhaseItem fields here too (same fallback as above).
+export async function fetchProgramPhasesForEnrollmentDetails(
+  programId: string,
+): Promise<PhaseItem[]> {
+  return fetchProgramPhasesWithFallback(programId)
 }
 
 export async function fetchAcademicSubjects(programId: string, phaseId?: string | null) {
   const hasPhase = Boolean(phaseId?.trim())
   const response = await shikhoApi.graphql<{
     academicProgram?: {
+      id?: string | null
       subjects?: AcademicSubject[]
       subjects_progress_bar?: SubjectProgress[]
       trial_subject_list?: string[]
@@ -1326,14 +1417,16 @@ export async function fetchAcademicSubjects(programId: string, phaseId?: string 
     hasPhase
       ? `query GetAcademicSubjects($programId: String!, $phase_id: String!) {
           academicProgram(id: $programId, show_subject_progress_bar: true, phase_id: $phase_id) {
-            subjects { code color_code display_bn icon }
+            id
+            subjects { code color_code display display_bn icon }
             subjects_progress_bar { completed_chapters total_chapters code percentage }
             trial_subject_list
           }
         }`
       : `query GetAcademicSubjects($programId: String!) {
           academicProgram(id: $programId, show_subject_progress_bar: true) {
-            subjects { code color_code display_bn icon }
+            id
+            subjects { code color_code display display_bn icon }
             subjects_progress_bar { completed_chapters total_chapters code percentage }
             trial_subject_list
           }
@@ -1351,10 +1444,8 @@ export async function fetchPhaseWiseChapters(
   phaseId: string,
   subjectCode: string,
 ): Promise<AcademicChapter[]> {
-  const response = await shikhoApi.graphql<{
-    listAcademicProgramChapters?: { data?: AcademicChapter[] }
-  }>(
-    'PhaseWiseChapters',
+  const variables = { program_id: programId, phase_id: phaseId, subject_id: subjectCode }
+  const queryForFields = (extraFields: string) =>
     `query PhaseWiseChapters($program_id: String!, $phase_id: String!, $subject_id: String!) {
       listAcademicProgramChapters(program_id: $program_id, phase_id: $phase_id, subject_id: $subject_id, show_chapter_progress_bar: true) {
         data {
@@ -1368,12 +1459,29 @@ export async function fetchPhaseWiseChapters(
           subject_icon
           class_counter
           exam_counter
-          chapters_progress_percentage
+          chapters_progress_percentage${extraFields}
         }
       }
-    }`,
-    { program_id: programId, phase_id: phaseId, subject_id: subjectCode },
+    }`
+  // name/no/all_topics_free/topics{meta{count}} are selected by Android's
+  // GetChapters on the chapter type; if this payload type rejects them,
+  // retry with Android's exact PhaseWiseChapters selection.
+  let response = await shikhoApi.graphql<{
+    listAcademicProgramChapters?: { data?: AcademicChapter[] }
+  }>(
+    'PhaseWiseChapters',
+    queryForFields(`
+          name
+          no
+          all_topics_free
+          topics { meta { count } }`),
+    variables,
   )
+  if (response.errors?.length || !response.data?.listAcademicProgramChapters) {
+    response = await shikhoApi.graphql<{
+      listAcademicProgramChapters?: { data?: AcademicChapter[] }
+    }>('PhaseWiseChapters', queryForFields(''), variables)
+  }
   if (response.errors?.length) {
     throw new Error(response.errors.map((error) => error.message).filter(Boolean).join(', '))
   }

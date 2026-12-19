@@ -1,6 +1,9 @@
 // Round 2: ResponsiveDigitInputField.kt + SessionExpiredDialog.kt ports.
+// Round 3A: SetPinScreen.kt / ResetSuccessScreen.kt support (emerald digit
+// accent, labelled fields, success badge). QrSessionUtils.kt raw-token QR
+// import/export is intentionally NOT ported.
 import { useEffect, useRef } from 'react'
-import { LockKeyhole, LogOut } from 'lucide-react'
+import { Check, LockKeyhole, LogOut } from 'lucide-react'
 import { normalizeDigits } from '../lib/api'
 import { tr, type AppLanguage } from '../lib/preferences'
 
@@ -15,6 +18,8 @@ export function DigitBoxes({
   describedBy,
   invalid,
   shakeKey = 0,
+  id,
+  accent,
   onChange,
   onComplete,
   onEnter,
@@ -29,6 +34,8 @@ export function DigitBoxes({
   describedBy?: string
   invalid?: boolean
   shakeKey?: number
+  id?: string
+  accent?: 'emerald'
   onChange: (next: string) => void
   onComplete?: (next: string) => void
   onEnter?: () => void
@@ -42,7 +49,10 @@ export function DigitBoxes({
   }, [autoFocus])
 
   return (
-    <div className={`digit-boxes ${shakeKey ? 'auth-shake' : ''}`} key={shakeKey || undefined}>
+    <div
+      className={`digit-boxes ${accent === 'emerald' ? 'digit-boxes-emerald' : ''} ${shakeKey ? 'auth-shake' : ''}`}
+      key={shakeKey || undefined}
+    >
       {Array.from({ length }, (_, index) => {
         const char = value[index]
         const isNext = index === value.length
@@ -71,6 +81,7 @@ export function DigitBoxes({
         autoComplete={autoComplete}
         className="digit-hidden-input"
         enterKeyHint="done"
+        id={id}
         inputMode="numeric"
         maxLength={length}
         name={name}
@@ -136,6 +147,21 @@ export function SessionExpiredDialog({
           {tr(language, 'Log In Again', 'পুনরায় লগইন')}
         </button>
       </div>
+    </div>
+  )
+}
+
+// ResetSuccessScreen.kt: 84dp emerald-15% halo + 60dp solid #10B981 circle
+// + 36dp white check. Pulse rings / pop-in are web-only polish; the global
+// prefers-reduced-motion rule in index.css stills them.
+export function AuthSuccessBadge({ label }: { label: string }) {
+  return (
+    <div aria-label={label} className="auth-success-badge" role="img">
+      <span aria-hidden="true" className="auth-success-ring auth-success-ring-a" />
+      <span aria-hidden="true" className="auth-success-ring auth-success-ring-b" />
+      <span aria-hidden="true" className="auth-success-core">
+        <Check size={36} strokeWidth={3} />
+      </span>
     </div>
   )
 }

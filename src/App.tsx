@@ -6,6 +6,7 @@ import {
   BookOpen,
   Check,
   Info,
+  KeyRound,
   Lock,
   MailCheck,
   Pencil,
@@ -38,7 +39,7 @@ const ReportPage = lazy(() => import('./pages/ReportPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 import HomePage from './pages/HomePage'
 import DeviceAccessGate from './components/DeviceAccessGate'
-import { DigitBoxes, SessionExpiredDialog, toBengaliDigits } from './components/AuthFoundation'
+import { AuthSuccessBadge, DigitBoxes, SessionExpiredDialog, toBengaliDigits } from './components/AuthFoundation'
 import AppUpdateBanner from './components/AppUpdateBanner'
 import {
   GridLoadingSkeleton,
@@ -372,11 +373,27 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
         }).catch(() => undefined)
       }
 
-      const response = await shikhoApi.graphql<{ setUserPin?: { message?: string } }>(
-        'SetPin',
-        SET_PIN_MUTATION,
-        { pin: cleanPin },
-      )
+      let response
+      try {
+        response = await shikhoApi.graphql<{ setUserPin?: { message?: string } }>(
+          'SetPin',
+          SET_PIN_MUTATION,
+          { pin: cleanPin },
+        )
+      } catch (error) {
+        // Android AuthViewModel.setPin() HttpException branch.
+        if (error instanceof ApiError) {
+          throw new Error(
+            serverErrorParts(error).message ||
+              tr(language, `Could not set PIN (HTTP ${error.status})`, `পিন সেট করা যায়নি (HTTP ${error.status})`),
+          )
+        }
+        throw new Error(
+          error instanceof Error && error.message
+            ? error.message
+            : tr(language, 'Could not set PIN', 'পিন সেট করা যায়নি'),
+        )
+      }
       const responseMessage = response.data?.setUserPin?.message
       const nextSession = await shikhoApi.session()
       if (
@@ -392,7 +409,17 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
       // ResetSuccess then routes to PIN login, not straight home.
       await shikhoApi.logout().catch(() => undefined)
     },
-    onSuccess: () => setStep('reset-success'),
+    onSuccess: () => {
+      // Session already logged out/cleared above (Android clearSession,
+      // justSignedUp preserved server/device-side); drop the PIN/OTP from
+      // memory too, then ResetSuccess -> PIN login. No straight-to-home.
+      setPin('')
+      setConfirmPin('')
+      setOtp('')
+      setLastVerifiedOtp('')
+      setMessage('')
+      setStep('reset-success')
+    },
     onError: (error) => { setMessage(errorMessage(error, language)); setShakeKey((k) => k + 1) },
   })
 
@@ -439,8 +466,8 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
         : step === 'otp'
           ? tr(language, `An OTP has been sent to ${phone}`, `আপনার ${phone} নম্বরে OTP পাঠানো হয়েছে`)
           : step === 'set-pin'
-            ? tr(language, 'Enter your 6-digit account PIN', 'আপনার ৬ ডিজিটের পিন দিন')
-            : ''
+            ? tr(language, 'Create a 6-digit PIN to secure your account', 'অ্যাকাউন্টের নিরাপত্তায় ৬ ডিজিটের নতুন পিন দিন')
+            : tr(language, 'Your account is ready. Log in with your PIN to continue.', 'আপনার অ্যাকাউন্ট প্রস্তুত। পিন দিয়ে লগইন করে এগিয়ে যান।')
 
   return (
     <main className="relative min-h-screen overflow-hidden px-4 py-6 sm:px-8">
@@ -490,7 +517,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
           </div>
 
           <div className="surface auth-enter-up relative rounded-[30px] p-6 shadow-2xl shadow-sky-950/10 sm:p-8">
-            {(step === 'pin' || step === 'otp') && (
+            {(step === 'pin' || step === 'otp' || step === 'set-pin') && (
               <button
                 aria-label={tr(language, 'Back', 'পেছনে')}
                 className="ghost-btn absolute left-4 top-4 grid h-10 w-10 place-items-center !rounded-full !p-0"
@@ -511,11 +538,34 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                   <Lock size={32} />
                 </div>
               )}
-              <h2 className="type-headline-md">{stepTitle}</h2>
+              {step === 'set-pin' && (
+                <div
+                  aria-hidden="true"
+                  className="mx-auto mb-4 grid h-[72px] w-[72px] place-items-center rounded-full border border-[#34D399]/40 bg-[#10B981]/15 text-[#059669] dark:text-[#34D399]"
+                >
+                  <KeyRound size={32} />
+                </div>
+              )}
+              {step === 'reset-success' && (
+                <div className="mb-5">
+                  <AuthSuccessBadge label={tr(language, 'Success', 'সফল')} />
+                </div>
+              )}
+              <h2
+                className={
+                  step === 'reset-success'
+                    ? 'text-[26px] font-extrabold leading-8'
+                    : step === 'set-pin'
+                      ? 'text-2xl font-bold leading-8'
+                      : 'type-headline-md'
+                }
+              >
+                {stepTitle}
+              </h2>
               {stepSubtitle && <p className="muted type-body-md mt-2">{stepSubtitle}</p>}
             </div>
 
-            {message && (
+            {message && step !== 'set-pin' && (
               <div
                 className="mt-5 rounded-xl border px-4 py-3 text-sm font-semibold"
                 id="auth-error"
@@ -689,26 +739,47 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
               )}
 
               {step === 'set-pin' && (
-                <>
+                <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface-2)] p-5 shadow-sm">
+                  <div className="mb-2 flex items-center justify-between">
+                    <label className="text-[13px] font-bold" htmlFor="new-pin">
+                      {tr(language, 'New PIN', 'নতুন পিন')}
+                    </label>
+                    <span aria-hidden="true" className="muted text-[11px] font-semibold">
+                      {language === 'bn' ? `${toBengaliDigits(pin.length)}/৬` : `${pin.length}/6`}
+                    </span>
+                  </div>
                   <DigitBoxes
+                    accent="emerald"
                     autoComplete="new-password"
                     describedBy={message ? 'auth-error' : undefined}
+                    id="new-pin"
                     invalid={Boolean(message)}
-                    label={tr(language, 'Set New PIN', 'নতুন পিন সেট করুন')}
+                    label={tr(language, 'New PIN', 'নতুন পিন')}
                     length={6}
                     name="new-password"
                     onChange={(next) => {
                       setPin(next)
                       setMessage('')
                     }}
+                    onComplete={() => document.getElementById('confirm-pin')?.focus()}
+                    onEnter={() => document.getElementById('confirm-pin')?.focus()}
                     password
-                    shakeKey={shakeKey}
                     value={pin}
                   />
+                  <div className="mb-2 mt-5 flex items-center justify-between">
+                    <label className="text-[13px] font-bold" htmlFor="confirm-pin">
+                      {tr(language, 'Confirm PIN', 'পিন নিশ্চিত করুন')}
+                    </label>
+                    <span aria-hidden="true" className="muted text-[11px] font-semibold">
+                      {language === 'bn' ? `${toBengaliDigits(confirmPin.length)}/৬` : `${confirmPin.length}/6`}
+                    </span>
+                  </div>
                   <DigitBoxes
+                    accent="emerald"
                     autoComplete="new-password"
                     autoFocus={false}
                     describedBy={message ? 'auth-error' : undefined}
+                    id="confirm-pin"
                     invalid={Boolean(message)}
                     label={tr(language, 'Confirm PIN', 'পিন নিশ্চিত করুন')}
                     length={6}
@@ -717,21 +788,37 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
                       setConfirmPin(next)
                       setMessage('')
                     }}
-                    onComplete={() => !busy && pin.length === 6 && setPinMutation.mutate()}
-                    onEnter={() => !busy && setPinMutation.mutate()}
+                    onEnter={() =>
+                      !busy && pin.length === 6 && confirmPin.length === 6 && setPinMutation.mutate()
+                    }
                     password
+                    shakeKey={shakeKey}
                     value={confirmPin}
                   />
+                  {message && (
+                    <p
+                      className="mt-3 text-center text-[13px] font-semibold"
+                      id="auth-error"
+                      role="alert"
+                      style={{ color: 'var(--error)' }}
+                    >
+                      {message}
+                    </p>
+                  )}
                   <button
-                    className="primary-btn flex items-center justify-center gap-2"
+                    aria-busy={setPinMutation.isPending || undefined}
+                    className="auth-save-pin-btn mt-6"
                     disabled={busy || pin.length !== 6 || confirmPin.length !== 6}
                     onClick={() => setPinMutation.mutate()}
                     type="button"
                   >
-                    {busy && <span className="auth-spinner" />}
-                    {tr(language, 'Save PIN', 'পিন সেভ করুন')}
+                    {setPinMutation.isPending ? (
+                      <span className="auth-spinner" />
+                    ) : (
+                      tr(language, 'Save PIN', 'পিন সেভ করুন')
+                    )}
                   </button>
-                </>
+                </div>
               )}
 
               {step === 'otp' && (
@@ -808,29 +895,20 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
               )}
 
               {step === 'reset-success' && (
-                <>
-                  <p className="muted text-center font-semibold">
-                    {tr(language, 'Your account is ready. Log in with your PIN to continue.', 'আপনার অ্যাকাউন্ট প্রস্তুত। পিন দিয়ে লগইন করে এগিয়ে যান।')}
-                  </p>
-                  <button
-                    className="primary-btn"
-                    onClick={() => {
-                      setPin('')
-                      setConfirmPin('')
-                      setOtp('')
-                      setMessage('')
-                      setStep('pin')
-                    }}
-                    type="button"
-                  >
-                    {tr(language, 'Log In', 'লগইন করুন')}
-                  </button>
-                </>
-              )}
-
-              {step === 'set-pin' && (
-                <button className="muted w-full text-sm font-semibold" onClick={backToPhone} type="button">
-                  {tr(language, 'Use another number', 'অন্য নম্বর ব্যবহার করুন')}
+                <button
+                  autoFocus
+                  className="primary-btn flex h-[52px] items-center justify-center gap-2 text-base"
+                  onClick={() => {
+                    setPin('')
+                    setConfirmPin('')
+                    setOtp('')
+                    setMessage('')
+                    setStep('pin')
+                  }}
+                  type="button"
+                >
+                  {tr(language, 'Log In', 'লগইন করুন')}
+                  <ArrowRight aria-hidden="true" size={19} />
                 </button>
               )}
             </div>

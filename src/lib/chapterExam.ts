@@ -30,6 +30,7 @@ export interface LiveExamQuestionItem {
 }
 
 export interface LiveExamSessionDetails {
+  id?: string | null
   start_time?: string | null
   end_time?: string | null
   title?: string | null
@@ -150,6 +151,7 @@ async function queryLiveExamInfo(candidateId: string): Promise<LiveExamSessionDe
       'GetLiveExamInfo',
       `query GetLiveExamInfo($session_id: String!) {
         liveExamSession(id: $session_id) {
+          id
           start_time
           end_time
           title
@@ -662,7 +664,7 @@ async function fetchSolutions(sessionId: string): Promise<ExamAnswerSolutionItem
       `query GetLiveExamSolutions($exam_session_id: String!) {
         acpLiveExamResultHistory(exam_session_id: $exam_session_id) {
           answers {
-            question { id title solution markdown_version correct_option }
+            question { id title solution markdown_version correct_option mcq_options { description no } }
             given_ans
           }
         }

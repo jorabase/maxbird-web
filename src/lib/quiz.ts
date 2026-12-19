@@ -40,6 +40,7 @@ export interface PracticeQuizQuestionItem {
   title?: string | null
   description?: string | null
   solution?: string | null
+  solution_img?: string | null
   difficulty_level?: string | null
   allocated_marks?: string | null
   allocated_time?: string | null
@@ -59,6 +60,7 @@ export interface PracticeQuizQuestionItem {
     display_bn?: string | null
   } | null
   topics?: Array<{ id?: string | null; name?: string | null }> | null
+  updated_at?: string | null
 }
 
 export interface PracticeQuizQuestionAnswerItem {
@@ -264,12 +266,18 @@ export async function fetchSubjectChaptersWithQuestionCounts(input: {
         })
 
       if (matched) {
-        const chapters = (matched.chapters ?? []).filter(
-          (chapter) =>
-            Boolean(chapter.id?.trim()) &&
-            chapter.should_render === true &&
-            (chapter.total_active_questions ?? 0) >= 0,
-        )
+        const chapters = (matched.chapters ?? [])
+          .map((chapter) =>
+            'should_render' in chapter
+              ? chapter
+              : { ...chapter, should_render: true },
+          )
+          .filter(
+            (chapter) =>
+              Boolean(chapter.id?.trim()) &&
+              chapter.should_render === true &&
+              (chapter.total_active_questions ?? 0) >= 0,
+          )
         if (chapters.length > 0 || (matched.total_active_questions ?? 0) > 0) {
           return { subject: matched, chapters }
         }
@@ -297,11 +305,30 @@ export async function checkPracticeQuizAccess(): Promise<CustomPracticeLimits | 
         }
       }`,
     )
-    return response.data?.getPracticeQuizAccess?.custom_practice_limits ?? null
+    const limits = response.data?.getPracticeQuizAccess?.custom_practice_limits
+    if (!limits) return null
+    // ApiModels.CustomPracticeLimits defaults.
+    return {
+      has_limit: limits.has_limit ?? true,
+      limit_per_day: limits.limit_per_day ?? 3,
+      used_today: limits.used_today ?? 0,
+    }
   } catch {
     return null
   }
 }
+
+// Fields Android selects on the same session/question/answer types in
+// getMcqSessionFeedback (solution_img also in ModelTest feedback). Start/get
+// try the enriched selection first and fall back to Android's exact
+// start/get selection if the schema rejects it, so session start/resume
+// can never break on the extra fields.
+const ENRICHED_QUESTION_FIELDS = `
+            solution solution_img correct_option given_ans is_active updated_at
+            chapter { id name no }
+            subject { code display display_bn }
+            topics { id name }`
+const ENRICHED_ANSWER_FIELDS = 'correct_ans is_correct is_saved'
 
 export async function startPracticeQuizSession(input: {
   subjectIds?: string[] | null
@@ -315,13 +342,7 @@ export async function startPracticeQuizSession(input: {
   }
   if (input.subjectIds?.length) variables.subject_ids = input.subjectIds
 
-  const response = await shikhoApi.graphql<{
-    startPracticeQuizMcqSession?: {
-      message?: string | null
-      session?: PracticeQuizSessionItem | null
-    }
-  }>(
-    'StartPracticeQuizMcqSession',
+  const queryFor = (enriched: boolean) =>
     `mutation StartPracticeQuizMcqSession(
       $subject_ids: [String], $chapter_ids: [String], $topic_ids: [String],
       $live_class_id: String, $mcq_quiz_type: McqQuizTypeEnum,
@@ -345,18 +366,35 @@ export async function startPracticeQuizSession(input: {
           quiz_type
           set_id
           user_id
-          exam_id
-          question_answer { id given_ans is_submitted start_time submit_time }
+          exam_id${enriched ? '\n          init_time\n          title' : ''}
+          question_answer { id given_ans is_submitted start_time submit_time${enriched ? ` ${ENRICHED_ANSWER_FIELDS}` : ''} }
           questions {
             id question_no title description difficulty_level allocated_marks
             allocated_time has_math_equation markdown_version question_type source u_code
-            mcq_options { no description }
+            mcq_options { no description }${enriched ? ENRICHED_QUESTION_FIELDS : ''}
           }
         }
       }
-    }`,
+    }`
+
+  type StartResponse = {
+    startPracticeQuizMcqSession?: {
+      message?: string | null
+      session?: PracticeQuizSessionItem | null
+    }
+  }
+  let response = await shikhoApi.graphql<StartResponse>(
+    'StartPracticeQuizMcqSession',
+    queryFor(true),
     variables,
   )
+  if (!response.data?.startPracticeQuizMcqSession?.session && response.errors?.length) {
+    response = await shikhoApi.graphql<StartResponse>(
+      'StartPracticeQuizMcqSession',
+      queryFor(false),
+      variables,
+    )
+  }
   const session = response.data?.startPracticeQuizMcqSession?.session
   if (!session) {
     throw new Error(
@@ -483,7 +521,7 @@ export async function fetchMcqSessionFeedback(
             class correct_option created_at description difficulty_level given_ans
             has_math_equation id is_active markdown_version
             mcq_options { description no }
-            question_no question_type solution source
+            question_no question_type solution solution_img source
             subject { code display display_bn }
             subscription_type title
             topics { id name }
@@ -547,30 +585,44 @@ export async function fetchMcqSessionFeedback(
 export async function getMcqSession(
   sessionId: string,
 ): Promise<PracticeQuizSessionItem | null> {
-  const response = await shikhoApi.graphql<{
-    getMcqSession?: {
-      message?: string | null
-      session?: PracticeQuizSessionItem | null
-    } | null
-  }>(
-    'GetMcqSession',
+  const queryFor = (enriched: boolean) =>
     `query GetMcqSession($session_id: String!) {
       getMcqSession(session_id: $session_id) {
         message
         session {
-          exam_id expiry_time id is_final_submitted last_submitted_index
-          question_answer { given_ans id is_submitted submit_time }
+          exam_id expiry_time id is_final_submitted last_submitted_index${
+            enriched
+              ? '\n          init_time start_time is_started is_timeout last_submission_time set_id user_id'
+              : ''
+          }
+          question_answer { given_ans id is_submitted submit_time${enriched ? ` ${ENRICHED_ANSWER_FIELDS}` : ''} }
           questions {
             id question_no title description difficulty_level allocated_marks
             allocated_time has_math_equation markdown_version question_type source u_code
-            mcq_options { description no }
+            mcq_options { description no }${enriched ? ENRICHED_QUESTION_FIELDS : ''}
           }
           title quiz_type
         }
       }
-    }`,
+    }`
+  type GetResponse = {
+    getMcqSession?: {
+      message?: string | null
+      session?: PracticeQuizSessionItem | null
+    } | null
+  }
+  let response = await shikhoApi.graphql<GetResponse>(
+    'GetMcqSession',
+    queryFor(true),
     { session_id: sessionId },
   )
+  if (!response.data?.getMcqSession?.session && response.errors?.length) {
+    response = await shikhoApi.graphql<GetResponse>(
+      'GetMcqSession',
+      queryFor(false),
+      { session_id: sessionId },
+    )
+  }
   return response.data?.getMcqSession?.session ?? null
 }
 

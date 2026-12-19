@@ -547,7 +547,7 @@ export default function CoursesPage({
 
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {subjects.map((subject) => {
-            const progress = progressByCode.get(subject.code)
+            const progress = progressByCode.get(subject.code ?? '')
             const percentage = Math.max(0, Math.min(100, progress?.percentage ?? 0))
             return (
               <button

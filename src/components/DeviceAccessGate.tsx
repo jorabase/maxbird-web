@@ -7,13 +7,22 @@ import {
 } from 'react'
 import {
   Clock as AccessTimeIcon,
+  ArrowRight,
   BadgeCheck,
+  Check,
+  Copy,
+  ExternalLink,
+  Globe,
   GraduationCap,
   Headset,
   LoaderCircle,
   Lock,
+  LogIn,
+  Mail,
   Moon,
+  Phone,
   RefreshCw,
+  Send,
   ShieldCheck,
   Sun,
   BadgeAlert as TriangleAlert,
@@ -30,12 +39,14 @@ import {
 import { tr, usePreferences } from '../lib/preferences'
 
 interface SupportLink {
-  id?: string
-  title?: string
-  subtitle?: string | null
-  icon_type?: string | null
-  url?: string
-  is_active?: boolean
+  id: string
+  title: string
+  subtitle: string | null
+  icon_type: string
+  url: string
+  color_hex: string | null
+  is_active: boolean
+  priority: number
 }
 
 const SAVED_STUDENT_NAME_KEY = 'maxbird_saved_student_name'
@@ -46,48 +57,47 @@ const SUPPORT_LINKS_CACHE_KEY = 'activation_support_links_cache'
 function fallbackSupportLinks(language: 'en' | 'bn'): SupportLink[] {
   return [
     {
-      id: 'fallback-telegram',
+      id: 'default_telegram',
       title: tr(language, 'Telegram Support', 'Telegram সাপোর্ট'),
       subtitle: tr(language, 'Message @fahim017740', '@fahim017740 এ মেসেজ দিন'),
+      icon_type: 'telegram',
       url: 'https://t.me/fahim017740',
+      color_hex: '#229ED9',
       is_active: true,
+      priority: 10,
     },
     {
-      id: 'fallback-whatsapp',
+      id: 'default_whatsapp',
       title: tr(language, 'WhatsApp Helpline', 'WhatsApp হেল্পলাইন'),
       subtitle: tr(
         language,
         'Contact us directly on WhatsApp',
         'সরাসরি WhatsApp এ যোগাযোগ করুন',
       ),
+      icon_type: 'whatsapp',
       url: 'https://wa.me/8801774092040',
+      color_hex: '#25D366',
       is_active: true,
+      priority: 9,
     },
   ]
 }
 
-function cachedSupportLinks(language: 'en' | 'bn'): SupportLink[] {
-  try {
-    const parsed = JSON.parse(
-      localStorage.getItem(SUPPORT_LINKS_CACHE_KEY) ?? '[]',
-    ) as SupportLink[]
-    const valid = (Array.isArray(parsed) ? parsed : []).filter(
-      (link) => link.is_active !== false && link.title && safeSupportUrl(link.url),
-    )
-    return valid.length > 0 ? valid : fallbackSupportLinks(language)
-  } catch {
-    return fallbackSupportLinks(language)
-  }
+function cleanSupportString(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const cleaned = value.trim()
+  return cleaned && cleaned.toLowerCase() !== 'null' ? cleaned : ''
 }
 
 function safeSupportUrl(value?: string): string {
   if (!value?.trim()) return ''
-  // Android ActivationSupportRepository.openUrl prefixes bare domains.
+  // Android handleOpenLink prefixes bare domains with https://.
   const candidate = /^(https?:\/\/|tel:|mailto:)/i.test(value.trim())
     ? value.trim()
     : `https://${value.trim()}`
   try {
     const url = new URL(candidate)
+    // Web hardening Android does not need: never render script/data URLs.
     return ['https:', 'http:', 'tel:', 'mailto:'].includes(url.protocol)
       ? url.toString()
       : ''
@@ -96,15 +106,101 @@ function safeSupportUrl(value?: string): string {
   }
 }
 
+// ActivationSupportRepository.parseJsonArray: cleanStr fields, skip rows with
+// blank title/url, icon_type lowercased (default "other"), is_active default
+// true, priority default 0. Server query orders priority desc, created_at desc.
+function normalizeSupportLinks(raw: unknown): SupportLink[] {
+  if (!Array.isArray(raw)) return []
+  const links: SupportLink[] = []
+  raw.forEach((item, index) => {
+    if (!item || typeof item !== 'object') return
+    const row = item as Record<string, unknown>
+    const title = cleanSupportString(row.title)
+    const url = cleanSupportString(row.url)
+    if (!title || !url || !safeSupportUrl(url)) return
+    links.push({
+      id: cleanSupportString(row.id) || `link_${index}`,
+      title,
+      subtitle: cleanSupportString(row.subtitle) || null,
+      icon_type: (cleanSupportString(row.icon_type) || 'other').toLowerCase(),
+      url,
+      color_hex: cleanSupportString(row.color_hex) || null,
+      is_active:
+        typeof row.is_active === 'boolean'
+          ? row.is_active
+          : typeof row.is_active === 'string'
+            ? row.is_active.toLowerCase() !== 'false'
+            : true,
+      priority:
+        typeof row.priority === 'number' && Number.isFinite(row.priority)
+          ? Math.trunc(row.priority)
+          : 0,
+    })
+  })
+  return links.filter((link) => link.is_active)
+}
+
+function cachedSupportLinks(language: 'en' | 'bn'): SupportLink[] {
+  try {
+    const raw = localStorage.getItem(SUPPORT_LINKS_CACHE_KEY)
+    // Android getCachedLinks: fallback only when no cache exists; a cache
+    // that parses to an empty list stays empty (no dummy links invented).
+    if (!raw?.trim()) return fallbackSupportLinks(language)
+    return normalizeSupportLinks(JSON.parse(raw) as unknown)
+  } catch {
+    return fallbackSupportLinks(language)
+  }
+}
+
+// DeviceActivationScreen getForestBrandColorForType / getForestBrandIconForType
+function supportBrandColor(link: SupportLink): string {
+  const hex = link.color_hex?.trim()
+  if (hex && /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(hex)) {
+    return hex.length === 9 ? `#${hex.slice(3)}` : hex
+  }
+  switch (link.icon_type.trim().toLowerCase()) {
+    case 'telegram':
+      return '#38BDF8'
+    case 'whatsapp':
+      return '#4ADE80'
+    case 'facebook':
+      return '#60A5FA'
+    case 'phone':
+    case 'call':
+      return '#FBBF24'
+    default:
+      return '#34D399'
+  }
+}
+
+function SupportLinkIcon({ iconType }: { iconType: string }) {
+  switch (iconType.trim().toLowerCase()) {
+    case 'telegram':
+      return <Send size={20} />
+    case 'phone':
+    case 'call':
+      return <Phone size={20} />
+    case 'website':
+    case 'web':
+      return <Globe size={20} />
+    case 'email':
+      return <Mail size={20} />
+    default:
+      return <ExternalLink size={20} />
+  }
+}
+
 export default function DeviceAccessGate({
   children,
 }: {
   children: (canViewProfiles: boolean) => ReactNode
 }) {
-  const { language, theme, toggleTheme } = usePreferences()
+  const { language, setLanguage, theme, toggleTheme } = usePreferences()
   const [status, setStatus] = useState<DeviceAccessStatus>(() =>
-    localStorage.getItem(PENDING_LOCAL_KEY) === 'true' ? 'pending' : 'loading',
+    localStorage.getItem(PENDING_LOCAL_KEY) === 'true' ? 'pending' : 'not_requested',
   )
+  const [initialChecking, setInitialChecking] = useState(true)
+  const [copiedDeviceId, setCopiedDeviceId] = useState(false)
   const [canViewProfiles, setCanViewProfiles] = useState(false)
   const [entered, setEntered] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -119,37 +215,95 @@ export default function DeviceAccessGate({
   )
   const busyRef = useRef(false)
   const statusRef = useRef<DeviceAccessStatus>(
-    localStorage.getItem(PENDING_LOCAL_KEY) === 'true' ? 'pending' : 'loading',
+    localStorage.getItem(PENDING_LOCAL_KEY) === 'true' ? 'pending' : 'not_requested',
   )
   const enteredRef = useRef(false)
 
+  const localizeReason = useCallback(
+    (value: string): string => {
+      // Server defaults are English; Android localizes these exact strings.
+      // Custom admin ban reasons pass through unchanged.
+      const known: Record<string, string> = {
+        'Access on this device has been suspended.': tr(
+          language,
+          'Access on this device has been suspended.',
+          'এই ডিভাইসে প্রবেশাধিকার স্থগিত করা হয়েছে।',
+        ),
+        'Please check your internet connection and try again.': tr(
+          language,
+          'Please check your internet connection and try again.',
+          'ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
+        ),
+        'Server configuration not found.': tr(
+          language,
+          'Server configuration not found.',
+          'সার্ভার কনফিগারেশন পাওয়া যায়নি।',
+        ),
+        'Server connection is not configured.': tr(
+          language,
+          'Server connection is not configured.',
+          'সার্ভার সংযোগ কনফিগার করা হয়নি।',
+        ),
+        'Could not submit request. Please try again.': tr(
+          language,
+          'Could not submit request. Please try again.',
+          'আবেদন পাঠানো যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।',
+        ),
+        'Connection issue. Please try again.': tr(
+          language,
+          'Connection issue. Please try again.',
+          'সংযোগ সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।',
+        ),
+      }
+      return known[value] ?? value
+    },
+    [language],
+  )
+
   const applyResult = useCallback(
-    (rawResult: DeviceAccessResult, options: { manual?: boolean; initial?: boolean } = {}) => {
-      // DeviceActivationRepository key_pending_requested_local: a failed or
-      // unrecognized check stays Pending when a request was already sent.
-      const result: DeviceAccessResult =
-        rawResult.status === 'error' && localStorage.getItem(PENDING_LOCAL_KEY) === 'true'
-          ? { ...rawResult, status: 'pending', reason: '' }
-          : rawResult
+    (
+      rawResult: DeviceAccessResult,
+      options: {
+        manual?: boolean
+        initial?: boolean
+        source?: 'check' | 'request' | 'heartbeat'
+      } = {},
+    ) => {
+      // Android checkStudentVerificationStatus precedence: blocked >
+      // approved > pending > unverified; a failed/unrecognized CHECK falls
+      // back to Pending (local request sent) or NotRequested, never Error --
+      // except missing server configuration, which is Error. Request and
+      // heartbeat errors keep their own Error handling.
+      const configError =
+        rawResult.reason === 'Server connection is not configured.' ||
+        rawResult.reason === 'Server configuration not found.'
+      let result = rawResult
+      if (rawResult.status === 'error' && options.source === 'check' && !configError) {
+        result =
+          localStorage.getItem(PENDING_LOCAL_KEY) === 'true'
+            ? { ...rawResult, status: 'pending', reason: '' }
+            : { ...rawResult, status: 'not_requested', reason: '' }
+      }
       if (result.status === 'pending') localStorage.setItem(PENDING_LOCAL_KEY, 'true')
       else if (result.status !== 'error') localStorage.removeItem(PENDING_LOCAL_KEY)
       statusRef.current = result.status
       setStatus(result.status)
-      setReason(result.reason)
-      if (result.student_name) {
-        // Pending student_note can contain phone/class after the name; only
-        // prefill the first segment, matching Android's saved-name behaviour.
-        const nameOnly = result.student_name.split('|')[0].trim()
-        if (nameOnly) setStudentName(nameOnly)
-      }
+      setReason(localizeReason(result.reason))
+      // Android prefills the name input only from the locally saved name;
+      // the server student_note never overwrites what the student typed.
       if (result.status === 'approved' && result.is_approved) {
+        // can_view_profiles is server-only, default false; a missing value
+        // (null) keeps the previous server answer instead of granting it.
         if (typeof result.can_view_profiles === 'boolean') {
           setCanViewProfiles(result.can_view_profiles)
         }
         if (options.initial) {
+          // Returning approved browser device: Android locally-activated
+          // devices skip the gate entirely, so enter without an extra tap.
           enteredRef.current = true
           setEntered(true)
         } else if (options.manual) {
+          // Manual check banner (DeviceActivationScreen performStatusCheck).
           setBanner(
             tr(
               language,
@@ -158,6 +312,8 @@ export default function DeviceAccessGate({
             ),
           )
         }
+        // Approved via explicit request: Android shows no banner, only the
+        // Verified card with the Enter button.
       } else {
         setCanViewProfiles(false)
         enteredRef.current = false
@@ -170,9 +326,9 @@ export default function DeviceAccessGate({
               'আপনার ভেরিফিকেশন এখনো প্রক্রিয়াধীন রয়েছে। অনুগ্রহ করে অপেক্ষা করুন।',
             ),
           )
-        } else if (result.status === 'error') {
+        } else if (options.manual && result.status === 'error') {
           setBanner(
-            result.reason ||
+            localizeReason(result.reason) ||
               tr(
                 language,
                 'Please check your internet connection and try again.',
@@ -180,9 +336,11 @@ export default function DeviceAccessGate({
               ),
           )
         }
+        // Blocked / NotRequested / non-manual Error: Android banner is null;
+        // the state card itself carries the message.
       }
     },
-    [language],
+    [language, localizeReason],
   )
 
   const performCheck = useCallback(
@@ -193,7 +351,7 @@ export default function DeviceAccessGate({
       if (options.manual) setBanner('')
       try {
         const result = await checkDeviceAccess()
-        applyResult(result, options)
+        applyResult(result, { ...options, source: 'check' })
       } catch {
         applyResult(
           {
@@ -207,9 +365,10 @@ export default function DeviceAccessGate({
             ),
             student_name: '',
           },
-          options,
+          { ...options, source: 'check' },
         )
       } finally {
+        if (options.initial) setInitialChecking(false)
         busyRef.current = false
         setBusy(false)
       }
@@ -223,13 +382,10 @@ export default function DeviceAccessGate({
     try {
       const result = await heartbeatDeviceAccess()
       if (result.status === 'approved' && result.is_approved) {
+        // Android heartbeat never changes can_view_profiles; only a boolean
+        // server value updates it, a missing value keeps the last answer.
         if (typeof result.can_view_profiles === 'boolean') {
           setCanViewProfiles(result.can_view_profiles)
-        } else {
-          // Heartbeat may omit permission; refresh it from the check RPC
-          // without kicking the student out on a transient network error.
-          const checked = await checkDeviceAccess().catch(() => null)
-          if (checked && checked.status !== 'error') applyResult(checked)
         }
         return
       }
@@ -238,9 +394,10 @@ export default function DeviceAccessGate({
         // approved device. It also never approves a new one.
         return
       }
-      // Revoked/blocked: ask the check endpoint for the exact current state.
+      // Revoked/blocked (incl. NO_TOKEN): ask check for the exact current
+      // state. Android recreates to the gate silently -- no banner.
       const checked = await checkDeviceAccess().catch(() => result)
-      applyResult(checked, { manual: true })
+      applyResult(checked, { source: 'heartbeat' })
     } catch {
       // Network error: keep the already-approved session, do not approve anew.
     } finally {
@@ -252,14 +409,12 @@ export default function DeviceAccessGate({
     void getWebDisplayDeviceId().then(setDisplayDeviceId).catch(() => undefined)
     void performCheck({ initial: true })
     void shikhoApi
-      .supabaseTable<SupportLink[]>(
+      .supabaseTable<unknown>(
         'activation_support_links',
         '?is_active=eq.true&order=priority.desc,created_at.desc',
       )
       .then((links) => {
-        const fresh = (Array.isArray(links) ? links : []).filter(
-          (link) => link.is_active !== false && link.title && safeSupportUrl(link.url),
-        )
+        const fresh = normalizeSupportLinks(links)
         if (fresh.length > 0) {
           localStorage.setItem(SUPPORT_LINKS_CACHE_KEY, JSON.stringify(fresh))
           setSupportLinks(fresh)
@@ -274,7 +429,8 @@ export default function DeviceAccessGate({
 
   useEffect(() => {
     if (status !== 'approved') return
-    const interval = window.setInterval(() => void performHeartbeat(), 5 * 60 * 1000)
+    // Android MainActivity.onResume heartbeat: foreground return only,
+    // no periodic timer and no push-identity sync from web.
     const onFocus = () => void performHeartbeat()
     const onVisibility = () => {
       if (document.visibilityState === 'visible') void performHeartbeat()
@@ -282,18 +438,21 @@ export default function DeviceAccessGate({
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
-      window.clearInterval(interval)
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [performHeartbeat, status])
 
+  // Fallback support titles follow the selected language (Android
+  // fallbackLinks are rebuilt with AppLang on each read).
   useEffect(() => {
-    if (status !== 'pending') return
-    const onFocus = () => void performCheck()
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [performCheck, status])
+    setSupportLinks((current) =>
+      current.length > 0 &&
+      current.every((link) => link.id.startsWith('default_'))
+        ? fallbackSupportLinks(language)
+        : current,
+    )
+  }, [language])
 
   const handleRequest = async () => {
     if (busyRef.current) return
@@ -304,21 +463,14 @@ export default function DeviceAccessGate({
     if (cleanName) localStorage.setItem(SAVED_STUDENT_NAME_KEY, cleanName)
     try {
       const result = await requestDeviceAccess(cleanName)
-      applyResult(result)
+      applyResult(result, { source: 'request' })
+      // Android handleRequestVerification: banner only for Pending.
       if (result.status === 'pending') {
         setBanner(
           tr(
             language,
             'Welcome! Your verification request has been received.',
             'স্বাগতম! আপনার ভেরিফিকেশন আবেদন সফলভাবে গৃহীত হয়েছে।',
-          ),
-        )
-      } else if (result.status === 'approved') {
-        setBanner(
-          tr(
-            language,
-            'Congratulations! Your student verification is complete.',
-            'অভিনন্দন! আপনার স্টুডেন্ট ভেরিফিকেশন সম্পন্ন হয়েছে।',
           ),
         )
       }
@@ -333,7 +485,7 @@ export default function DeviceAccessGate({
           'সংযোগ সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।',
         ),
         student_name: cleanName,
-      })
+      }, { source: 'request' })
     } finally {
       busyRef.current = false
       setBusy(false)
@@ -404,10 +556,20 @@ export default function DeviceAccessGate({
               <div className="muted text-xs">Learn • Practice • Grow</div>
             </div>
           </div>
-          <button className="ghost-btn flex items-center gap-2" onClick={toggleTheme} type="button">
-            {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-            {theme === 'dark' ? 'Light' : 'Dark'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              aria-label={language === 'bn' ? 'Switch to English' : 'বাংলায় দেখুন'}
+              className="ghost-btn gateb-lang-btn"
+              onClick={() => setLanguage(language === 'bn' ? 'en' : 'bn')}
+              type="button"
+            >
+              {language === 'bn' ? 'EN' : 'বাংলা'}
+            </button>
+            <button className="ghost-btn flex items-center gap-2" onClick={toggleTheme} type="button">
+              {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+              {theme === 'dark' ? 'Light' : 'Dark'}
+            </button>
+          </div>
         </header>
 
         <section className="grid flex-1 items-center gap-10 py-12 lg:grid-cols-[1.05fr_.95fr]">
@@ -427,16 +589,61 @@ export default function DeviceAccessGate({
             </h1>
             <p className="muted mt-5 max-w-xl text-lg leading-8">{description}</p>
             {displayDeviceId && (
-              <div className="surface mt-8 inline-flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-bold shadow-sm">
+              <button
+                className="surface gateb-device-chip mt-8 inline-flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-bold shadow-sm"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(displayDeviceId)
+                    .then(() => {
+                      setCopiedDeviceId(true)
+                      window.setTimeout(() => setCopiedDeviceId(false), 2000)
+                    })
+                    .catch(() => undefined)
+                }}
+                title={tr(language, 'Copy for support', 'সাপোর্টের জন্য কপি করুন')}
+                type="button"
+              >
                 <ShieldCheck className="text-emerald-500" size={18} />
                 {tr(language, 'Browser device', 'ব্রাউজার ডিভাইস')}: {displayDeviceId}
-              </div>
+                {copiedDeviceId ? (
+                  <Check className="text-emerald-500" size={16} />
+                ) : (
+                  <Copy className="muted" size={16} />
+                )}
+                <span aria-live="polite" className="sr-only">
+                  {copiedDeviceId ? tr(language, 'Copied', 'কপি হয়েছে') : ''}
+                </span>
+              </button>
+            )}
+            {!blocked && (
+              <ol aria-label={tr(language, 'Verification progress', 'ভেরিফিকেশনের ধাপ')} className="gateb-steps mt-8">
+                {[
+                  tr(language, 'Request', 'আবেদন'),
+                  tr(language, 'Review', 'যাচাই'),
+                  tr(language, 'Enter', 'প্রবেশ করুন'),
+                ].map((label, index) => {
+                  const current = approved ? 2 : pending ? 1 : 0
+                  return (
+                    <li
+                      aria-current={index === current ? 'step' : undefined}
+                      className={`gateb-step${index < current ? ' is-done' : ''}${index === current ? ' is-current' : ''}`}
+                      key={label}
+                    >
+                      <span className="gateb-step-dot">
+                        {index < current ? <Check size={14} /> : index + 1}
+                      </span>
+                      {label}
+                    </li>
+                  )
+                })}
+              </ol>
             )}
           </div>
 
-          <div className="surface rounded-[2rem] p-6 shadow-2xl shadow-sky-950/10 sm:p-8">
+          <div className="surface gateb-card rounded-[2rem] p-6 shadow-2xl shadow-sky-950/10 sm:p-8" key={initialChecking ? 'checking' : status}>
             {banner && (
               <div
+                aria-live="polite"
                 className={`mb-5 rounded-2xl border px-4 py-3 text-sm font-semibold ${
                   status === 'error'
                     ? 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-300'
@@ -447,7 +654,7 @@ export default function DeviceAccessGate({
               </div>
             )}
 
-            {status === 'loading' && (
+            {initialChecking && (
               <div className="py-12 text-center">
                 <LoaderCircle className="mx-auto animate-spin text-[#0284C7]" size={42} />
                 <p className="mt-5 font-bold">
@@ -460,7 +667,7 @@ export default function DeviceAccessGate({
               </div>
             )}
 
-            {approved && (
+            {!initialChecking && approved && (
               <div className="text-center">
                 <BadgeCheck className="mx-auto text-emerald-500" size={56} />
                 <h2 className="font-display mt-5 text-2xl font-extrabold">
@@ -474,19 +681,20 @@ export default function DeviceAccessGate({
                   )}
                 </p>
                 <button
-                  className="primary-btn mt-7"
+                  className="primary-btn gateb-enter-btn mt-7 flex items-center justify-center gap-2"
                   onClick={() => {
                     enteredRef.current = true
                     setEntered(true)
                   }}
                   type="button"
                 >
+                  <LogIn size={20} />
                   {tr(language, 'Enter', 'প্রবেশ করুন')}
                 </button>
               </div>
             )}
 
-            {pending && (
+            {!initialChecking && pending && (
               <div>
                 <div className="text-center">
                   <AccessTimeIcon className="mx-auto text-amber-500" size={56} />
@@ -527,7 +735,7 @@ export default function DeviceAccessGate({
               </div>
             )}
 
-            {blocked && (
+            {!initialChecking && blocked && (
               <div className="text-center">
                 <Lock className="mx-auto text-rose-500" size={56} />
                 <h2 className="font-display mt-5 text-2xl font-extrabold">
@@ -555,7 +763,7 @@ export default function DeviceAccessGate({
               </div>
             )}
 
-            {(status === 'not_requested' || status === 'error') && (
+            {!initialChecking && (status === 'not_requested' || status === 'error') && (
               <div>
                 <div className="flex items-start gap-4">
                   <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
@@ -575,7 +783,7 @@ export default function DeviceAccessGate({
                   </div>
                 </div>
 
-                {status === 'error' && reason && !banner && (
+                {status === 'error' && reason && (
                   <div className="mt-5 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm font-semibold text-rose-600 dark:text-rose-300">
                     {reason}
                   </div>
@@ -610,21 +818,10 @@ export default function DeviceAccessGate({
                     ? tr(language, 'Submitting...', 'ভেরিফিকেশন পাঠানো হচ্ছে...')
                     : tr(language, 'Verify Student', 'স্টুডেন্ট ভেরিফিকেশন')}
                 </button>
-                {status === 'error' && (
-                  <button
-                    className="ghost-btn mt-3 flex w-full items-center justify-center gap-2"
-                    disabled={busy}
-                    onClick={() => void performCheck({ manual: true })}
-                    type="button"
-                  >
-                    <RefreshCw size={17} />
-                    {tr(language, 'Recheck', 'পুনরায় যাচাই')}
-                  </button>
-                )}
               </div>
             )}
 
-            {supportLinks.length > 0 && !approved && (
+            {supportLinks.length > 0 && (
               <div className="surface-2 mt-7 rounded-3xl p-5">
                 <div className="flex items-center gap-3">
                   <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
@@ -644,23 +841,36 @@ export default function DeviceAccessGate({
                   </div>
                 </div>
                 <div className="mt-4 space-y-2">
-                  {supportLinks.map((link) => (
-                    <a
-                      className="surface flex items-center justify-between rounded-2xl px-4 py-3 font-bold transition hover:-translate-y-0.5"
-                      href={safeSupportUrl(link.url)}
-                      key={`${link.id ?? link.title}-${link.url}`}
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      <span>
-                        {link.title}
-                        {link.subtitle && (
-                          <span className="muted block text-sm font-semibold">{link.subtitle}</span>
-                        )}
-                      </span>
-                      <span aria-hidden="true">↗</span>
-                    </a>
-                  ))}
+                  {supportLinks.map((link) => {
+                    const brand = supportBrandColor(link)
+                    const href = safeSupportUrl(link.url)
+                    const external = /^https?:/i.test(href)
+                    return (
+                      <a
+                        className="surface gateb-support-link flex items-center gap-3 rounded-2xl px-4 py-3 font-bold"
+                        href={href}
+                        key={`${link.id}-${link.url}`}
+                        rel="noreferrer"
+                        style={{ ['--gateb-brand' as string]: brand }}
+                        target={external ? '_blank' : undefined}
+                      >
+                        <span className="gateb-support-icon">
+                          <SupportLinkIcon iconType={link.icon_type} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{link.title}</span>
+                          {link.subtitle && (
+                            <span className="muted block truncate text-sm font-semibold">
+                              {link.subtitle}
+                            </span>
+                          )}
+                        </span>
+                        <span className="gateb-support-arrow" aria-hidden="true">
+                          <ArrowRight size={15} />
+                        </span>
+                      </a>
+                    )
+                  })}
                 </div>
               </div>
             )}

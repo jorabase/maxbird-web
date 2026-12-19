@@ -286,7 +286,7 @@ export default function ReportPage({
               >
                 <option value="ALL">{tr(language, 'All subjects', 'সব বিষয়')}</option>
                 {(subjectsQuery.data?.subjects ?? selectedProgram.subjects ?? []).filter((subject) => subject.code !== 'ALL').map((subject) => (
-                  <option key={subject.code} value={subject.code}>
+                  <option key={subject.code ?? ''} value={subject.code ?? ''}>
                     {subject.display_bn || ('display' in subject ? subject.display : '') || subject.code}
                   </option>
                 ))}

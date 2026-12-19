@@ -255,8 +255,27 @@ export const shikhoApi = {
   },
 }
 
-export const GET_PROFILE_QUERY =
-  'query GetProfile($user_id: String,$type: String!) { profile(user_id: $user_id, type:$type) { id first_name last_name avatar gender dob study_group passing_year class { code display } school { id name } user { phone email } } }'
+// Aligned with profile.ts EDIT_PROFILE_QUERY (complete ApiModels.UserProfile
+// selection) plus id.
+export const GET_PROFILE_QUERY = `
+query GetProfile($user_id: String, $type: String!) {
+  profile(user_id: $user_id, type: $type) {
+    id first_name last_name avatar gender dob shift
+    guardian_name guardian_mobile
+    ssc_board_name hsc_board_name
+    board_roll_number hsc_board_roll_number board_reg_number
+    study_group passing_year other_tutoring_source
+    class { code display }
+    school {
+      id name
+      address {
+        district { code display }
+        division { code display }
+      }
+    }
+    user { email phone }
+  }
+}`
 
 export const SET_PIN_MUTATION =
   'mutation SetPin($pin: String!) { setUserPin(pin:$pin) { message } }'

@@ -66,24 +66,39 @@ function browserInfo(): { browser_name: string; browser_platform: string } {
   return { browser_name: browserName, browser_platform: platform }
 }
 
+function cleanAccessString(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const cleaned = value.trim()
+  return cleaned && cleaned.toLowerCase() !== 'null' ? cleaned : ''
+}
+
 async function postAccess(
   path: string,
   body: Record<string, unknown>,
 ): Promise<DeviceAccessResult> {
-  const response = await fetch(path, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'MaxBirdWeb',
-    },
-    body: JSON.stringify({
-      device_id: getWebDeviceId(),
-      ...browserInfo(),
-      ...body,
-    }),
-  })
+  // Android DeviceActivationRepository httpClient: 15s connect/read/write.
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 15_000)
+  let response: Response
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'MaxBirdWeb',
+      },
+      body: JSON.stringify({
+        device_id: getWebDeviceId(),
+        ...browserInfo(),
+        ...body,
+      }),
+    })
+  } finally {
+    window.clearTimeout(timeout)
+  }
   const payload = (await response.json().catch(() => null)) as
     | Partial<DeviceAccessResult>
     | null
@@ -102,9 +117,9 @@ async function postAccess(
         typeof payload.can_view_profiles === 'boolean'
           ? payload.can_view_profiles
           : null,
-      reason: typeof payload.reason === 'string' ? payload.reason : '',
-      student_name:
-        typeof payload.student_name === 'string' ? payload.student_name : '',
+      // Android JSONObject.optCleanString: blank / "null" becomes "".
+      reason: cleanAccessString(payload.reason),
+      student_name: cleanAccessString(payload.student_name),
     }
   }
   throw new Error(`Device verification failed (${response.status})`)

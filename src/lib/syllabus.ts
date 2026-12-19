@@ -44,12 +44,14 @@ export function isGroupRequired(item?: ClassItem | null): boolean {
   return Boolean(
     item &&
       (item.is_group_required === true ||
-        ['C9', 'C09', 'C10', 'C11', 'C12'].includes(item.code.toUpperCase())),
+        ['C9', 'C09', 'C10', 'C11', 'C12'].includes(
+          (item.code ?? '').toUpperCase(),
+        )),
   )
 }
 
 export function classDisplayName(item: ClassItem, language: 'bn' | 'en'): string {
-  switch (item.code.trim().toUpperCase()) {
+  switch ((item.code ?? '').trim().toUpperCase()) {
     case 'C5':
     case 'C05':
       return language === 'bn' ? 'পঞ্চম শ্রেণি' : 'Class 5'
@@ -74,13 +76,13 @@ export function classDisplayName(item: ClassItem, language: 'bn' | 'en'): string
     default:
       // SyllabusUtils.bengaliClassName fallback order (no title_en).
       return language === 'bn'
-        ? item.name_bn || item.title_bn || item.name_en || item.code
-        : item.name_en || item.name_bn || item.title_bn || item.code
+        ? item.name_bn || item.title_bn || item.name_en || item.code || ''
+        : item.name_en || item.name_bn || item.title_bn || item.code || ''
   }
 }
 
 export function groupDisplayName(group: StudyGroupItem, language: 'bn' | 'en'): string {
-  switch (group.code.toLowerCase()) {
+  switch ((group.code ?? '').toLowerCase()) {
     case 'science':
       return language === 'bn' ? 'বিজ্ঞান' : 'Science'
     case 'humanities':
@@ -94,8 +96,8 @@ export function groupDisplayName(group: StudyGroupItem, language: 'bn' | 'en'): 
       return language === 'bn' ? 'ব্যবসায় শিক্ষা' : 'Business Studies'
     default:
       return language === 'bn'
-        ? group.name_bn || group.title_bn || group.name_en || group.title_en || group.code
-        : group.name_en || group.title_en || group.name_bn || group.title_bn || group.code
+        ? group.name_bn || group.title_bn || group.name_en || group.title_en || group.code || ''
+        : group.name_en || group.title_en || group.name_bn || group.title_bn || group.code || ''
   }
 }
 
@@ -161,6 +163,7 @@ export async function fetchSyllabusClasses(): Promise<ClassItem[]> {
   return (response.classes ?? response.data ?? [])
     .filter(
       (item) =>
+        typeof item.code === 'string' &&
         /^C\d+$/i.test(item.code) &&
         item.is_active !== false &&
         item.show_on_boarding !== false,
@@ -265,7 +268,7 @@ export async function applySyllabusChange(input: {
 }): Promise<SyllabusChangeResult> {
   const candidates =
     isGroupRequired(input.selectedClass) && input.selectedGroup
-      ? [...new Set([normalizeStudyGroup(input.selectedGroup.code), input.selectedGroup.code].filter((value): value is string => Boolean(value)))]
+      ? [...new Set([normalizeStudyGroup(input.selectedGroup.code), input.selectedGroup.code ?? ''].filter((value): value is string => Boolean(value)))]
       : [null]
 
   let successfulEnum: string | null = null
@@ -318,7 +321,7 @@ export async function applySyllabusChange(input: {
       passingYear,
       input.selectedBatch?.label,
     ),
-    classCode: input.selectedClass.code,
+    classCode: input.selectedClass.code ?? '',
     group: isGroupRequired(input.selectedClass)
       ? successfulEnum || input.selectedGroup?.code || null
       : null,
