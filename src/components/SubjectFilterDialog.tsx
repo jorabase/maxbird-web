@@ -157,14 +157,14 @@ export default function SubjectFilterDialog({
   return (
     <ModalPortal>
     <div
-      className="fixed inset-0 z-50 grid place-items-end bg-slate-950/55 p-3 backdrop-blur-sm sm:place-items-center"
+      className="fixed inset-0 z-50 grid place-items-end bg-slate-950/55 p-0 backdrop-blur-sm sm:place-items-center sm:p-4"
       onClick={dismiss}
       role="presentation"
     >
       <div
         aria-label={tr(language, 'Filter Subjects', 'সাবজেক্ট সাজাও')}
         aria-modal="true"
-        className="surface flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-y-auto rounded-[1.5rem] p-5 shadow-2xl sm:p-6"
+        className="surface flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-y-auto rounded-t-[1.5rem] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[1.5rem] sm:p-6"
         onClick={(event) => event.stopPropagation()}
         role="dialog"
       >
