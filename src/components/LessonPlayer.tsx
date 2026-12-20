@@ -423,6 +423,25 @@ function qualitySubtitle(quality: QualityOption, language: AppLanguage): string 
   return parts.join(' • ')
 }
 
+// Android ShikhoPlayerManager sends Referer https://shikho.com/ and
+// Origin https://shikho.com to the CDN. Browsers forbid setting those
+// headers and send this site's referer instead, so direct hls.js/native
+// playback is rejected (403/CORS) and the class never leaves the loading
+// spinner. Playback and probing therefore go through the same-origin
+// /api/stream proxy, which adds the Shikho Referer/Origin server-side.
+// Candidate/target URLs stay in their direct form everywhere else, so
+// candidate order, quality selection and saved progress are unchanged;
+// only https URLs can be proxied (the proxy refuses anything else), so a
+// non-https candidate is left direct and fails over as before.
+function proxiedStreamUrl(url: string): string {
+  try {
+    if (new URL(url).protocol !== 'https:') return url
+  } catch {
+    return url
+  }
+  return `/api/stream?url=${encodeURIComponent(url)}`
+}
+
 async function fetchWithTimeout(
   url: string,
   timeoutMs = 8000,
@@ -431,7 +450,9 @@ async function fetchWithTimeout(
   const timer = window.setTimeout(() => controller.abort(), timeoutMs)
   try {
     return await fetch(url, {
-      credentials: 'omit',
+      // /api/stream requires the session cookie; same-origin credentials
+      // send it there and nowhere cross-origin.
+      credentials: 'same-origin',
       mode: 'cors',
       signal: controller.signal,
     })
@@ -456,7 +477,12 @@ function parseMasterPlaylist(text: string, masterUrl: string): QualityOption[] {
       const next = lines[j].trim()
       if (!next || next.startsWith('#')) continue
       try {
-        variantUri = new URL(next, masterUrl).toString()
+        // A proxied master playlist has its variant URIs rewritten to
+        // /api/stream?url=<direct-url>; unwrap so the quality target stays
+        // the direct URL and is proxied once, at playback time.
+        variantUri = next.startsWith('/api/stream?')
+          ? new URLSearchParams(next.slice('/api/stream?'.length)).get('url')
+          : new URL(next, masterUrl).toString()
       } catch {
         variantUri = null
       }
@@ -474,10 +500,9 @@ function parseMasterPlaylist(text: string, masterUrl: string): QualityOption[] {
 }
 
 // ShikhoPlayerManager.probeRealStreamQualities, adapted to browser fetch.
-// Android can send Shikho Referer/Origin/User-Agent headers; browsers forbid
-// setting those, so this only succeeds where the CDN's CORS policy already
-// allows the site (the same condition hls.js playback itself needs). Any
-// failure returns [] and playback is untouched.
+// Probing goes through the /api/stream proxy (see proxiedStreamUrl) so the
+// CDN sees the Shikho Referer/Origin Android sends. Any failure returns []
+// and playback is untouched.
 async function probeRealStreamQualities(
   streamUrl: string,
 ): Promise<QualityOption[]> {
@@ -493,7 +518,7 @@ async function probeRealStreamQualities(
 
   for (const candidate of [...new Set(masterCandidates)]) {
     try {
-      const response = await fetchWithTimeout(candidate)
+      const response = await fetchWithTimeout(proxiedStreamUrl(candidate))
       if (!response.ok) continue
       const body = await response.text()
       if (body.includes('#EXT-X-STREAM-INF')) {
@@ -514,7 +539,7 @@ async function probeRealStreamQualities(
           `/stream_${index}/stream.m3u8`,
         )
         try {
-          const response = await fetchWithTimeout(candidate)
+          const response = await fetchWithTimeout(proxiedStreamUrl(candidate))
           const ok = response.ok
           await response.body?.cancel().catch(() => undefined)
           return ok
@@ -536,10 +561,14 @@ async function probeRealStreamQualities(
 
 // Closest hls.js mapping of ShikhoPlayerManager's ExoPlayer setup:
 // aggressive recorded-class LoadControl (65s..180s buffer, 60s back
-// buffer), 3.5 Mbps initial ABR estimate, 0.92 bandwidth fraction, and the
-// resilient load-error policy (16 retries, 250ms..2s delay). hls.js has no
-// exact equivalents for bufferForPlaybackMs / quality-increase timing, and
-// its byte cap is kept below ExoPlayer's 4x target to protect mobile RAM.
+// buffer), 3.5 Mbps initial ABR estimate and 0.92 bandwidth fraction.
+// hls.js has no exact equivalents for bufferForPlaybackMs /
+// quality-increase timing, and its byte cap is kept below ExoPlayer's 4x
+// target to protect mobile RAM. Load retries deliberately do NOT copy
+// Android's resilient 16x policy: in the browser that meant a rejected
+// manifest retried for minutes behind the loading spinner. Bounded
+// retries (manifest/level 3, fragment 4, 12s timeouts) fail fast into the
+// candidate failover / error overlay instead.
 function createHls(): Hls {
   return new Hls({
     enableWorker: true,
@@ -554,16 +583,16 @@ function createHls(): Hls {
     maxMaxBufferLength: 180,
     maxBufferSize: 120 * 1000 * 1000,
     backBufferLength: 60,
-    manifestLoadingTimeOut: 25_000,
-    manifestLoadingMaxRetry: 16,
+    manifestLoadingTimeOut: 12_000,
+    manifestLoadingMaxRetry: 3,
     manifestLoadingRetryDelay: 350,
     manifestLoadingMaxRetryTimeout: 2_000,
-    levelLoadingTimeOut: 25_000,
-    levelLoadingMaxRetry: 16,
+    levelLoadingTimeOut: 12_000,
+    levelLoadingMaxRetry: 3,
     levelLoadingRetryDelay: 350,
     levelLoadingMaxRetryTimeout: 2_000,
-    fragLoadingTimeOut: 25_000,
-    fragLoadingMaxRetry: 16,
+    fragLoadingTimeOut: 12_000,
+    fragLoadingMaxRetry: 4,
     fragLoadingRetryDelay: 350,
     fragLoadingMaxRetryTimeout: 2_000,
   })
@@ -831,6 +860,13 @@ export default function LessonPlayer({
     let targetFromDb = false
     let networkRecoveries = 0
     let mediaRecoveries = 0
+    // Set once this source has failed over / shown the error overlay, so a
+    // late watchdog, hls.js error or canplay from the dead source cannot
+    // advance the candidate list a second time or resurrect playback
+    // behind the overlay.
+    let streamFailed = false
+    let playbackReady = false
+    let loadingWatchdog: number | null = null
     // Android target priority: last in-session position (>1s), then pending
     // resume, then the saved progress if it is eligible for resume.
     let targetMs =
@@ -925,7 +961,12 @@ export default function LessonPlayer({
     }
 
     const handleStreamError = (httpCode?: number | null) => {
-      if (cancelled) return
+      if (cancelled || streamFailed) return
+      streamFailed = true
+      if (loadingWatchdog !== null) {
+        window.clearTimeout(loadingWatchdog)
+        loadingWatchdog = null
+      }
       const positionMs = Math.round(video.currentTime * 1000)
       if (positionMs > 1000) lastPositionMsRef.current = positionMs
       // 1. Next candidate stream URL. 2. One bypass-cache style retry of
@@ -947,6 +988,12 @@ export default function LessonPlayer({
       setBuffering(false)
       setPlaying(false)
       setControlsVisible(true)
+      // Stop downloading behind the error overlay (the watchdog can fire
+      // while hls.js is still loading); Retry re-prepares from scratch.
+      hlsRef.current?.destroy()
+      hlsRef.current = null
+      video.removeAttribute('src')
+      video.load()
       setError({
         title: tr(languageRef.current, 'Playback Error', 'প্লেব্যাক এরর'),
         details: playbackErrorDetails(languageRef.current, httpCode),
@@ -958,7 +1005,16 @@ export default function LessonPlayer({
       updateBuffered()
       applyTarget()
     }
+    const markPlaybackReady = () => {
+      playbackReady = true
+      if (loadingWatchdog !== null) {
+        window.clearTimeout(loadingWatchdog)
+        loadingWatchdog = null
+      }
+    }
     const onCanPlay = () => {
+      if (streamFailed) return
+      markPlaybackReady()
       setBuffering(false)
       applyTarget()
       // Android playWhenReady = true; browsers may reject autoplay with
@@ -970,6 +1026,8 @@ export default function LessonPlayer({
       })
     }
     const onPlaying = () => {
+      if (streamFailed) return
+      markPlaybackReady()
       setBuffering(false)
       setError(null)
     }
@@ -990,10 +1048,19 @@ export default function LessonPlayer({
     video.addEventListener('error', onVideoError)
     void restoreProgress()
 
+    // Loading watchdog: a source that reaches neither canplay nor playing
+    // within 20s is stuck (rejected CDN, dead candidate, silent network
+    // stall), so fail over to the next candidate / error overlay with
+    // Retry instead of spinning on "ক্লাস লোড হচ্ছে..." forever.
+    loadingWatchdog = window.setTimeout(() => {
+      loadingWatchdog = null
+      if (!cancelled && !playbackReady) handleStreamError(null)
+    }, 20_000)
+
     if (isHlsUrl(activeStreamUrl) && Hls.isSupported()) {
       const hls = createHls()
       hlsRef.current = hls
-      hls.loadSource(activeStreamUrl)
+      hls.loadSource(proxiedStreamUrl(activeStreamUrl))
       hls.attachMedia(video)
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         const extracted = dedupeQualities(
@@ -1029,16 +1096,16 @@ export default function LessonPlayer({
         setCurrentLevelIndex(data.level)
       })
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal || cancelled) return
+        if (!data.fatal || cancelled || streamFailed) return
         const httpCode = data.response?.code ?? null
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 2) {
-          // hls.js has already retried the load itself (16x policy above);
-          // restart loading twice before falling back to the next
-          // candidate, instead of looping startLoad() forever.
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 1) {
+          // hls.js has already retried the load itself (bounded policy in
+          // createHls); restart loading once before falling back to the
+          // next candidate, instead of looping startLoad() forever.
           networkRecoveries += 1
           setBuffering(true)
           window.setTimeout(() => {
-            if (!cancelled) hls.startLoad(video.currentTime)
+            if (!cancelled && !streamFailed) hls.startLoad(video.currentTime)
           }, Math.min(2000, networkRecoveries * 350))
           return
         }
@@ -1051,13 +1118,18 @@ export default function LessonPlayer({
         handleStreamError(httpCode)
       })
     } else {
-      // Native HLS (Safari) or progressive MP4/WebM/etc.
-      video.src = activeStreamUrl
+      // Native HLS (Safari) or progressive MP4/WebM/etc., via the proxy so
+      // the CDN gets the Shikho Referer/Origin and Range seeks still work.
+      video.src = proxiedStreamUrl(activeStreamUrl)
       video.load()
     }
 
     return () => {
       cancelled = true
+      if (loadingWatchdog !== null) {
+        window.clearTimeout(loadingWatchdog)
+        loadingWatchdog = null
+      }
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('canplay', onCanPlay)
       video.removeEventListener('playing', onPlaying)
@@ -3196,11 +3268,11 @@ function TopicVideoPlayer({ url }: { url: string }) {
     let mediaRecoveries = 0
     if (isHlsUrl(url) && Hls.isSupported()) {
       hls = createHls()
-      hls.loadSource(url)
+      hls.loadSource(proxiedStreamUrl(url))
       hls.attachMedia(video)
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal || cancelled || !hls) return
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 2) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 1) {
           networkRecoveries += 1
           hls.startLoad(video.currentTime)
         } else if (
@@ -3212,7 +3284,7 @@ function TopicVideoPlayer({ url }: { url: string }) {
         }
       })
     } else {
-      video.src = url
+      video.src = proxiedStreamUrl(url)
       video.load()
     }
     void video.play().catch(() => undefined)

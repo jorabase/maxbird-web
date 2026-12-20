@@ -5,12 +5,13 @@
 // (vertical scroll / horizontal slides), per-PDF last-page restore with
 // the Android "Resumed at Page X" banner, jump-to-page dialog,
 // permission-gated share sheet and keep-screen-on. Android renders pages
-// natively (page count, thumbnails, scrubber, pinch zoom); on web the
-// browser PDF viewer is driven through #page=/zoom= fragment params, so
-// the total page count is unknown here and thumbnails/scrubber/last-page
-// cannot be shown honestly. Images get transform zoom/pan. Offline
-// download is excluded on web.
+// natively; on web pdf.js renders pages to canvas instead of an <iframe>
+// (Android Chrome shows only a grey PDF icon + "Open" for iframe PDFs),
+// so the total page count is known and page/zoom controls drive the
+// canvas render scale. Thumbnails/scrubber/pinch zoom are not shown.
+// Images get transform zoom/pan. Offline download is excluded on web.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -89,6 +90,412 @@ function isImageUrl(url: string): boolean {
   return /\.(png|jpe?g|webp|gif|bmp|svg)(\?|#|$)/i.test(url)
 }
 
+// ---- pdf.js canvas viewer (replaces the iframe; Android Chrome cannot
+// render iframe PDFs inline). pdfjs-dist is dynamically imported so it
+// stays out of the main bundle until a PDF is opened. ----
+
+function isPdfBytes(buffer: ArrayBuffer): boolean {
+  const head = new Uint8Array(buffer.slice(0, 1024))
+  let text = ''
+  for (const byte of head) text += String.fromCharCode(byte)
+  return text.includes('%PDF-')
+}
+
+async function fetchPdfBytes(
+  rawUrl: string,
+  signal: AbortSignal,
+): Promise<ArrayBuffer> {
+  const url = rawUrl.split('#')[0]
+  let absolute: URL | null = null
+  try {
+    absolute = new URL(url, window.location.href)
+  } catch {
+    absolute = null
+  }
+  const isHttp =
+    absolute?.protocol === 'http:' || absolute?.protocol === 'https:'
+  const sameOrigin = absolute?.origin === window.location.origin
+  const fetchChecked = async (
+    target: string,
+    credentials: RequestCredentials,
+  ): Promise<ArrayBuffer> => {
+    const response = await fetch(target, { credentials, signal })
+    if (!response.ok) throw new Error(`PDF fetch failed (${response.status})`)
+    const buffer = await response.arrayBuffer()
+    if (!isPdfBytes(buffer)) throw new Error('Response is not a PDF')
+    return buffer
+  }
+  // The same-origin proxy attaches the session cookie + Referer the slide
+  // CDN expects; fall back to a direct fetch if the proxy fails.
+  if (isHttp && !sameOrigin) {
+    try {
+      return await fetchChecked(
+        `/api/stream?url=${encodeURIComponent(url)}`,
+        'same-origin',
+      )
+    } catch (error) {
+      if (signal.aborted) throw error
+    }
+  }
+  return fetchChecked(url, sameOrigin ? 'same-origin' : 'omit')
+}
+
+interface PdfPageCanvasProps {
+  doc: PDFDocumentProxy
+  pageNumber: number
+  shouldRender: boolean
+  maxWidth: number
+  maxHeight: number | null
+  zoomFactor: number
+  /** height / width, used for placeholders before the page is measured. */
+  fallbackAspect: number
+  filter: string
+  placeholderLabel: string
+  failedLabel: string
+  onAspect: (aspect: number) => void
+  onRendered: () => void
+  onFailed: () => void
+}
+
+function PdfPageCanvas({
+  doc,
+  pageNumber,
+  shouldRender,
+  maxWidth,
+  maxHeight,
+  zoomFactor,
+  fallbackAspect,
+  filter,
+  placeholderLabel,
+  failedLabel,
+  onAspect,
+  onRendered,
+  onFailed,
+}: PdfPageCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const renderTaskRef = useRef<{
+    cancel: () => void
+    promise: Promise<unknown>
+  } | null>(null)
+  const [aspect, setAspect] = useState<number | null>(null)
+  const [failed, setFailed] = useState(false)
+  const callbacksRef = useRef({ onAspect, onRendered, onFailed })
+  useEffect(() => {
+    callbacksRef.current = { onAspect, onRendered, onFailed }
+  })
+
+  const effectiveAspect = aspect ?? fallbackAspect
+  const fitWidth = Math.min(
+    maxWidth,
+    maxHeight ? maxHeight / effectiveAspect : maxWidth,
+  )
+  const width = Math.max(1, fitWidth * zoomFactor)
+  const height = width * effectiveAspect
+
+  useEffect(() => {
+    if (!shouldRender) return
+    let cancelled = false
+    let task: { cancel: () => void; promise: Promise<unknown> } | null = null
+    void (async () => {
+      try {
+        const pageProxy = await doc.getPage(pageNumber)
+        if (cancelled) return
+        const base = pageProxy.getViewport({ scale: 1 })
+        const pageAspect = base.height / base.width
+        setAspect(pageAspect)
+        callbacksRef.current.onAspect(pageAspect)
+        const pageFitWidth = Math.min(
+          maxWidth,
+          maxHeight ? maxHeight / pageAspect : maxWidth,
+        )
+        const displayWidth = Math.max(1, pageFitWidth * zoomFactor)
+        const canvas = canvasRef.current
+        if (!canvas) return
+        // A cancelled render on this canvas must settle before pdf.js
+        // accepts a new render on it (zoom/resize re-renders).
+        const previous = renderTaskRef.current
+        if (previous) await previous.promise.catch(() => undefined)
+        if (cancelled) return
+        const dpr = Math.min(window.devicePixelRatio || 1, 2)
+        let scale = (displayWidth / base.width) * dpr
+        // Cap canvas pixels so 400% zoom on a phone cannot OOM the tab.
+        const maxPixels = 16_000_000
+        const pixels = base.width * scale * (base.height * scale)
+        if (pixels > maxPixels) scale *= Math.sqrt(maxPixels / pixels)
+        const viewport = pageProxy.getViewport({ scale })
+        canvas.width = Math.max(1, Math.floor(viewport.width))
+        canvas.height = Math.max(1, Math.floor(viewport.height))
+        task = pageProxy.render({ canvas, viewport })
+        renderTaskRef.current = task
+        await task.promise
+        if (!cancelled) {
+          setFailed(false)
+          callbacksRef.current.onRendered()
+        }
+      } catch (error) {
+        if (cancelled) return
+        if (
+          error instanceof Error &&
+          error.name === 'RenderingCancelledException'
+        )
+          return
+        setFailed(true)
+        callbacksRef.current.onFailed()
+      }
+    })()
+    return () => {
+      cancelled = true
+      task?.cancel()
+    }
+  }, [doc, pageNumber, shouldRender, maxWidth, maxHeight, zoomFactor])
+
+  return (
+    <div
+      className="relative shrink-0 overflow-hidden bg-white shadow-lg"
+      style={{ width, height, filter }}
+    >
+      {shouldRender && <canvas className="block h-full w-full" ref={canvasRef} />}
+      {(!shouldRender || failed) && (
+        <div className="absolute inset-0 grid place-items-center p-4 text-center text-sm font-bold text-slate-400">
+          {failed ? failedLabel : placeholderLabel}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface PdfCanvasViewerProps {
+  url: string
+  page: number
+  zoom: number | null
+  viewMode: ViewMode
+  filter: string
+  onNumPages: (numPages: number) => void
+  onFirstRender: () => void
+  onError: () => void
+  onVisiblePage: (page: number) => void
+}
+
+function PdfCanvasViewer({
+  url,
+  page,
+  zoom,
+  viewMode,
+  filter,
+  onNumPages,
+  onFirstRender,
+  onError,
+  onVisiblePage,
+}: PdfCanvasViewerProps) {
+  const { language } = usePreferences()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const pageElsRef = useRef(new Map<number, HTMLDivElement>())
+  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
+  const [numPages, setNumPages] = useState(0)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  // A4 portrait until the first rendered page reports its real aspect;
+  // slide decks are uniform, so placeholders then match every page.
+  const [fallbackAspect, setFallbackAspect] = useState(1.4142)
+  const callbacksRef = useRef({
+    onNumPages,
+    onFirstRender,
+    onError,
+    onVisiblePage,
+  })
+  useEffect(() => {
+    callbacksRef.current = { onNumPages, onFirstRender, onError, onVisiblePage }
+  })
+  const visiblePageRef = useRef(0)
+  const anchorKeyRef = useRef('')
+  const reportedLoadRef = useRef(false)
+  const aspectLockedRef = useRef(false)
+  const scrollRafRef = useRef(0)
+
+  const currentPage =
+    numPages > 0 ? Math.min(Math.max(page, 1), numPages) : Math.max(page, 1)
+  const zoomFactor = (zoom ?? 100) / 100
+  const maxWidth = Math.max(1, Math.min(size.width - 24, 1400))
+  const maxHeight = Math.max(1, size.height - 24)
+
+  useEffect(() => {
+    const element = scrollRef.current
+    if (!element) return
+    let timer = 0
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect
+      if (!rect) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        setSize((previous) =>
+          Math.abs(previous.width - rect.width) < 1 &&
+          Math.abs(previous.height - rect.height) < 1
+            ? previous
+            : { width: rect.width, height: rect.height },
+        )
+      }, 80)
+    })
+    observer.observe(element)
+    return () => {
+      window.clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current)
+    },
+    [],
+  )
+
+  // Load pdf.js + the PDF bytes. The parent keys this component by
+  // contentKey, so a retry or a new document remounts it fresh.
+  useEffect(() => {
+    const controller = new AbortController()
+    let loadingTask: { destroy: () => Promise<void> } | null = null
+    let cancelled = false
+    void (async () => {
+      try {
+        const [pdfjs, worker, bytes] = await Promise.all([
+          import('pdfjs-dist'),
+          import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+          fetchPdfBytes(url, controller.signal),
+        ])
+        if (cancelled) return
+        pdfjs.GlobalWorkerOptions.workerSrc = worker.default
+        const task = pdfjs.getDocument({ data: new Uint8Array(bytes) })
+        loadingTask = task
+        const loaded = await task.promise
+        if (cancelled) return
+        setDoc(loaded)
+        setNumPages(loaded.numPages)
+        callbacksRef.current.onNumPages(loaded.numPages)
+      } catch {
+        if (!cancelled && !controller.signal.aborted)
+          callbacksRef.current.onError()
+      }
+    })()
+    return () => {
+      cancelled = true
+      controller.abort()
+      void loadingTask?.destroy().catch(() => undefined)
+    }
+  }, [url])
+
+  // Anchor the scroll position to the current page when it changes from
+  // the controls (prev/next, jump, restore) or when zoom/size/view-mode
+  // changes the page geometry. User scrolling updates visiblePageRef
+  // first, so it never triggers a jump back.
+  useEffect(() => {
+    if (!doc || size.width === 0) return
+    const anchorKey = `${viewMode}|${zoom ?? 'fit'}|${Math.round(size.width)}x${Math.round(size.height)}|${fallbackAspect.toFixed(3)}`
+    const anchorChanged = anchorKeyRef.current !== anchorKey
+    anchorKeyRef.current = anchorKey
+    if (viewMode === 1) {
+      if (currentPage !== visiblePageRef.current || anchorChanged) {
+        visiblePageRef.current = currentPage
+        scrollRef.current?.scrollTo({ top: 0, left: 0 })
+      }
+      return
+    }
+    if (currentPage === visiblePageRef.current && !anchorChanged) return
+    const element = pageElsRef.current.get(currentPage)
+    const container = scrollRef.current
+    if (element && container) {
+      visiblePageRef.current = currentPage
+      container.scrollTop = Math.max(element.offsetTop - 12, 0)
+    }
+  }, [doc, currentPage, viewMode, zoom, size, fallbackAspect])
+
+  const handleScroll = () => {
+    if (viewMode !== 0 || !doc || scrollRafRef.current) return
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = 0
+      const container = scrollRef.current
+      if (!container) return
+      const probe = container.scrollTop + container.clientHeight / 3
+      let current = 1
+      for (const [pageNumber, element] of pageElsRef.current) {
+        if (element.offsetTop <= probe && pageNumber > current)
+          current = pageNumber
+      }
+      if (current !== visiblePageRef.current) {
+        visiblePageRef.current = current
+        callbacksRef.current.onVisiblePage(current)
+      }
+    })
+  }
+
+  const pages =
+    viewMode === 1
+      ? [currentPage]
+      : Array.from({ length: numPages }, (_, index) => index + 1)
+
+  return (
+    <div
+      className="h-full w-full overflow-auto overscroll-contain"
+      onScroll={handleScroll}
+      ref={scrollRef}
+    >
+      {doc && size.width > 0 && (
+        <div
+          className={`relative mx-auto flex w-max min-w-full flex-col items-center gap-3 p-3 ${
+            viewMode === 1 ? 'min-h-full justify-center' : ''
+          }`}
+        >
+          {pages.map((pageNumber) => (
+            <div
+              className="shrink-0"
+              key={pageNumber}
+              ref={(element) => {
+                if (element) pageElsRef.current.set(pageNumber, element)
+                else pageElsRef.current.delete(pageNumber)
+              }}
+            >
+              <PdfPageCanvas
+                doc={doc}
+                failedLabel={tr(
+                  language,
+                  'Unable to open PDF',
+                  'পিডিএফ ভিউ করতে সমস্যা হয়েছে',
+                )}
+                fallbackAspect={fallbackAspect}
+                filter={filter}
+                maxHeight={viewMode === 1 ? maxHeight : null}
+                maxWidth={maxWidth}
+                onAspect={(aspect) => {
+                  // Lock to the first measured page: placeholder heights
+                  // (and the scroll anchor) stay stable after that, even
+                  // in mixed-size documents.
+                  if (aspectLockedRef.current) return
+                  aspectLockedRef.current = true
+                  setFallbackAspect(aspect)
+                }}
+                onFailed={() => {
+                  if (!reportedLoadRef.current && pageNumber === currentPage)
+                    callbacksRef.current.onError()
+                }}
+                onRendered={() => {
+                  if (!reportedLoadRef.current) {
+                    reportedLoadRef.current = true
+                    callbacksRef.current.onFirstRender()
+                  }
+                }}
+                pageNumber={pageNumber}
+                placeholderLabel={toLocalizedDigits(pageNumber, language)}
+                shouldRender={
+                  viewMode === 1 || Math.abs(pageNumber - currentPage) <= 2
+                }
+                zoomFactor={zoomFactor}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function SlideViewerDialog({
   items,
   initialIndex = 0,
@@ -106,6 +513,7 @@ export default function SlideViewerDialog({
   const [theme, setTheme] = useState<ReadingTheme>(() => storedOrdinal('pref_reading_theme', 2) as ReadingTheme)
   const [viewMode, setViewMode] = useState<ViewMode>(() => storedOrdinal('pref_view_mode', 1) as ViewMode)
   const [page, setPage] = useState(1)
+  const [numPages, setNumPages] = useState(0)
   const [pdfZoom, setPdfZoom] = useState<number | null>(null)
   const [imageScale, setImageScale] = useState(1)
   const [imagePan, setImagePan] = useState({ x: 0, y: 0 })
@@ -166,6 +574,7 @@ export default function SlideViewerDialog({
       Number.isFinite(savedPage) && savedPage > 0 ? Math.trunc(savedPage) + 1 : 1
     setPage(restored)
     setResumedPage(restored > 1 ? restored : 0)
+    setNumPages(0)
     setPdfZoom(null)
     setImageScale(1)
     setImagePan({ x: 0, y: 0 })
@@ -274,9 +683,17 @@ export default function SlideViewerDialog({
     [items.length, onIndexChange],
   )
 
-  const goToPage = useCallback((next: number) => {
-    setPage(Math.max(Math.trunc(next) || 1, 1))
-  }, [])
+  const goToPage = useCallback(
+    (next: number) => {
+      setPage(
+        Math.min(
+          Math.max(Math.trunc(next) || 1, 1),
+          numPages > 0 ? numPages : Number.MAX_SAFE_INTEGER,
+        ),
+      )
+    },
+    [numPages],
+  )
 
   const zoomBy = useCallback(
     (delta: number) => {
@@ -426,19 +843,15 @@ export default function SlideViewerDialog({
     }
   }
 
-  const pdfSrc = (() => {
-    const zoom = pdfZoom !== null ? String(pdfZoom) : viewMode === 1 ? 'page-fit' : 'page-width'
-    const base = item.url.split('#')[0]
-    return `${base}#page=${page}&zoom=${zoom}`
-  })()
-
   const zoomPercent = image ? Math.round(imageScale * 100) : (pdfZoom ?? 100)
   // Android zoom/page pills always use Bengali digits (no tr()).
   const zoomLabel = `${toLocalizedDigits(zoomPercent, 'bn')}%`
   const pageLabel = tr(
     language,
-    `Page ${page}`,
-    `পৃষ্ঠা ${toLocalizedDigits(page, language)}`,
+    numPages > 0 ? `Page ${page} / ${numPages}` : `Page ${page}`,
+    numPages > 0
+      ? `পৃষ্ঠা ${toLocalizedDigits(page, language)} / ${toLocalizedDigits(numPages, language)}`
+      : `পৃষ্ঠা ${toLocalizedDigits(page, language)}`,
   )
   const loading = loadedKey !== contentKey && errorKey !== contentKey
 
@@ -665,13 +1078,23 @@ export default function SlideViewerDialog({
             />
           </div>
         ) : (
-          <iframe
-            className="h-full w-full bg-white"
-            key={`${item.url}-${page}-${pdfZoom ?? 'fit'}-${viewMode}-${retryNonce}`}
-            onLoad={() => setLoadedKey(contentKey)}
-            src={pdfSrc}
-            style={{ filter: CONTENT_FILTER[theme] }}
-            title={itemTitle}
+          <PdfCanvasViewer
+            filter={CONTENT_FILTER[theme]}
+            key={contentKey}
+            onError={() => setErrorKey(contentKey)}
+            onFirstRender={() => setLoadedKey(contentKey)}
+            onNumPages={(total) => {
+              setNumPages(total)
+              // A restored page past the end (shorter replacement PDF)
+              // clamps to the last page instead of a blank viewer.
+              setPage((current) => Math.min(current, total))
+              setResumedPage((current) => (current > total ? 0 : current))
+            }}
+            onVisiblePage={goToPage}
+            page={page}
+            url={item.url}
+            viewMode={viewMode}
+            zoom={pdfZoom}
           />
         )}
 
@@ -835,6 +1258,7 @@ export default function SlideViewerDialog({
               <button
                 aria-label={tr(language, 'Next page', 'পরের পৃষ্ঠা')}
                 className={iconButton}
+                disabled={numPages > 0 && page >= numPages}
                 onClick={() => goToPage(page + 1)}
                 type="button"
               >
@@ -876,10 +1300,20 @@ export default function SlideViewerDialog({
                 if (event.key !== 'Enter') return
                 const target = Number.parseInt(jumpInput, 10)
                 setShowJumpDialog(false)
-                if (Number.isFinite(target) && target >= 1) goToPage(target)
+                if (
+                  Number.isFinite(target) &&
+                  target >= 1 &&
+                  (numPages === 0 || target <= numPages)
+                )
+                  goToPage(target)
               }}
               value={jumpInput}
             />
+            {numPages > 0 && (
+              <p className="mt-2 text-center text-xs font-semibold text-slate-400">
+                {pageLabel}
+              </p>
+            )}
             <button
               className="mt-3 w-full rounded-2xl bg-white/10 px-4 py-2.5 text-sm font-bold"
               onClick={() => {
@@ -904,7 +1338,12 @@ export default function SlideViewerDialog({
                   const target = Number.parseInt(jumpInput, 10)
                   setShowJumpDialog(false)
                   // Android: an out-of-range entry just dismisses.
-                  if (Number.isFinite(target) && target >= 1) goToPage(target)
+                  if (
+                    Number.isFinite(target) &&
+                    target >= 1 &&
+                    (numPages === 0 || target <= numPages)
+                  )
+                    goToPage(target)
                 }}
                 type="button"
               >

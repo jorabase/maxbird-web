@@ -1532,6 +1532,325 @@ async function handleLiveWsEndpoint(request: Request): Promise<Response> {
   return json({ endpoint: LIVE_DEFAULT_WS_URL })
 }
 
+// Lesson stream proxy (GET /api/stream?url=<https-url>).
+//
+// Android ShikhoPlayerManager sends Referer https://shikho.com/ and
+// Origin https://shikho.com to the CDN; a browser cannot set those headers
+// and instead sends this site's referer, which the CDN rejects (403/CORS),
+// leaving hls.js retrying behind a permanent "loading class" spinner. This
+// route fetches the stream server-side with the Shikho Referer/Origin and
+// the browser's own User-Agent passed through (never an Android-app
+// identity), then rewrites HLS playlist URIs back through itself so variant
+// playlists, segments, keys and init maps get the same treatment.
+//
+// It is not an open proxy: a signed-in session cookie is required, only
+// https targets are fetched, and localhost / private / link-local hosts
+// (including redirect hops) are refused. The session cookie itself is never
+// forwarded upstream.
+function isBlockedIpv4(octets: number[]): boolean {
+  const [a, b, c] = octets
+  return (
+    a === 0 || // 0.0.0.0/8 "this host"
+    a === 10 || // private
+    a === 127 || // loopback
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 shared/CGNAT
+    (a === 169 && b === 254) || // link-local (incl. cloud metadata)
+    (a === 172 && b >= 16 && b <= 31) || // private
+    (a === 192 && b === 0 && c === 0) || // 192.0.0.0/24 protocol assignments
+    (a === 192 && b === 0 && c === 2) || // TEST-NET-1
+    (a === 192 && b === 88 && c === 99) || // 6to4 relay (deprecated)
+    (a === 192 && b === 168) || // private
+    (a === 198 && (b === 18 || b === 19)) || // benchmarking
+    (a === 198 && b === 51 && c === 100) || // TEST-NET-2
+    (a === 203 && b === 0 && c === 113) || // TEST-NET-3
+    a >= 224 // multicast + reserved + broadcast
+  )
+}
+
+function parseIpv4(host: string): number[] | null {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (!match) return null
+  const octets = match.slice(1).map(Number)
+  return octets.some((octet) => octet > 255) ? null : octets
+}
+
+function isBlockedIpv6(host: string): boolean {
+  // Embedded IPv4 forms: ::ffff:192.168.0.1 (mapped) etc.
+  const embedded = /:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(host)?.[1]
+  let normalized = host
+  if (embedded) {
+    const octets = parseIpv4(embedded)
+    if (!octets || isBlockedIpv4(octets)) return true
+    const hi = ((octets[0] << 8) | octets[1]).toString(16)
+    const lo = ((octets[2] << 8) | octets[3]).toString(16)
+    normalized = `${host.slice(0, host.length - embedded.length)}${hi}:${lo}`
+  }
+  const halves = normalized.split('::')
+  if (halves.length > 2) return true
+  const head = halves[0] ? halves[0].split(':') : []
+  const tail =
+    halves.length === 2 && halves[1] ? halves[1].split(':') : []
+  if (halves.length === 1 && head.length !== 8) return true
+  if (head.length + tail.length > 8) return true
+  const groups = [
+    ...head,
+    ...Array.from({ length: 8 - head.length - tail.length }, () => '0'),
+    ...tail,
+  ].map((group) => Number.parseInt(group || '0', 16))
+  if (groups.some((group) => !Number.isInteger(group) || group < 0 || group > 0xffff)) {
+    return true
+  }
+  const [g0, g1] = groups
+  const isLoopbackOrUnspecified =
+    groups.slice(0, 7).every((group) => group === 0) && groups[7] <= 1
+  // IPv4 embedded in the last 32 bits: ::ffff:0:0/96 mapped and
+  // 64:ff9b::/96 NAT64; in groups 1-2 for 2002::/16 6to4.
+  const mappedIpv4 =
+    groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff
+      ? [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff]
+      : g0 === 0x0064 && g1 === 0xff9b
+        ? [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff]
+        : g0 === 0x2002
+          ? [g1 >> 8, g1 & 0xff, groups[2] >> 8, groups[2] & 0xff]
+          : null
+  return (
+    isLoopbackOrUnspecified ||
+    (g0 & 0xfe00) === 0xfc00 || // fc00::/7 unique-local
+    (g0 & 0xffc0) === 0xfe80 || // fe80::/10 link-local
+    (g0 & 0xffc0) === 0xfec0 || // fec0::/10 site-local (deprecated)
+    (g0 & 0xff00) === 0xff00 || // multicast
+    (g0 === 0x2001 && g1 === 0x0db8) || // documentation
+    (mappedIpv4 !== null && isBlockedIpv4(mappedIpv4))
+  )
+}
+
+function isBlockedStreamHost(hostname: string): boolean {
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '')
+  if (!host) return true
+  if (host.includes(':')) return isBlockedIpv6(host)
+  const ipv4 = parseIpv4(host)
+  if (ipv4) return isBlockedIpv4(ipv4)
+  if (/^[\d.]+$/.test(host)) return true // malformed numeric host
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    !host.includes('.') // single-label intranet name, never a public CDN
+  )
+}
+
+/** Absolute https URL safe to fetch, or null (bad scheme/credentials/host). */
+function allowedStreamUrl(raw: string, base?: string): URL | null {
+  let url: URL
+  try {
+    url = base ? new URL(raw, base) : new URL(raw)
+  } catch {
+    return null
+  }
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    isBlockedStreamHost(url.hostname)
+  ) {
+    return null
+  }
+  return url
+}
+
+function proxiedPlaylistUri(uri: string, playlistUrl: URL): string | null {
+  // Leave EXT-X-DEFINE variable references ({$name}) untouched: resolving
+  // them as relative paths would corrupt the playlist.
+  if (!uri || uri.includes('{$')) return null
+  const absolute = allowedStreamUrl(uri, playlistUrl.toString())
+  return absolute
+    ? `/api/stream?url=${encodeURIComponent(absolute.toString())}`
+    : null
+}
+
+function rewritePlaylist(text: string, playlistUrl: URL): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      const cr = line.endsWith('\r') ? '\r' : ''
+      const core = cr ? line.slice(0, -1) : line
+      const trimmed = core.trim()
+      if (!trimmed) return line
+      if (trimmed.startsWith('#')) {
+        // URI="..." attributes: EXT-X-KEY, EXT-X-MAP, EXT-X-MEDIA,
+        // EXT-X-I-FRAME-STREAM-INF, EXT-X-PART, etc.
+        const rewritten = core.replace(
+          /(^|[,:\s])URI=(["'])([^"']*)\2/g,
+          (match, prefix: string, quote: string, uri: string) => {
+            const proxied = proxiedPlaylistUri(uri.trim(), playlistUrl)
+            return proxied ? `${prefix}URI=${quote}${proxied}${quote}` : match
+          },
+        )
+        return `${rewritten}${cr}`
+      }
+      // Bare URI line: variant playlist or media segment.
+      const proxied = proxiedPlaylistUri(trimmed, playlistUrl)
+      return proxied ? `${proxied}${cr}` : line
+    })
+    .join('\n')
+}
+
+const STREAM_CONTENT_TYPES: Record<string, string> = {
+  '.m3u8': 'application/vnd.apple.mpegurl',
+  '.ts': 'video/mp2t',
+  '.m4s': 'video/iso.segment',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.mkv': 'video/x-matroska',
+  '.mp3': 'audio/mpeg',
+  '.aac': 'audio/aac',
+  '.m4a': 'audio/mp4',
+  '.vtt': 'text/vtt',
+}
+
+function streamContentType(target: URL, upstreamType: string): string {
+  const path = target.pathname.toLowerCase()
+  for (const [extension, type] of Object.entries(STREAM_CONTENT_TYPES)) {
+    if (path.endsWith(extension)) return type
+  }
+  // Unknown extension (segment/key names vary): keep an upstream media
+  // type, but never serve upstream HTML/JSON/etc. from this origin.
+  const type = upstreamType.split(';')[0].trim().toLowerCase()
+  if (
+    type.startsWith('video/') ||
+    type.startsWith('audio/') ||
+    type === 'application/vnd.apple.mpegurl' ||
+    type === 'application/x-mpegurl' ||
+    type === 'application/octet-stream'
+  ) {
+    return type
+  }
+  return 'application/octet-stream'
+}
+
+async function handleStream(
+  request: Request,
+  cookies: Record<string, string>,
+): Promise<Response> {
+  if (!cookies.mb_access_token) {
+    return json({ error: 'Please sign in first.' }, 401)
+  }
+  const rawUrl = new URL(request.url).searchParams.get('url') ?? ''
+  if (!rawUrl) return json({ error: 'url is required' }, 400)
+  let target: URL
+  try {
+    target = new URL(rawUrl)
+  } catch {
+    return json({ error: 'Invalid stream url' }, 400)
+  }
+  if (target.protocol !== 'https:' || target.username || target.password) {
+    return json({ error: 'Only https stream urls are allowed' }, 400)
+  }
+  if (isBlockedStreamHost(target.hostname)) {
+    return json({ error: 'Stream host is not allowed' }, 403)
+  }
+
+  const headers = new Headers({
+    Referer: 'https://shikho.com/',
+    Origin: 'https://shikho.com',
+    Accept: request.headers.get('Accept') ?? '*/*',
+  })
+  // Browser User-Agent passes through unchanged; no app impersonation.
+  const userAgent = request.headers.get('User-Agent')
+  if (userAgent) headers.set('User-Agent', userAgent)
+  const range = request.headers.get('Range')
+  if (range) {
+    headers.set('Range', range)
+    const ifRange = request.headers.get('If-Range')
+    if (ifRange) headers.set('If-Range', ifRange)
+  }
+
+  // Redirects are followed manually so every hop is re-validated against
+  // the https / blocked-host rules instead of trusting the first URL.
+  let current = target
+  let upstream: Response | null = null
+  for (let hop = 0; hop <= 5; hop += 1) {
+    try {
+      upstream = await fetch(current.toString(), {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+      })
+    } catch {
+      return json({ error: 'Could not reach the video server.' }, 502)
+    }
+    if (![301, 302, 303, 307, 308].includes(upstream.status)) break
+    const location = upstream.headers.get('Location')
+    if (!location) break
+    await upstream.body?.cancel().catch(() => undefined)
+    upstream = null
+    if (hop === 5) return json({ error: 'Too many video redirects.' }, 502)
+    const next = allowedStreamUrl(location, current.toString())
+    if (!next) {
+      return json({ error: 'Video server redirect was blocked.' }, 502)
+    }
+    current = next
+  }
+  if (!upstream) return json({ error: 'Could not reach the video server.' }, 502)
+
+  const upstreamType = upstream.headers.get('Content-Type') ?? ''
+  const isPlaylist =
+    upstream.status === 200 &&
+    (current.pathname.toLowerCase().endsWith('.m3u8') ||
+      upstreamType.toLowerCase().includes('mpegurl'))
+  if (isPlaylist) {
+    const text = await upstream.text().catch(() => '')
+    if (!text.replace(/^\uFEFF/, '').trimStart().startsWith('#EXTM3U')) {
+      return json({ error: 'Invalid video playlist.' }, 502)
+    }
+    return new Response(rewritePlaylist(text, current), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Cross-Origin-Resource-Policy': 'same-origin',
+      },
+    })
+  }
+
+  const responseHeaders = new Headers({
+    'Content-Type': streamContentType(current, upstreamType),
+    // Segments/progressive files may be cached by this browser only;
+    // a shared cache must never serve authenticated stream bytes.
+    'Cache-Control': upstream.ok ? 'private, max-age=3600' : 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  })
+  for (const name of ['Content-Range', 'Accept-Ranges', 'ETag', 'Last-Modified']) {
+    const value = upstream.headers.get(name)
+    if (value) responseHeaders.set(name, value)
+  }
+  if (upstream.headers.has('Content-Range') && !responseHeaders.has('Accept-Ranges')) {
+    responseHeaders.set('Accept-Ranges', 'bytes')
+  }
+  // fetch() hands us a decoded body, so a compressed length/encoding pair
+  // from upstream would no longer describe the bytes being sent.
+  const encoding = (upstream.headers.get('Content-Encoding') ?? '').toLowerCase()
+  const contentLength = upstream.headers.get('Content-Length')
+  if (contentLength && (!encoding || encoding === 'identity')) {
+    responseHeaders.set('Content-Length', contentLength)
+  }
+  return new Response(upstream.body, {
+    status: upstream.status,
+    statusText: upstream.statusText,
+    headers: responseHeaders,
+  })
+}
+
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context
   const url = new URL(request.url)
@@ -1563,6 +1882,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
     if (route.startsWith('library/') && request.method === 'GET') {
       return handleLibrary(route, request, env)
+    }
+
+    if (route === 'stream') {
+      if (request.method !== 'GET') {
+        return json({ error: 'Method not allowed' }, 405)
+      }
+      return handleStream(request, cookies)
     }
 
     if (route.startsWith('shikho/auth/') && request.method === 'POST') {
