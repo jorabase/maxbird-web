@@ -40,52 +40,6 @@ export interface UserPrioritySubjectsPayload {
   subject_progress_cards?: SubjectProgressCardItem[] | null
 }
 
-const SUBJECT_PROGRESS_CARDS_SELECTION = `
-            subject_progress_cards {
-              subject_id
-              subject_name
-              subject_icon
-              running_chapters {
-                chapter_id
-                title
-                completed_classes_count
-                total_classes_count
-                next_exam_start_time
-                is_urgency_active
-                is_live_exam_completed
-                progress_percentage
-                status
-              }
-            }`
-
-/**
- * Home UI helper: subject_progress_cards from UserPrioritySubjects.
- * Separate query (Android's own UserPrioritySubjects selection does not
- * include the cards), so a schema without them returns [] instead of
- * breaking the subject-filter fallback above.
- */
-export async function fetchSubjectProgressCards(
-  programId: string,
-): Promise<SubjectProgressCardItem[]> {
-  try {
-    const response = await shikhoApi.graphql<{
-      userPrioritySubjects?: UserPrioritySubjectsPayload | null
-    }>(
-      'UserPrioritySubjects',
-      `query UserPrioritySubjects($academic_program_id: String!) {
-        userPrioritySubjects(academic_program_id: $academic_program_id) {
-          id
-          academic_program_id${SUBJECT_PROGRESS_CARDS_SELECTION}
-        }
-      }`,
-      { academic_program_id: programId },
-    )
-    return response.data?.userPrioritySubjects?.subject_progress_cards ?? []
-  } catch {
-    return []
-  }
-}
-
 const keyFor = (programId: string) => `priority_subjects_${programId}`
 
 export function getSelectedSubjectCodes(programId: string): Set<string> | null {

@@ -1133,6 +1133,9 @@ export async function fetchLiveClassDetails(
 
   const standard = await fetchLiveClassDetailsOnce(
     liveClassId,
+    // CourseRepository.getLiveClassDetails standard query, exact Android
+    // selection (no recording/stream/video/url/hls urls, no instructor,
+    // teacher/topics limited to the fields Android requests).
     `query GetAcademicLiveClassDetails($id: String!) {
       academicProgramLiveClass(id: $id) {
         batch_ids
@@ -1143,18 +1146,12 @@ export async function fetchLiveClassDetails(
         id
         on_going
         playback_url
-        recording_url
-        stream_url
-        video_url
-        url
-        hls_url
         start_time
         study_materials { file_url id name }
         subject { code color_code display display_bn icon }
-        teacher { bio id first_name last_name name avatar marketing_avatar image subject designation marketing_points subjects university_degree }
-        instructor { bio id first_name last_name name avatar marketing_avatar image subject designation marketing_points subjects university_degree }
+        teacher { bio id marketing_avatar marketing_points name subjects university_degree }
         title
-        topics { id name title description }
+        topics { id name }
       }
     }`,
   )

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
   BadgeCheck,
@@ -30,8 +30,9 @@ import { formatAvatarUrl } from '../lib/avatar'
 import {
   fetchAcademicPrograms,
   fetchCourseCommerceStatus,
-  fetchProgramPhases,
+  fetchProgramPhasesForHome,
   isCourseActivelyUnlocked,
+  joinCoursesOnShikhoServerInBackground,
   type EnrolledProgram,
   resolveHomePhase,
 } from '../lib/courses'
@@ -191,11 +192,13 @@ export default function HomePage({
   onOpenCourses,
   onOpenLesson,
   onShowRoutineChange,
+  onActiveProgramSwitch,
 }: {
   profile?: CourseProfile
   userId: string
   canViewProfiles?: boolean
   showRoutine?: boolean
+  onActiveProgramSwitch?: () => void
   onOpenCourses: () => void
   onOpenLibrary: () => void
   onOpenLesson: (context: Omit<LessonOpenContext, 'nonce'>) => void
@@ -219,6 +222,8 @@ export default function HomePage({
     } catch { return { key: '', ts: 0 } }
   })
   const noticePopupCheckedRef = useRef(false)
+  const queryClient = useQueryClient()
+  const backgroundJoinAttemptedRef = useRef<Set<string>>(new Set())
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = effectiveAcademicBatchId(className, profile?.passing_year)
   // HomeScreen displayName: first name, else full name, else Student;
@@ -309,6 +314,53 @@ export default function HomePage({
     return { activePrograms: active, lockedCount: combined.length - active.length }
   }, [commerceQuery.data, programsQuery.data])
 
+  // CourseViewModel.fetchEnrolledPrograms background auto-join (Home is
+  // where programs+commerce first load): admin-unlocked courses not yet
+  // joined on the Shikho server are joined sequentially in the background;
+  // raw enrolled ids count as joined. On a join, reload
+  // programs/phases/subjects/chapters/lessons.
+  useEffect(() => {
+    if (!programsQuery.isSuccess || !commerceQuery.isSuccess) return
+    const targets = activePrograms.filter(
+      (program) => !backgroundJoinAttemptedRef.current.has(program.id),
+    )
+    if (!targets.length) return
+    for (const program of targets) {
+      backgroundJoinAttemptedRef.current.add(program.id)
+    }
+    void joinCoursesOnShikhoServerInBackground({
+      programs: targets,
+      rawEnrolledIds: (programsQuery.data?.enrolled ?? []).map(
+        (program) => program.id,
+      ),
+      phone: profile?.user?.phone,
+      userId,
+      language,
+    }).then((newlyJoined) => {
+      if (!newlyJoined.length) return
+      for (const queryKey of [
+        ['academic-programs'],
+        ['course-commerce'],
+        ['program-phases'],
+        ['academic-subjects'],
+        ['priority-subjects'],
+        ['program-chapters'],
+        ['chapter-lessons'],
+        ['home-weekly-routine'],
+      ]) {
+        void queryClient.invalidateQueries({ queryKey })
+      }
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activePrograms,
+    programsQuery.isSuccess,
+    programsQuery.data,
+    commerceQuery.isSuccess,
+    profile?.user?.phone,
+    userId,
+  ])
+
   // HomeViewModel.fetchAcademicPrograms: saved id -> in-memory id ->
   // saved title_bn -> first unlocked program.
   const selectedProgram =
@@ -334,9 +386,9 @@ export default function HomePage({
   }, [programsQuery.isSuccess, commerceQuery.isSuccess, selectedProgram?.id, lockedCount])
 
   const phasesQuery = useQuery({
-    queryKey: ['program-phases', selectedProgram?.id],
+    queryKey: ['program-phases', 'home', selectedProgram?.id],
     enabled: Boolean(selectedProgram?.id),
-    queryFn: () => fetchProgramPhases(selectedProgram!.id),
+    queryFn: () => fetchProgramPhasesForHome(selectedProgram!.id),
   })
   const phasesSettled = phasesQuery.isSuccess || phasesQuery.isError
   const effectivePhaseId = resolveHomePhase(phasesQuery.data ?? [])?.id ?? ''
@@ -931,6 +983,7 @@ export default function HomePage({
                         // program (old phase cleared on change), reset
                         // routine/subjects for the new course.
                         saveActiveProgramFromHome(program)
+                        onActiveProgramSwitch?.()
                         setSavedProgramTitleBn(program.title_bn ?? null)
                         setSubjectSelectionOverride(null)
                         setSelectedProgramId(program.id)

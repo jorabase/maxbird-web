@@ -1016,6 +1016,10 @@ function MainApp({
             nonce: Date.now(),
           })
         }
+      } else {
+        // Plain tab route (e.g. #/courses, #/home): no explicit context,
+        // so a stale deep-link context must not re-apply on remount.
+        setRouteContext(null)
       }
     }
     window.addEventListener('hashchange', applyRoute)
@@ -1068,6 +1072,9 @@ function MainApp({
       return
     }
     setTabDirection(tabOrder.indexOf(next) >= tabOrder.indexOf(tab) ? 'forward' : 'back')
+    // Tab navigation carries no explicit course context: clear any stale
+    // deep-link routeContext so Courses does not re-apply an old course.
+    if (next === 'courses' || next === 'home') setRouteContext(null)
     setTab(next)
     if (next !== 'home') setShowRoutine(false)
     navigateHash(tabHash(next))
@@ -1219,6 +1226,7 @@ function MainApp({
         {tab === 'home' && (
           <HomePage
             canViewProfiles={canViewProfiles}
+            onActiveProgramSwitch={() => setRouteContext(null)}
             onOpenCourses={() => goTab('courses')}
             onOpenLesson={openLesson}
             onOpenLibrary={() => goTab('library')}

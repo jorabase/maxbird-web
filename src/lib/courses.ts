@@ -2,7 +2,7 @@
 // CourseCommerceRepository.kt and SyllabusUtils.kt.
 // GraphQL operations, variables, status names and branch direction match Android.
 
-import { getWebDeviceId, shikhoApi } from './api'
+import { ApiError, getWebDeviceId, shikhoApi } from './api'
 
 export interface ProgramSubject {
   code?: string
@@ -1431,46 +1431,39 @@ const PHASE_ITEM_FIELDS = `
           report_exists
           report_version`
 
-// ApiModels.ProgramPhasesData carries both programPhasesByStudent and
-// programPhases. Android queries only the former; web falls back to the
-// latter (separate query, so a schema without it cannot break the primary)
-// only when programPhasesByStudent is null.
-async function fetchProgramPhasesWithFallback(
+// ProgramPhasesByStudent, split exactly as Android calls it:
+// CourseRepository.getProgramPhases (Courses + enrollment details) sends
+// only $program_id — no course_progress_percentage variable or argument.
+// HomeViewModel.fetchWeeklyRoutine/fetchMonthlyRoutine send
+// course_progress_percentage: true. Android queries programPhasesByStudent
+// only; there is no programPhases fallback root field.
+async function fetchProgramPhasesVariant(
   programId: string,
+  withCourseProgress: boolean,
 ): Promise<PhaseItem[]> {
   const response = await shikhoApi.graphql<{
     programPhasesByStudent?: { data?: PhaseItem[] } | null
   }>(
     'ProgramPhasesByStudent',
-    `query ProgramPhasesByStudent($program_id: String!, $course_progress_percentage: Boolean) {
-      programPhasesByStudent(program_id: $program_id, course_progress_percentage: $course_progress_percentage) {
-        data { ${PHASE_ITEM_FIELDS}
-        }
-      }
-    }`,
-    { program_id: programId, course_progress_percentage: true },
+    withCourseProgress
+      ? `query ProgramPhasesByStudent($program_id: String!, $course_progress_percentage: Boolean) {
+          programPhasesByStudent(program_id: $program_id, course_progress_percentage: $course_progress_percentage) {
+            data { ${PHASE_ITEM_FIELDS}
+            }
+          }
+        }`
+      : `query ProgramPhasesByStudent($program_id: String!) {
+          programPhasesByStudent(program_id: $program_id) {
+            data { ${PHASE_ITEM_FIELDS}
+            }
+          }
+        }`,
+    withCourseProgress
+      ? { program_id: programId, course_progress_percentage: true }
+      : { program_id: programId },
   )
   if (response.data?.programPhasesByStudent) {
     return response.data.programPhasesByStudent.data ?? []
-  }
-  try {
-    const fallback = await shikhoApi.graphql<{
-      programPhases?: { data?: PhaseItem[] } | null
-    }>(
-      'ProgramPhasesByStudent',
-      `query ProgramPhasesByStudent($program_id: String!, $course_progress_percentage: Boolean) {
-        programPhases(program_id: $program_id, course_progress_percentage: $course_progress_percentage) {
-          data { ${PHASE_ITEM_FIELDS}
-          }
-        }
-      }`,
-      { program_id: programId, course_progress_percentage: true },
-    )
-    if (fallback.data?.programPhases) {
-      return fallback.data.programPhases.data ?? []
-    }
-  } catch {
-    /* keep the primary result/error below */
   }
   if (response.errors?.length) {
     throw new Error(response.errors.map((error) => error.message).filter(Boolean).join(', '))
@@ -1479,15 +1472,19 @@ async function fetchProgramPhasesWithFallback(
 }
 
 export async function fetchProgramPhases(programId: string): Promise<PhaseItem[]> {
-  return fetchProgramPhasesWithFallback(programId)
+  return fetchProgramPhasesVariant(programId, false)
 }
 
-// CourseEnrollmentDetailsScreen's own ProgramPhasesByStudent query; web
-// selects the full PhaseItem fields here too (same fallback as above).
+export async function fetchProgramPhasesForHome(programId: string): Promise<PhaseItem[]> {
+  return fetchProgramPhasesVariant(programId, true)
+}
+
+// CourseEnrollmentDetailsScreen's own ProgramPhasesByStudent query: same
+// Courses variant (no course_progress_percentage variable).
 export async function fetchProgramPhasesForEnrollmentDetails(
   programId: string,
 ): Promise<PhaseItem[]> {
-  return fetchProgramPhasesWithFallback(programId)
+  return fetchProgramPhasesVariant(programId, false)
 }
 
 type AcademicSubjectsResult = {
@@ -1509,16 +1506,14 @@ async function fetchAcademicSubjectsOnce(
     hasPhase
       ? `query GetAcademicSubjects($programId: String!, $phase_id: String!) {
           academicProgram(id: $programId, show_subject_progress_bar: true, phase_id: $phase_id) {
-            id
-            subjects { code color_code display display_bn icon }
+            subjects { code color_code display_bn icon }
             subjects_progress_bar { completed_chapters total_chapters code percentage }
             trial_subject_list
           }
         }`
       : `query GetAcademicSubjects($programId: String!) {
           academicProgram(id: $programId, show_subject_progress_bar: true) {
-            id
-            subjects { code color_code display display_bn icon }
+            subjects { code color_code display_bn icon }
             subjects_progress_bar { completed_chapters total_chapters code percentage }
             trial_subject_list
           }
@@ -2395,22 +2390,55 @@ function asCommerceActionResponse(
 // .generateFreeTrialEnrolment / .enrollInFreeProgram), used by
 // CourseViewModel.ensureCourseJoinedOnShikhoServer after an admin trial
 // starts and by the separate join-on-main-server action.
+// Android distinguishes a GraphQL `errors` payload (always failure) from
+// an HTTP error body: AvailTrial treats an HTTP body containing "already
+// enrolled" or "success" as success; EnrollInFreeProgram treats an HTTP
+// body containing "already enrolled" as success. The web proxy surfaces
+// HTTP failures as ApiError carrying the upstream payload.
+function httpErrorBodyText(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null
+  const payload =
+    typeof error.payload === 'string'
+      ? error.payload
+      : JSON.stringify(error.payload ?? '')
+  return `${payload} ${error.message}`
+}
+
+function httpErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const payload = error.payload as { message?: unknown } | null
+    if (payload && typeof payload.message === 'string' && payload.message.trim()) {
+      return payload.message
+    }
+  }
+  return error instanceof Error ? error.message : String(error)
+}
+
 export async function generateFreeTrialEnrolment(
   programId: string,
   userId: string,
   language: CommerceLanguage = 'bn',
 ): Promise<string> {
-  const response = await shikhoApi.graphql<{
-    generateFreeTrialEnrolment?: { message?: string }
-  }>(
-    'AvailTrial',
-    `mutation AvailTrial($program_id: String = "" , $user_id: String = "" ) {
-      generateFreeTrialEnrolment(program_id: $program_id, user_id: $user_id) {
-        message
-      }
-    }`,
-    { program_id: programId, user_id: userId },
-  )
+  let response
+  try {
+    response = await shikhoApi.graphql<{
+      generateFreeTrialEnrolment?: { message?: string }
+    }>(
+      'AvailTrial',
+      `mutation AvailTrial($program_id: String = "" , $user_id: String = "" ) {
+        generateFreeTrialEnrolment(program_id: $program_id, user_id: $user_id) {
+          message
+        }
+      }`,
+      { program_id: programId, user_id: userId },
+    )
+  } catch (error) {
+    const body = httpErrorBodyText(error)
+    if (body && (/already enrolled/i.test(body) || /success/i.test(body))) {
+      return 'success'
+    }
+    throw new Error(httpErrorMessage(error))
+  }
   if (response.errors?.length) {
     const errMsg = response.errors
       .map((error) => error.message)
@@ -2428,32 +2456,56 @@ export async function enrollInFreeProgram(
   programId: string,
   language: CommerceLanguage = 'bn',
 ): Promise<string> {
-  const response = await shikhoApi.graphql<{
-    enrollInFreeProgram?: { message?: string }
-  }>(
-    'EnrollInFreeProgram',
-    `mutation EnrollInFreeProgram($academic_program_id: String!) {
-      enrollInFreeProgram(academic_program_id: $academic_program_id) {
-        message
-      }
-    }`,
-    { academic_program_id: programId },
-  )
+  let response
+  try {
+    response = await shikhoApi.graphql<{
+      enrollInFreeProgram?: { message?: string }
+    }>(
+      'EnrollInFreeProgram',
+      `mutation EnrollInFreeProgram($academic_program_id: String!) {
+        enrollInFreeProgram(academic_program_id: $academic_program_id) {
+          message
+        }
+      }`,
+      { academic_program_id: programId },
+    )
+  } catch (error) {
+    const body = httpErrorBodyText(error)
+    if (body && /already enrolled/i.test(body)) {
+      return 'user already enrolled in this academic program'
+    }
+    throw new Error(httpErrorMessage(error))
+  }
   if (response.errors?.length) {
     const errMsg = response.errors
       .map((error) => error.message)
       .filter(Boolean)
       .join(', ')
-    // Android HttpException branch: "already enrolled" counts as success.
-    if (errMsg.toLowerCase().includes('already enrolled')) {
-      return 'user already enrolled in this academic program'
-    }
     throw new Error(
       errMsg ||
         commerceTr(language, 'Server error occurred', 'সার্ভার থেকে ত্রুটি এসেছে'),
     )
   }
   return response.data?.enrollInFreeProgram?.message || 'success'
+}
+
+// CourseViewModel.getSavedShikhoServerJoinedIds(): joined_ids_<phone>
+// (normalized phone, "default" when blank). Read side of the set
+// markCourseJoinedOnShikhoServer writes.
+export function getSavedShikhoServerJoinedIds(
+  phone: string | null | undefined,
+): Set<string> {
+  try {
+    const phoneKey = normalizePhone(phone) || 'default'
+    const parsed = JSON.parse(storageGet(`joined_ids_${phoneKey}`) ?? '[]') as unknown
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((id): id is string => typeof id === 'string')
+        : [],
+    )
+  } catch {
+    return new Set()
+  }
 }
 
 function markCourseJoinedOnShikhoServer(phone: string | null | undefined, programId: string) {
@@ -2518,6 +2570,65 @@ export async function ensureCourseJoinedOnShikhoServer(input: {
       throw trialError
     }
   }
+}
+
+// CourseViewModel.fetchEnrolledPrograms background auto-join: raw
+// enrolled_programs ids are already joined on the Shikho server (marked
+// locally); admin-unlocked courses not yet joined are joined sequentially
+// in the background, errors swallowed. openCourse does the same for the
+// single opened course. The in-flight guard keeps Home + Courses (and a
+// course-open click) from double-joining the same program; it never
+// rewrites enrolment — it only calls the same AvailTrial /
+// EnrollInFreeProgram mutations Android calls.
+const shikhoServerJoinInFlight = new Set<string>()
+
+export function markRawEnrolledIdsJoinedOnShikhoServer(
+  phone: string | null | undefined,
+  rawEnrolledIds: Iterable<string>,
+): void {
+  for (const programId of rawEnrolledIds) {
+    markCourseJoinedOnShikhoServer(phone, programId)
+  }
+}
+
+export async function joinCoursesOnShikhoServerInBackground(input: {
+  programs: Array<{ id: string; is_free?: boolean }>
+  rawEnrolledIds?: Iterable<string>
+  phone?: string | null
+  userId: string
+  language?: CommerceLanguage
+}): Promise<string[]> {
+  if (input.rawEnrolledIds) {
+    markRawEnrolledIdsJoinedOnShikhoServer(input.phone, input.rawEnrolledIds)
+  }
+  const joined = getSavedShikhoServerJoinedIds(input.phone)
+  const phoneKey = normalizePhone(input.phone) || 'default'
+  const targets = input.programs.filter(
+    (program) =>
+      program.id.trim() &&
+      !joined.has(program.id) &&
+      !shikhoServerJoinInFlight.has(`${phoneKey}:${program.id}`),
+  )
+  const newlyJoined: string[] = []
+  for (const program of targets) {
+    const guardKey = `${phoneKey}:${program.id}`
+    shikhoServerJoinInFlight.add(guardKey)
+    try {
+      await ensureCourseJoinedOnShikhoServer({
+        programId: program.id,
+        isFreeCourse: program.is_free === true,
+        userId: input.userId,
+        phone: input.phone,
+        language: input.language,
+      })
+      newlyJoined.push(program.id)
+    } catch {
+      /* Android swallows background join failures */
+    } finally {
+      shikhoServerJoinInFlight.delete(guardKey)
+    }
+  }
+  return newlyJoined
 }
 
 function commerceActionAccount(input: {

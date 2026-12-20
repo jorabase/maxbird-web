@@ -151,7 +151,7 @@ export default function NotificationSettingsPanel({
     )
   }, [commerceQuery.data, programsQuery.data])
   const phasesQuery = useQuery({
-    queryKey: ['program-phases', activeProgram?.id],
+    queryKey: ['program-phases', 'courses', activeProgram?.id],
     enabled: Boolean(activeProgram?.id),
     queryFn: () => fetchProgramPhases(activeProgram!.id),
   })

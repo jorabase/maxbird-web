@@ -765,7 +765,7 @@ export async function fetchCqInfoOfModelTest(sessionId: string): Promise<CqSessi
     `query GetCqInfoOfModelTest($session_id: String!) {
       getCqSession(session_id: $session_id) {
         session { title u_code exam_id submission_end_time expiry_time stage
-          question_answer { is_submitted id given_answers { page_no file_id upload_status original_file_info { file_id page_no url upload_status } } }
+          question_answer { is_submitted id }
           questions { id question_no title markdown_version total_marks sub_questions { question marks } } }
       }
     }`,

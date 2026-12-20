@@ -54,14 +54,21 @@ export function saveActiveProgram(input: {
 }): void {
   try {
     const oldProgramId = getActiveProgramId()
+    const programChanged = oldProgramId != null && oldProgramId !== input.programId
     localStorage.setItem(KEY_ID, input.programId)
     localStorage.setItem(LEGACY_KEY_ID, input.programId)
+    // Course changed with a blank title/batch/class: drop the old course's
+    // values so another course's batch/title/class can never leak into
+    // the new course (same rule as the phase below).
     if (input.titleBn?.trim()) localStorage.setItem(KEY_TITLE_BN, input.titleBn)
+    else if (programChanged) localStorage.removeItem(KEY_TITLE_BN)
     if (input.batchId?.trim()) localStorage.setItem(KEY_BATCH_ID, input.batchId)
+    else if (programChanged) localStorage.removeItem(KEY_BATCH_ID)
     if (input.classCode?.trim()) localStorage.setItem(KEY_CLASS_CODE, input.classCode)
+    else if (programChanged) localStorage.removeItem(KEY_CLASS_CODE)
     if (input.phaseId?.trim()) {
       localStorage.setItem(KEY_PHASE_ID, input.phaseId)
-    } else if (oldProgramId != null && oldProgramId !== input.programId) {
+    } else if (programChanged) {
       // Course changed: drop the old course's phase so it cannot mix
       // into the new course (SessionManager.saveActiveProgram).
       localStorage.removeItem(KEY_PHASE_ID)

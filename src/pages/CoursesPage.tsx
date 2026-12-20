@@ -1,11 +1,12 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, BookOpen, CheckCircle2, ChevronRight, CircleCheck, ClipboardList, Clock, Compass, Inbox, LayoutGrid, LockKeyhole, PlayCircle, RefreshCw, SlidersHorizontal, Sparkles, Tv } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, BadgeCheck, BookOpen, CheckCircle2, ChevronRight, CircleCheck, ClipboardList, Clock, Compass, Gift, Inbox, LayoutGrid, LockKeyhole, PlayCircle, RefreshCw, SlidersHorizontal, Sparkles, Tv } from 'lucide-react'
 import {
   academicChapterAltId,
   academicChapterEffectiveName,
   academicChapterPrimaryId,
   courseCommerceDetail,
+  ensureCourseJoinedOnShikhoServer,
   fetchAcademicPrograms,
   fetchAcademicSubjects,
   fetchCourseCommerceStatus,
@@ -13,7 +14,9 @@ import {
   fetchProgramChapters,
   fetchProgramPhases,
   formatTakaBn,
+  getSavedShikhoServerJoinedIds,
   isCourseActivelyUnlocked,
+  joinCoursesOnShikhoServerInBackground,
   remainingTrialTimeText,
   resolveCourseAccessState,
   toLocalizedDigits,
@@ -23,7 +26,11 @@ import {
   resolveCurrentPhase,
 } from '../lib/courses'
 import { effectiveAcademicBatchId, effectiveAcademicVendor } from '../lib/syllabus'
-import { getActiveProgramBatchId } from '../lib/activeProgram'
+import {
+  getActiveProgramBatchId,
+  getActiveProgramId,
+  saveActiveProgramPhaseId,
+} from '../lib/activeProgram'
 import {
   examSessionId,
   fetchChapterLessons,
@@ -125,6 +132,94 @@ function accessLabel(state: string, language: 'bn' | 'en'): string {
   }
 }
 
+
+/**
+ * CourseSubjectsScreen.ShikhoServerEnrollmentSection: joined badge with a
+ * Sync (resync) pill, otherwise the Activate Free Access button. Shown on
+ * both active and locked course cards; trial days from the program's
+ * trial_duration, defaulting to 3 exactly like Android.
+ */
+function ShikhoServerEnrollmentSection({
+  program,
+  isJoined,
+  isJoining,
+  language,
+  onJoin,
+}: {
+  program: Program
+  isJoined: boolean
+  isJoining: boolean
+  language: 'bn' | 'en'
+  onJoin: () => void
+}) {
+  const isFreeCourse = program.is_free === true
+  const trialDays =
+    program.trial_duration != null && program.trial_duration > 0
+      ? program.trial_duration
+      : 3
+  if (isJoined) {
+    return (
+      <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/60 bg-emerald-950/65 px-3 py-2">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-emerald-500/25 text-emerald-300">
+            <BadgeCheck size={14} />
+          </span>
+          <span className="truncate text-xs font-bold text-emerald-50">
+            {isFreeCourse
+              ? tr(language, 'Free Access Active', 'ফ্রি ক্লাস অ্যাক্সেস সক্রিয়')
+              : tr(
+                  language,
+                  `${trialDays}-Day Free Access Active`,
+                  `${toLocalizedDigits(trialDays, language)} দিনের ফ্রি অ্যাক্সেস সক্রিয়`,
+                )}
+          </span>
+        </span>
+        <button
+          aria-label={tr(language, 'Resync', 'পুনরায় সিঙ্ক')}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/35 bg-white/15 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-white/25 disabled:opacity-60"
+          disabled={isJoining}
+          onClick={onJoin}
+          type="button"
+        >
+          <RefreshCw className={isJoining ? 'animate-spin' : ''} size={13} />
+          {!isJoining && tr(language, 'Sync', 'সিঙ্ক')}
+        </button>
+      </div>
+    )
+  }
+  return (
+    <button
+      className="mt-3 flex w-full items-center justify-center gap-2 rounded-[22px] border border-sky-400/70 bg-slate-950/80 px-3.5 py-2.5 text-[13px] font-extrabold text-white shadow transition hover:brightness-125 disabled:opacity-70"
+      disabled={isJoining}
+      onClick={onJoin}
+      type="button"
+    >
+      {isJoining ? (
+        <>
+          <RefreshCw className="animate-spin text-sky-400" size={17} />
+          {tr(language, 'Activating free access...', 'ফ্রি অ্যাক্সেস চালু হচ্ছে...')}
+        </>
+      ) : (
+        <>
+          {isFreeCourse ? (
+            <Sparkles className="text-emerald-400" size={18} />
+          ) : (
+            <Gift className="text-amber-400" size={18} />
+          )}
+          <span className="truncate">
+            {isFreeCourse
+              ? tr(language, 'Activate Free Access', 'ফ্রি ক্লাস অ্যাক্সেস চালু করুন')
+              : tr(
+                  language,
+                  `Activate ${trialDays}-Day Free Access`,
+                  `${toLocalizedDigits(trialDays, language)} দিনের ফ্রি অ্যাক্সেস চালু করুন`,
+                )}
+          </span>
+        </>
+      )}
+    </button>
+  )
+}
 
 type LessonFilterKey = 'all' | 'live' | 'upcoming' | 'recorded' | 'exams'
 type ShortcutKey = CourseShortcutKey
@@ -363,6 +458,98 @@ export default function CoursesPage({
   const [showSubjectFilter, setShowSubjectFilter] = useState(false)
   const [isSavingSubjectFilter, setIsSavingSubjectFilter] = useState(false)
   const appliedRouteNonceRef = useRef(0)
+  const queryClient = useQueryClient()
+  const [joiningProgramId, setJoiningProgramId] = useState<string | null>(null)
+  const [shikhoJoinedIds, setShikhoJoinedIds] = useState<Set<string>>(() =>
+    getSavedShikhoServerJoinedIds(profile?.user?.phone),
+  )
+  const [joinMessage, setJoinMessage] = useState<{
+    kind: 'success' | 'error'
+    text: string
+  } | null>(null)
+  const backgroundJoinAttemptedRef = useRef<Set<string>>(new Set())
+
+  // After a Shikho-server join the server-side enrolment changed, so
+  // programs/phases/subjects/chapters/lessons must reload (Android
+  // CourseRepository.clearCache() + fetchEnrolledPrograms()).
+  const invalidateAfterShikhoJoin = () => {
+    for (const queryKey of [
+      ['academic-programs'],
+      ['course-commerce'],
+      ['program-phases'],
+      ['academic-subjects'],
+      ['priority-subjects'],
+      ['program-chapters'],
+      ['chapter-lessons'],
+    ]) {
+      void queryClient.invalidateQueries({ queryKey })
+    }
+  }
+
+  // CourseViewModel.openCourse background join for one opened course.
+  const backgroundJoinCourse = (program: Program) => {
+    if (getSavedShikhoServerJoinedIds(profile?.user?.phone).has(program.id)) return
+    void joinCoursesOnShikhoServerInBackground({
+      programs: [program],
+      phone: profile?.user?.phone,
+      userId,
+      language,
+    }).then((newlyJoined) => {
+      if (!newlyJoined.length) return
+      setShikhoJoinedIds(getSavedShikhoServerJoinedIds(profile?.user?.phone))
+      invalidateAfterShikhoJoin()
+    })
+  }
+
+  // CourseViewModel.joinCourseOnShikhoServer (manual Activate/Sync).
+  const manualJoinCourse = (program: Program) => {
+    if (joiningProgramId) return
+    const title = program.title_bn || tr(language, 'Course', 'কোর্স')
+    const isFree = program.is_free === true
+    setJoiningProgramId(program.id)
+    setJoinMessage(null)
+    void (async () => {
+      try {
+        await ensureCourseJoinedOnShikhoServer({
+          programId: program.id,
+          isFreeCourse: isFree,
+          userId,
+          phone: profile?.user?.phone,
+          language,
+        })
+        setShikhoJoinedIds(getSavedShikhoServerJoinedIds(profile?.user?.phone))
+        setJoinMessage({
+          kind: 'success',
+          text: isFree
+            ? tr(
+                language,
+                `✅ '${title}' added on main server! Tap 'Get Course Access' to activate it in the app via admin.`,
+                `✅ '${title}' মূল সার্ভারে যুক্ত হয়েছে! এবার কোর্সটি আমাদের অ্যাপে চালু করতে 'কোর্সে এক্সেস পান' বাটনে ক্লিক করে অ্যাডমিন থেকে এক্সেস নিন।`,
+              )
+            : tr(
+                language,
+                `✅ 3-day free trial for '${title}' added! Tap 'Get Course Access' to purchase via admin.`,
+                `✅ '${title}' কোর্সে মূল সার্ভারের ৩ দিনের ফ্রি ট্রায়াল যুক্ত হয়েছে! এবার কোর্সটি চালু করতে 'কোর্সে এক্সেস পান' বাটনে ক্লিক করে অ্যাডমিন থেকে কিনুন।`,
+              ),
+        })
+      } catch (error) {
+        setJoinMessage({
+          kind: 'error',
+          text:
+            error instanceof Error && error.message
+              ? error.message
+              : tr(
+                  language,
+                  'Already added or could not enroll on main server',
+                  'মূল সার্ভারে ইতিমধ্যে যুক্ত আছে অথবা যুক্ত করা যায়নি',
+                ),
+        })
+      } finally {
+        setJoiningProgramId(null)
+        invalidateAfterShikhoJoin()
+      }
+    })()
+  }
 
   // Program switch/back (and locked-program eviction) clears every
   // downstream selection: phase, subject, chapter, lesson, panels, model.
@@ -417,7 +604,7 @@ export default function CoursesPage({
   })
 
   const phasesQuery = useQuery({
-    queryKey: ['program-phases', selectedProgram?.id],
+    queryKey: ['program-phases', 'courses', selectedProgram?.id],
     enabled: Boolean(selectedProgram?.id),
     queryFn: () => fetchProgramPhases(selectedProgram!.id),
   })
@@ -479,33 +666,68 @@ export default function CoursesPage({
     (subject) => subject.code === selectedSubjectCode,
   )
 
+  // Android matchingChapter: the real chapter from the chapters list,
+  // matched by id OR chapter_id. A hash-route round-trip only carries one
+  // id (no alt id/name), so lessons must be fetched for the real chapter,
+  // never the synthetic route chapter.
+  const effectiveChapter = selectedChapter
+    ? ((chaptersQuery.data ?? []).find(
+        (chapter) =>
+          chapter.id === selectedChapter.id ||
+          (chapter.chapter_id != null &&
+            chapter.chapter_id === selectedChapter.id),
+      ) ?? selectedChapter)
+    : null
+
+  // Lessons batch for THIS course only: enrollment batch, else the
+  // selected phase's batch, else the saved active-program batch only when
+  // the selected program IS the home-active program. Never another
+  // course's batch and never the syllabus batch.
+  const selectedPhase = (phasesQuery.data ?? []).find(
+    (phase) => phase.id === effectivePhaseId,
+  )
+  const lessonsBatchId =
+    selectedProgram?.enrollment_details?.batch_id ||
+    selectedPhase?.batch_id ||
+    (selectedProgram && getActiveProgramId() === selectedProgram.id
+      ? getActiveProgramBatchId()
+      : null) ||
+    null
+
   const lessonsQuery = useQuery({
     queryKey: [
       'chapter-lessons',
       selectedProgram?.id,
       effectivePhaseId,
-      selectedChapter?.id,
-      selectedChapter?.chapter_id,
+      effectiveChapter?.id,
+      effectiveChapter?.chapter_id,
       selectedSubjectCode,
+      lessonsBatchId,
       language,
     ],
-    enabled: Boolean(selectedProgram?.id && selectedChapter),
+    // Wait for phases to settle so the phase batch above is resolved
+    // before the first lessons fetch (no wrong-batch empty result cached).
+    enabled: Boolean(
+      selectedProgram?.id &&
+        effectiveChapter &&
+        (phasesQuery.isSuccess || phasesQuery.isError),
+    ),
     queryFn: () =>
       fetchChapterLessons({
-        chapterId: academicChapterPrimaryId(selectedChapter!),
-        altChapterId: academicChapterAltId(selectedChapter!),
-        chapterName: academicChapterEffectiveName(selectedChapter!, language),
+        chapterId: academicChapterPrimaryId(effectiveChapter!),
+        altChapterId: academicChapterAltId(effectiveChapter!),
+        chapterName: academicChapterEffectiveName(effectiveChapter!, language),
         subjectTitle: selectedSubjectTitle || selectedSubject?.display_bn || '',
         programId: selectedProgram!.id,
         phaseId: effectivePhaseId || null,
-        batchId: selectedProgram!.enrollment_details?.batch_id || getActiveProgramBatchId() || batchId,
+        batchId: lessonsBatchId,
         otherChapterIds: (chaptersQuery.data ?? [])
           .filter(
             (chapter) =>
               ![chapter.id, chapter.chapter_id].some(
                 (id) =>
                   id &&
-                  [selectedChapter!.id, selectedChapter!.chapter_id].includes(id),
+                  [effectiveChapter!.id, effectiveChapter!.chapter_id].includes(id),
               ),
           )
           .flatMap((chapter) => [chapter.id, chapter.chapter_id ?? ''])
@@ -516,7 +738,7 @@ export default function CoursesPage({
               ![chapter.id, chapter.chapter_id].some(
                 (id) =>
                   id &&
-                  [selectedChapter!.id, selectedChapter!.chapter_id].includes(id),
+                  [effectiveChapter!.id, effectiveChapter!.chapter_id].includes(id),
               ),
           )
           .map((chapter) => academicChapterEffectiveName(chapter, language))
@@ -530,14 +752,14 @@ export default function CoursesPage({
       selectedLesson?.id,
       selectedLesson?.content_id,
       selectedLesson?.live_class?.id,
-      selectedChapter?.chapter_id,
-      selectedChapter?.id,
+      effectiveChapter?.chapter_id,
+      effectiveChapter?.id,
     ],
     enabled: lessonRoute(selectedLesson) === 'player',
     queryFn: () =>
       resolveLesson(
         selectedLesson!,
-        selectedChapter ? academicChapterPrimaryId(selectedChapter) : null,
+        effectiveChapter ? academicChapterPrimaryId(effectiveChapter) : null,
       ),
   })
 
@@ -631,13 +853,88 @@ export default function CoursesPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProgram, activePrograms, programsQuery.isSuccess, commerceQuery.isSuccess])
 
+  // CourseViewModel.fetchEnrolledPrograms: once programs + commerce are
+  // loaded, admin-unlocked courses not yet joined on the Shikho server are
+  // joined sequentially in the background (raw enrolled ids count as
+  // joined). Attempted once per mount per program; failures are swallowed
+  // and the manual Activate/Sync section remains available.
+  useEffect(() => {
+    if (!programsQuery.isSuccess || !commerceQuery.isSuccess) return
+    const rawEnrolledIds = (programsQuery.data?.enrolled ?? []).map(
+      (program) => program.id,
+    )
+    const targets = activePrograms.filter(
+      (program) => !backgroundJoinAttemptedRef.current.has(program.id),
+    )
+    if (!targets.length) {
+      // Still mark raw enrolled ids so the Activate/Sync state is right.
+      void joinCoursesOnShikhoServerInBackground({
+        programs: [],
+        rawEnrolledIds,
+        phone: profile?.user?.phone,
+        userId,
+        language,
+      }).then(() =>
+        setShikhoJoinedIds(getSavedShikhoServerJoinedIds(profile?.user?.phone)),
+      )
+      return
+    }
+    for (const program of targets) {
+      backgroundJoinAttemptedRef.current.add(program.id)
+    }
+    void joinCoursesOnShikhoServerInBackground({
+      programs: targets,
+      rawEnrolledIds,
+      phone: profile?.user?.phone,
+      userId,
+      language,
+    }).then((newlyJoined) => {
+      setShikhoJoinedIds(getSavedShikhoServerJoinedIds(profile?.user?.phone))
+      if (newlyJoined.length) invalidateAfterShikhoJoin()
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activePrograms,
+    programsQuery.isSuccess,
+    programsQuery.data,
+    commerceQuery.isSuccess,
+    profile?.user?.phone,
+    userId,
+  ])
+
   useEffect(() => {
     if (!routeContext || routeContext.nonce === appliedRouteNonceRef.current) return
     if (programsQuery.isLoading || commerceQuery.isLoading) return
+    // Self-generated hash (chapter/subject/course/lesson click, or a back
+    // step we already applied in state): it matches the current selection
+    // exactly, so applying it would resetDownstream and overwrite the real
+    // chapter (alt id/name) and phase with the hash's partial context.
+    const routeLessonId = routeContext.lesson?.id
+    const selfGenerated =
+      Boolean(selectedProgram) &&
+      routeContext.programId === selectedProgram!.id &&
+      (routeContext.subjectCode ?? '') === selectedSubjectCode &&
+      (routeContext.chapterId
+        ? Boolean(selectedChapter) &&
+          (selectedChapter!.id === routeContext.chapterId ||
+            selectedChapter!.chapter_id === routeContext.chapterId)
+        : !selectedChapter) &&
+      (routeLessonId
+        ? selectedLesson?.id === routeLessonId ||
+          dashboardClassLesson?.id === routeLessonId ||
+          Boolean(modelTestDetail)
+        : !selectedLesson && !dashboardClassLesson && !modelTestDetail)
+    if (selfGenerated) {
+      appliedRouteNonceRef.current = routeContext.nonce
+      return
+    }
     appliedRouteNonceRef.current = routeContext.nonce
     // No fallback to another course: a locked/unknown deep link stays locked.
     const program = activePrograms.find((item) => item.id === routeContext.programId)
     if (!program) return
+    // Deep-link course selection is a course open: background-join it on
+    // the Shikho server like Android openCourse.
+    backgroundJoinCourse(program)
     resetDownstream()
     setSelectedProgram(program)
     if (routeContext.phaseId) setSelectedPhaseId(routeContext.phaseId)
@@ -690,7 +987,18 @@ export default function CoursesPage({
       setDashboardClassLesson(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeContext, activePrograms, programsQuery.isLoading, commerceQuery.isLoading])
+  }, [
+    routeContext,
+    activePrograms,
+    programsQuery.isLoading,
+    commerceQuery.isLoading,
+    selectedProgram,
+    selectedSubjectCode,
+    selectedChapter,
+    selectedLesson,
+    dashboardClassLesson,
+    modelTestDetail,
+  ])
 
   const commercePanel = commerceProgram ? (
     <Suspense fallback={null}>
@@ -716,16 +1024,9 @@ export default function CoursesPage({
     </Suspense>
   ) : null
 
-  const routeChapterReal = selectedChapter
-    ? chaptersQuery.data?.find(
-        (chapter) => chapter.id === selectedChapter.id || chapter.chapter_id === selectedChapter.chapter_id,
-      )
+  const selectedChapterDisplayName = effectiveChapter
+    ? academicChapterEffectiveName(effectiveChapter, language)
     : undefined
-  const selectedChapterDisplayName = routeChapterReal
-    ? academicChapterEffectiveName(routeChapterReal, language)
-    : selectedChapter
-      ? academicChapterEffectiveName(selectedChapter, language)
-      : undefined
 
   if (!className) {
     return (
@@ -1156,6 +1457,9 @@ export default function CoursesPage({
                         key={phase.id}
                         onClick={() => {
                           setSelectedPhaseId(phase.id)
+                          if (getActiveProgramId() === selectedProgram.id) {
+                            saveActiveProgramPhaseId(phase.id)
+                          }
                           setSelectedChapter(null)
                           setSelectedLesson(null)
                           setOpenShortcut(null)
@@ -1561,14 +1865,14 @@ export default function CoursesPage({
                 }
               >
                 <PracticeQuizPanel
-                  chapterId={academicChapterPrimaryId(selectedChapter)}
+                  chapterId={academicChapterPrimaryId(effectiveChapter!)}
                   classCode={profile?.class?.code}
                   group={profile?.study_group}
                   programId={selectedProgram.id}
                   subjectCode={selectedSubjectCode}
                   subjectTitle={selectedSubject?.display_bn || selectedSubjectCode}
-                  targetChapterId={academicChapterPrimaryId(selectedChapter)}
-                  targetChapterName={academicChapterEffectiveName(selectedChapter, language)}
+                  targetChapterId={academicChapterPrimaryId(effectiveChapter!)}
+                  targetChapterName={academicChapterEffectiveName(effectiveChapter!, language)}
                   onBack={() => setOpenShortcut(null)}
                   onDone={() => setOpenShortcut(null)}
                   userName={[profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || null}
@@ -1587,9 +1891,9 @@ export default function CoursesPage({
                 }
               >
                 <SmartNotesPanel
-                  altChapterId={academicChapterAltId(selectedChapter)}
-                  chapterId={academicChapterPrimaryId(selectedChapter)}
-                  chapterName={academicChapterEffectiveName(selectedChapter, language)}
+                  altChapterId={academicChapterAltId(effectiveChapter!)}
+                  chapterId={academicChapterPrimaryId(effectiveChapter!)}
+                  chapterName={academicChapterEffectiveName(effectiveChapter!, language)}
                   phaseId={effectivePhaseId || null}
                   programId={selectedProgram.id}
                   subjectCode={selectedSubjectCode}
@@ -1607,13 +1911,13 @@ export default function CoursesPage({
                 }
               >
                 <AnimatedLessonsPanel
-                  altChapterId={selectedChapter.id}
+                  altChapterId={effectiveChapter!.id}
                   chapterId={
-                    selectedChapter.chapter_id?.trim()
-                      ? selectedChapter.chapter_id
-                      : selectedChapter.id
+                    effectiveChapter!.chapter_id?.trim()
+                      ? effectiveChapter!.chapter_id
+                      : effectiveChapter!.id
                   }
-                  chapterName={academicChapterEffectiveName(selectedChapter, language)}
+                  chapterName={academicChapterEffectiveName(effectiveChapter!, language)}
                   programId={selectedProgram.id}
                   subjectCode={selectedSubjectCode}
                   subjectTitle={selectedSubject?.display_bn || selectedSubjectCode}
@@ -1690,7 +1994,9 @@ export default function CoursesPage({
               </div>
             )}
 
-            {!selectedLesson && lessonsQuery.isLoading && (
+            {!selectedLesson &&
+              (lessonsQuery.isLoading ||
+                (!phasesQuery.isSuccess && !phasesQuery.isError)) && (
               <div
                 aria-busy="true"
                 aria-label={tr(language, 'Loading lessons…', 'লেসন লোড হচ্ছে…')}
@@ -1705,7 +2011,10 @@ export default function CoursesPage({
 
             {/* ChapterLessonsScreen empty state: technical error text is
                 replaced by the plain no-classes message. */}
-            {!selectedLesson && !lessonsQuery.isLoading && allLessons.length === 0 && (
+            {!selectedLesson &&
+              !lessonsQuery.isLoading &&
+              (phasesQuery.isSuccess || phasesQuery.isError) &&
+              allLessons.length === 0 && (
               <div className="surface rounded-[2rem] p-8 text-center">
                 <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-rose-500/10 text-rose-500">
                   <PlayCircle aria-hidden size={32} />
@@ -1801,8 +2110,8 @@ export default function CoursesPage({
                         lesson, programId: selectedProgram.id, phaseId: effectivePhaseId,
                         subjectCode: selectedSubjectCode,
                         subjectTitle: selectedSubjectTitle || selectedSubject?.display_bn || '',
-                        chapterId: academicChapterPrimaryId(selectedChapter),
-                        chapterName: academicChapterEffectiveName(selectedChapter, language),
+                        chapterId: academicChapterPrimaryId(effectiveChapter!),
+                        chapterName: academicChapterEffectiveName(effectiveChapter!, language),
                       })
                       onRouteChange?.(
                         isModelTestLesson(lesson)
@@ -1949,9 +2258,9 @@ export default function CoursesPage({
                   context={{
                     sessionId: examSessionId(selectedLesson),
                     lessonId: selectedLesson.id,
-                    chapterId: academicChapterPrimaryId(selectedChapter),
-                    altChapterId: selectedChapter.id,
-                    chapterName: academicChapterEffectiveName(selectedChapter, language),
+                    chapterId: academicChapterPrimaryId(effectiveChapter!),
+                    altChapterId: effectiveChapter!.id,
+                    chapterName: academicChapterEffectiveName(effectiveChapter!, language),
                     subjectCode: selectedSubjectCode,
                     subjectTitle: selectedSubjectTitle || selectedSubject?.display_bn || '',
                     examTitle: formatLessonTitle(selectedLesson.title ?? tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'), language),
@@ -2020,8 +2329,8 @@ export default function CoursesPage({
                 <LessonPlayer
                   attachments={resolvedLessonQuery.data.attachments}
                   lesson={resolvedLessonQuery.data.lesson}
-                  chapterId={academicChapterPrimaryId(selectedChapter)}
-                  chapterName={academicChapterEffectiveName(selectedChapter, language)}
+                  chapterId={academicChapterPrimaryId(effectiveChapter!)}
+                  chapterName={academicChapterEffectiveName(effectiveChapter!, language)}
                   phaseId={effectivePhaseId}
                   programId={selectedProgram.id}
                   slideUrl={resolvedLessonQuery.data.slideUrl}
@@ -2088,6 +2397,19 @@ export default function CoursesPage({
         </button>
       </div>
 
+      {joinMessage && (
+        <div
+          className={`rounded-2xl px-4 py-3 text-sm font-bold ${
+            joinMessage.kind === 'success'
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+          }`}
+          role="status"
+        >
+          {joinMessage.text}
+        </div>
+      )}
+
       {(programsQuery.isLoading || commerceQuery.isLoading) && (
         <div className="surface rounded-[2rem] p-10 text-center font-bold">
           {tr(language, 'Loading courses…', 'কোর্স লোড হচ্ছে…')}
@@ -2147,7 +2469,7 @@ export default function CoursesPage({
             >
               <button
                 className="block w-full text-left"
-                onClick={() => { resetDownstream(); setSelectedProgram(program); onRouteChange?.(courseHash(program.id)) }}
+                onClick={() => { backgroundJoinCourse(program); resetDownstream(); setSelectedProgram(program); onRouteChange?.(courseHash(program.id)) }}
                 type="button"
               >
                 {program.banner_url ? (
@@ -2248,6 +2570,13 @@ export default function CoursesPage({
                     )}
                   </>
                 ) : null}
+                <ShikhoServerEnrollmentSection
+                  isJoined={shikhoJoinedIds.has(program.id)}
+                  isJoining={joiningProgramId === program.id}
+                  language={language}
+                  onJoin={() => manualJoinCourse(program)}
+                  program={program}
+                />
               </div>
             </article>
           )
@@ -2305,6 +2634,13 @@ export default function CoursesPage({
                             ? tr(language, 'View payment status', 'পেমেন্টের অবস্থা দেখুন')
                             : tr(language, 'Buy / pay installment', 'কিনুন / কিস্তি পরিশোধ করুন')}
                     </button>
+                    <ShikhoServerEnrollmentSection
+                      isJoined={shikhoJoinedIds.has(program.id)}
+                      isJoining={joiningProgramId === program.id}
+                      language={language}
+                      onJoin={() => manualJoinCourse(program)}
+                      program={program}
+                    />
                   </div>
                 </article>
               )
