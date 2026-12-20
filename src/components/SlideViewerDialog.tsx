@@ -24,6 +24,7 @@ import {
   ChevronUp,
   Columns3,
   Copy,
+  Download,
   History,
   Maximize,
   Minus,
@@ -877,6 +878,37 @@ export default function SlideViewerDialog({
     }
   }
 
+  const downloadFile = async () => {
+    if (!canShare) return
+    const targetUrl = remoteCandidateUrl ?? new URL(item.url, window.location.href).href
+    const safeName = (rawTitle || 'maxbird-document').replace(/[\\/:*?"<>|]+/g, '_').trim()
+    const fileName = pdf && !safeName.toLowerCase().endsWith('.pdf') ? `${safeName}.pdf` : safeName
+    setMessage(tr(language, 'Starting download...', 'ডাউনলোড শুরু হচ্ছে...'))
+    try {
+      const response = await fetch(targetUrl)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const blob = await response.blob()
+      const objectUrl = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = objectUrl
+      anchor.download = fileName
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000)
+      setMessage(tr(language, 'Download started!', 'ডাউনলোড শুরু হয়েছে!'))
+    } catch {
+      const anchor = document.createElement('a')
+      anchor.href = targetUrl
+      anchor.download = fileName
+      anchor.rel = 'noopener noreferrer'
+      anchor.target = '_blank'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+    }
+  }
+
   const copyLink = async () => {
     setShowShareSheet(false)
     if (!canShare) return
@@ -974,14 +1006,25 @@ export default function SlideViewerDialog({
             </p>
           </div>
           {canShare && (
-            <button
-              aria-label={tr(language, 'Share', 'শেয়ার করুন')}
-              className={iconButton}
-              onClick={() => setShowShareSheet(true)}
-              type="button"
-            >
-              <Share2 size={19} />
-            </button>
+            <>
+              <button
+                aria-label={tr(language, 'Download PDF', 'পিডিএফ ডাউনলোড করুন')}
+                className={iconButton}
+                onClick={() => void downloadFile()}
+                title={tr(language, 'Download PDF', 'পিডিএফ ডাউনলোড করুন')}
+                type="button"
+              >
+                <Download size={19} />
+              </button>
+              <button
+                aria-label={tr(language, 'Share', 'শেয়ার করুন')}
+                className={iconButton}
+                onClick={() => setShowShareSheet(true)}
+                type="button"
+              >
+                <Share2 size={19} />
+              </button>
+            </>
           )}
           <button
             aria-label={

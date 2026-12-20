@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  Download,
   LibraryBig,
   Presentation,
   CalendarClock,
@@ -53,6 +54,7 @@ import { recordLessonActivity } from '../lib/gamification'
 import { buildClassContentJson, isSavedItem, toggleSavedItem } from '../lib/savedItems'
 import SlideViewerDialog, { type SlideViewerItem } from './SlideViewerDialog'
 import AmbientAudioVisualizer from './AmbientAudioVisualizer'
+import { checkDeviceAccess } from '../lib/access'
 
 const SmartNotesPanel = lazy(() => import('./SmartNotesPanel'))
 
@@ -671,6 +673,38 @@ export default function LessonPlayer({
   const [panel, setPanel] = useState<PlayerPanel>(null)
   const [error, setError] = useState<PlaybackErrorState | null>(null)
   const [isSaved, setIsSaved] = useState(false)
+  const [canDownloadVideo, setCanDownloadVideo] = useState(false)
+  const [downloadHint, setDownloadHint] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    void checkDeviceAccess()
+      .then((res) => { if (!cancelled) setCanDownloadVideo(res.can_view_profiles === true) })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [lesson.id])
+  useEffect(() => {
+    if (!downloadHint) return
+    const t = window.setTimeout(() => setDownloadHint(''), 3200)
+    return () => window.clearTimeout(t)
+  }, [downloadHint])
+  const handleVideoDownload = () => {
+    if (!canDownloadVideo || !videoUrl) return
+    const cleanTitle = (lesson.title ?? 'maxbird-lesson').replace(/[\\/:*?"<>|]+/g, '_').trim()
+    const isHls = videoUrl.toLowerCase().includes('.m3u8')
+    const anchorEl = document.createElement('a')
+    anchorEl.href = isHls ? proxiedStreamUrl(videoUrl) : videoUrl
+    anchorEl.download = isHls ? `${cleanTitle}.m3u8` : `${cleanTitle}.mp4`
+    anchorEl.target = '_blank'
+    anchorEl.rel = 'noopener noreferrer'
+    document.body.appendChild(anchorEl)
+    anchorEl.click()
+    anchorEl.remove()
+    setDownloadHint(
+      isHls
+        ? tr(language, 'Stream link opened (HLS video).', 'HLS ভিডিও স্ট্রিম লিংক খোলা হয়েছে।')
+        : tr(language, 'Video download started!', 'ভিডিও ডাউনলোড শুরু হয়েছে!'),
+    )
+  }
   const [saveMessage, setSaveMessage] = useState('')
   const [audioOnly, setAudioOnly] = useState(false)
   const [muted, setMuted] = useState(false)
@@ -3022,16 +3056,34 @@ export default function LessonPlayer({
           <h3 className="font-display min-w-0 flex-1 text-xl font-extrabold leading-snug sm:text-2xl">
             {lesson.title ?? tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
           </h3>
-          <button
-            aria-label={isSaved ? tr(language, 'Remove bookmark', 'সংরক্ষণ থেকে সরান') : tr(language, 'Save class', 'ক্লাস সংরক্ষণ করুন')}
-            aria-pressed={isSaved}
-            className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition ${isSaved ? 'bg-amber-500/15 text-amber-500' : 'bg-sky-500/10 text-[#0284C7] hover:bg-sky-500/15'}`}
-            onClick={() => void toggleSaveClass()}
-            type="button"
-          >
-            {isSaved ? <Bookmark className="fill-amber-500" size={21} /> : <Bookmark size={21} />}
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {canDownloadVideo && Boolean(videoUrl) && (
+              <button
+                aria-label={tr(language, 'Download video', 'ভিডিও ডাউনলোড করুন')}
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-emerald-500/12 text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
+                onClick={handleVideoDownload}
+                title={tr(language, 'Download video', 'ভিডিও ডাউনলোড করুন')}
+                type="button"
+              >
+                <Download size={20} />
+              </button>
+            )}
+            <button
+              aria-label={isSaved ? tr(language, 'Remove bookmark', 'সংরক্ষণ থেকে সরান') : tr(language, 'Save class', 'ক্লাস সংরক্ষণ করুন')}
+              aria-pressed={isSaved}
+              className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition ${isSaved ? 'bg-amber-500/15 text-amber-500' : 'bg-sky-500/10 text-[#0284C7] hover:bg-sky-500/15'}`}
+              onClick={() => void toggleSaveClass()}
+              type="button"
+            >
+              {isSaved ? <Bookmark className="fill-amber-500" size={21} /> : <Bookmark size={21} />}
+            </button>
+          </div>
         </div>
+        {downloadHint && (
+          <p className="mt-2 rounded-xl bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300" role="status">
+            {downloadHint}
+          </p>
+        )}
         <p className="muted mt-2 flex items-center gap-1.5 text-[13px] font-medium">
           <CalendarClock className="shrink-0" size={15} />
           <span className="min-w-0 [overflow-wrap:anywhere]">

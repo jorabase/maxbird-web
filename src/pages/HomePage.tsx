@@ -94,25 +94,35 @@ function programTitle(program?: EnrolledProgram | null): string {
 function programBadge(
   program: EnrolledProgram,
   language: 'bn' | 'en',
-): { label: string; color: string } {
+): { label: string; color: string } | null {
+  // Matches Android CourseSwitcherBottomSheet.kt:
+  // - Show Free when is_free or type === 'FREE'
+  // - Show Enrolled when active and not trial
+  // - Show Free Trial when active and trial
+  // - Hide the red 'Trial Ended' pill instead of alarming unlocked students
   const details = program.enrollment_details
-  const type = (details?.type ?? '').toLowerCase()
-  const trialType = type.includes('trial')
-  const trialEnd = details?.trial_end_date ? Date.parse(details.trial_end_date) : Number.NaN
-  const hasTrialEnd = Number.isFinite(trialEnd)
-  if (program.is_free === true) {
+  const type = (details?.type ?? '').trim()
+  const isActive = details?.is_active === true
+  const isFree = program.is_free === true || type.toUpperCase() === 'FREE'
+  const isTrial = type === 'FullApTrial' || type.toLowerCase().includes('trial') || (program.trial_enabled === true && !isFree)
+  if (isFree) {
     return { label: tr(language, 'Free', 'সম্পূর্ণ ফ্রি'), color: '#10B981' }
   }
-  if (trialType && hasTrialEnd && trialEnd < Date.now()) {
-    return { label: tr(language, 'Trial Ended', 'ফ্রি ট্রায়াল শেষ'), color: '#E11D48' }
+  if (isActive && !isTrial) {
+    return { label: tr(language, 'Enrolled', 'ভর্তি হয়েছো'), color: '#10B981' }
   }
-  if (details && !trialType) {
-    return { label: tr(language, 'Enrolled', 'ভর্তি হয়েছো'), color: '#0284C7' }
+  const trialEnd = details?.trial_end_date ? Date.parse(details.trial_end_date) : Number.NaN
+  const trialExpired = Number.isFinite(trialEnd) && trialEnd < Date.now()
+  if (isActive && isTrial && !trialExpired) {
+    return { label: tr(language, 'Free Trial', 'ফ্রি ট্রায়াল'), color: '#0284C7' }
   }
-  if (trialType || (hasTrialEnd && trialEnd >= Date.now())) {
-    return { label: tr(language, 'Free Trial', 'ফ্রি ট্রায়াল'), color: '#8B5CF6' }
+  if (isTrial && (trialExpired || !isActive)) {
+    return null
   }
-  return { label: tr(language, 'Program', 'প্রোগ্রাম'), color: '#64748B' }
+  if (details && !isTrial) {
+    return { label: tr(language, 'Enrolled', 'ভর্তি হয়েছো'), color: '#10B981' }
+  }
+  return null
 }
 
 function formatLessonTime(value: string | null | undefined, language: 'bn' | 'en'): string {
@@ -1001,12 +1011,14 @@ export default function HomePage({
                       <GraduationCap className="shrink-0" size={19} />
                       <span className="min-w-0 flex-1 text-left">
                         <span className="block truncate font-bold">{programTitle(program)}</span>
-                        <span
-                          className="mt-1 inline-block rounded-full px-2.5 py-0.5 text-[11px] font-extrabold"
-                          style={{ background: `${badge.color}1F`, color: badge.color }}
-                        >
-                          {badge.label}
-                        </span>
+                        {badge && (
+                          <span
+                            className="mt-1 inline-block rounded-full px-2.5 py-0.5 text-[11px] font-extrabold"
+                            style={{ background: `${badge.color}1F`, color: badge.color }}
+                          >
+                            {badge.label}
+                          </span>
+                        )}
                       </span>
                       {selected && <CheckCircle2 className="shrink-0" size={19} />}
                     </button>

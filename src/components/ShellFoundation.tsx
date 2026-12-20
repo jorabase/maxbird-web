@@ -5,7 +5,7 @@ import { CloudOff, GraduationCap, Wifi, WifiOff, X } from 'lucide-react'
 import { tr, usePreferences } from '../lib/preferences'
 
 /**
- * SplashScreen.kt: minimum 850ms, then online -> "Welcome back"/স্বাগতম
+ * SplashScreen.kt: minimum 450ms, skip-on-seen, then online -> "Welcome back"/স্বাগতম
  * (+150ms) or offline -> "Offline mode"/অফলাইন মোড (+300ms).
  * Android then routes offline users to Downloads; Downloads is excluded on
  * web, so the splash simply lifts and the network banner takes over.
@@ -13,6 +13,7 @@ import { tr, usePreferences } from '../lib/preferences'
 export function SplashOverlay({ onDone }: { onDone: () => void }) {
   const { language } = usePreferences()
   const [status, setStatus] = useState<0 | 1 | 2>(0)
+  const [logoFailed, setLogoFailed] = useState(false)
   const doneRef = useRef(onDone)
   useEffect(() => {
     doneRef.current = onDone
@@ -20,13 +21,20 @@ export function SplashOverlay({ onDone }: { onDone: () => void }) {
 
   useEffect(() => {
     let second: number | undefined
-    const start = Date.now()
+    let seen = false
+    try {
+      seen = sessionStorage.getItem('maxbird_splash_seen') === '1'
+      sessionStorage.setItem('maxbird_splash_seen', '1')
+    } catch { /* storage unavailable */ }
+    if (seen) {
+      const fast = window.setTimeout(() => doneRef.current(), 0)
+      return () => window.clearTimeout(fast)
+    }
     const reachable = navigator.onLine
-    const remaining = Math.max(0, 850 - (Date.now() - start))
     const first = window.setTimeout(() => {
       setStatus(reachable ? 1 : 2)
-      second = window.setTimeout(() => doneRef.current(), reachable ? 150 : 300)
-    }, remaining)
+      second = window.setTimeout(() => doneRef.current(), reachable ? 120 : 260)
+    }, 450)
     return () => {
       window.clearTimeout(first)
       if (second !== undefined) window.clearTimeout(second)
@@ -49,8 +57,8 @@ export function SplashOverlay({ onDone }: { onDone: () => void }) {
       <div className="splash-aura" aria-hidden="true" />
       <div className="splash-ring" aria-hidden="true" />
       <div className="relative -mt-12 flex flex-col items-center px-8 text-center">
-        <div className="splash-logo grid h-[92px] w-[92px] place-items-center rounded-full border border-white/85 bg-white text-[#0284C7] shadow-[0_20px_50px_rgb(56_189_248/.45)]">
-          <GraduationCap size={52} strokeWidth={1.8} />
+        <div className="splash-logo grid h-[92px] w-[92px] overflow-hidden place-items-center rounded-full border border-white/85 bg-white text-[#0284C7] shadow-[0_20px_50px_rgb(56_189_248/.45)]">
+          {logoFailed ? <GraduationCap size={52} strokeWidth={1.8} /> : <img alt="MaxBird" className="h-full w-full object-cover" decoding="async" onError={() => setLogoFailed(true)} src="https://maxbird.pages.dev/logo.png" />}
         </div>
         <div className="splash-title mt-7 font-display text-[34px] font-bold leading-none tracking-[1.2px]">
           <span className="text-[#F8FAFC]">Max</span>

@@ -5,36 +5,32 @@ import path from 'node:path'
 
 const read = (relPath) => fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8')
 
-test('index.html and manifest.webmanifest use SVG icon only and no external logo URLs', () => {
+test('index.html and manifest use PNG icons, og-image, external logo and Offline Library wording', () => {
   const html = read('index.html')
   const manifest = JSON.parse(read('public/manifest.webmanifest'))
 
-  assert.doesNotMatch(html, /maxbird\.pages\.dev\/logo\.png/i)
-  assert.doesNotMatch(html, /og-image\.png/i)
-  assert.doesNotMatch(html, /icon-(?:192|512)\.png/i)
-  assert.match(html, /href="\/favicon\.svg"/)
-  assert.doesNotMatch(html, /Offline Library/i)
-
-  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length > 0)
-  for (const icon of manifest.icons) {
-    assert.equal(icon.type, 'image/svg+xml')
-    assert.equal(icon.src, '/favicon.svg')
-  }
+  assert.match(html, /og-image\.png/i)
+  assert.match(html, /icon-192\.png/i)
+  assert.match(html, /Offline Library/i)
+  assert.match(html, /Plus\+Jakarta\+Sans:wght@400;600;700;800/)
+  assert.ok(manifest.icons.some((i) => i.src === '/icon-512.png'))
+  assert.ok(manifest.icons.some((i) => i.src === '/icon-512-maskable.png'))
 })
 
-test('SplashOverlay keeps exact 850ms timing and cleans up nested timeout', () => {
+test('SplashOverlay uses 450ms + skip-on-seen and cleans up nested timeout', () => {
   const source = read('src/components/ShellFoundation.tsx')
-  assert.match(source, /Math\.max\(0,\s*850\s*-\s*\(Date\.now\(\)\s*-\s*start\)\)/)
+  assert.match(source, /maxbird_splash_seen/)
+  assert.match(source, /\}, 450\)/)
   assert.match(source, /clearTimeout\(first\)/)
   assert.match(source, /clearTimeout\(second\)/)
 })
 
-test('CSS prevents modal containing-block bug and clamps max font-weight to 700', () => {
+test('CSS prevents modal containing-block bug and allows font-weight 800', () => {
   const css = read('src/index.css')
   assert.doesNotMatch(css, /\.page-enter-forward\s*\{[^}]*\bboth\b/)
   assert.doesNotMatch(css, /\.page-enter-back\s*\{[^}]*\bboth\b/)
-  assert.match(css, /--font-weight-extrabold:\s*700;/)
-  assert.match(css, /--font-weight-black:\s*700;/)
+  assert.match(css, /--font-weight-extrabold:\s*800;/)
+  assert.match(css, /--font-weight-black:\s*800;/)
 })
 
 test('OneSignal web push setup stays isolated from Android push identity', () => {
@@ -54,9 +50,9 @@ test('OneSignal web push setup stays isolated from Android push identity', () =>
   assert.match(headers, /\/OneSignalSDKWorker\.js[\s\S]*Cache-Control:\s*no-cache/)
 })
 
-test('No GitHub Actions CI workflow file exists in web repo', () => {
+test('GitHub Actions CI workflow exists', () => {
   const ciPath = path.resolve(process.cwd(), '.github/workflows/ci.yml')
-  assert.equal(fs.existsSync(ciPath), false)
+  assert.equal(fs.existsSync(ciPath), true)
 })
 
 test('Payment / commerce RPC allowlist matches Android exactly', () => {

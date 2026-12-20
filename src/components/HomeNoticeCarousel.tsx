@@ -98,16 +98,9 @@ export default function HomeNoticeCarousel({
             <Loader2 className="animate-spin text-[#38BDF8]" size={22} strokeWidth={2} />
           </span>
         )}
-        {(notice.title !== '' || hasAction) && (
-          <span className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-[linear-gradient(to_bottom,transparent,rgba(0,0,0,0.13),rgba(0,0,0,0.35))] px-2.5 py-1.5">
-            {notice.title !== '' ? (
-              <span className="min-w-0 truncate text-[11.5px] font-semibold text-white/95 sm:text-sm">
-                {notice.title}
-              </span>
-            ) : (
-              <span className="flex-1" />
-            )}
-            {hasAction && pill(notice, false)}
+        {hasAction && (
+          <span className="absolute bottom-2 right-2.5 z-[1]">
+            {pill(notice, false)}
           </span>
         )}
       </>

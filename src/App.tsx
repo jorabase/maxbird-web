@@ -96,11 +96,27 @@ function errorMessage(error: unknown, language: 'bn' | 'en'): string {
   return tr(language, 'Network error. Please try again.', 'নেটওয়ার্ক সমস্যা হয়েছে, আবার চেষ্টা করুন।')
 }
 
+const MAXBIRD_LOGO_URL = 'https://maxbird.pages.dev/logo.png'
+
+function BrandLogo({ sizeClass, iconSize }: { sizeClass: string; iconSize: number }) {
+  const [failed, setFailed] = useState(false)
+  if (failed) return <GraduationCap size={iconSize} />
+  return (
+    <img
+      alt="MaxBird"
+      className={`${sizeClass} h-full w-full object-cover`}
+      decoding="async"
+      onError={() => setFailed(true)}
+      src={MAXBIRD_LOGO_URL}
+    />
+  )
+}
+
 function BrandMark() {
   return (
     <div className="flex items-center gap-3">
-      <div className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-[#0284C7] via-[#00B4D8] to-[#8B5CF6] text-white shadow-lg shadow-sky-500/25">
-        <GraduationCap size={24} />
+      <div className="grid h-11 w-11 shrink-0 overflow-hidden place-items-center rounded-2xl bg-gradient-to-br from-[#0284C7] via-[#00B4D8] to-[#8B5CF6] text-white shadow-lg shadow-sky-500/25">
+        <BrandLogo iconSize={24} sizeClass="rounded-2xl" />
       </div>
       <div>
         <div className="font-display text-xl font-extrabold tracking-tight">
@@ -494,8 +510,8 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
 
         <section className="grid flex-1 items-center gap-8 py-6 sm:py-10 lg:gap-12 lg:py-12 lg:grid-cols-[1.1fr_.9fr]">
           <div className="auth-enter-down">
-            <div className="auth-logo-float mb-6 grid h-[82px] w-[82px] place-items-center rounded-3xl bg-gradient-to-br from-[#1E293B] to-[#0F172A] text-white shadow-2xl dark:from-[#1E293B] dark:to-[#0F172A]">
-              <GraduationCap size={48} />
+            <div className="auth-logo-float mb-6 grid h-[82px] w-[82px] overflow-hidden place-items-center rounded-3xl bg-gradient-to-br from-[#1E293B] to-[#0F172A] text-white shadow-2xl ring-1 ring-white/15 dark:from-[#1E293B] dark:to-[#0F172A]">
+              <BrandLogo iconSize={48} sizeClass="rounded-3xl" />
             </div>
             <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-400/10 px-4 py-2 text-[11px] font-semibold text-sky-600 dark:text-sky-300">
               <ShieldCheck size={13} />
@@ -1195,8 +1211,8 @@ function MainApp({
         </div>
       </aside>
 
-      <main className="mx-auto w-full max-w-7xl px-4 pb-[calc(7.5rem+env(safe-area-inset-bottom))] pt-6 sm:px-8 lg:pb-10">
-        <header className="glass sticky top-2 z-10 mb-5 flex items-center justify-between gap-3 rounded-[1.5rem] px-3.5 py-2.5 shadow-sm sm:top-3 sm:mb-8 sm:gap-4 sm:rounded-[1.75rem] sm:px-5 sm:py-3">
+      <main className="mx-auto w-full max-w-7xl px-4 pb-[calc(7.5rem+env(safe-area-inset-bottom))] pt-3 sm:px-8 sm:pt-5 lg:pb-10 lg:pt-6">
+        <header className="glass sticky top-3 z-10 mb-8 hidden items-center justify-between gap-4 rounded-[1.75rem] px-5 py-3 shadow-sm lg:flex">
           <div className="lg:hidden">
             <BrandMark />
           </div>
