@@ -5,16 +5,16 @@ import path from 'node:path'
 
 const read = (relPath) => fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8')
 
-test('index.html and manifest use PNG icons, og-image, external logo and Offline Library wording', () => {
+test('index.html and manifest use local logo.png icons and Offline Library wording', () => {
   const html = read('index.html')
   const manifest = JSON.parse(read('public/manifest.webmanifest'))
 
-  assert.match(html, /og-image\.png/i)
-  assert.match(html, /icon-192\.png/i)
+  assert.match(html, /logo\.png/i)
+  assert.match(html, /apple-touch-icon[^>]*\/logo\.png/i)
   assert.match(html, /Offline Library/i)
   assert.match(html, /Plus\+Jakarta\+Sans:wght@400;600;700;800/)
-  assert.ok(manifest.icons.some((i) => i.src === '/icon-512.png'))
-  assert.ok(manifest.icons.some((i) => i.src === '/icon-512-maskable.png'))
+  assert.ok(manifest.icons.some((i) => i.src === '/logo.png' && i.purpose === 'any'))
+  assert.ok(manifest.icons.some((i) => i.src === '/logo.png' && i.purpose === 'maskable'))
 })
 
 test('SplashOverlay uses 450ms + skip-on-seen and cleans up nested timeout', () => {
