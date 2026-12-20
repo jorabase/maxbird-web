@@ -2473,7 +2473,7 @@ export default function CoursesPage({
                 type="button"
               >
                 {program.banner_url ? (
-                  <img alt="" className="h-44 w-full object-cover" src={program.banner_url} />
+                  <img decoding="async" alt="" className="h-44 w-full object-cover" src={program.banner_url} />
                 ) : (
                   <div className="h-44 bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6]" />
                 )}

@@ -3008,7 +3008,7 @@ export default function LessonPlayer({
           {teacher && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-500/10 py-0.5 pl-0.5 pr-3 text-[13px] font-medium">
               {teacherAvatar && /^https?:\/\//.test(teacherAvatar) ? (
-                <img alt="" className="h-6 w-6 rounded-full object-cover" src={teacherAvatar} />
+                <img decoding="async" alt="" className="h-6 w-6 rounded-full object-cover" src={teacherAvatar} />
               ) : (
                 <span className="grid h-6 w-6 place-items-center rounded-full bg-sky-500/15 text-[#2563EB]">
                   <BookOpen size={14} />

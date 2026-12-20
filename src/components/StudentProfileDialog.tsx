@@ -222,7 +222,7 @@ export default function StudentProfileDialog({
               onClick={() => setShowImage(true)}
               type="button"
             >
-              <img alt="" className="h-24 w-24 rounded-full object-cover ring-4 ring-sky-500/20" src={avatar} />
+              <img decoding="async" alt="" className="h-24 w-24 rounded-full object-cover ring-4 ring-sky-500/20" src={avatar} />
             </button>
           ) : (
             <span className="mx-auto grid h-24 w-24 place-items-center rounded-full bg-sky-500/12 font-display text-3xl font-extrabold text-[#0284C7]">
@@ -258,7 +258,7 @@ export default function StudentProfileDialog({
               <a
                 className="truncate rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-1 py-2.5 text-center text-[13px] font-extrabold sm:px-2 sm:text-base text-emerald-600 transition hover:-translate-y-0.5"
                 href={`https://api.whatsapp.com/send?phone=${formattedPhone}`}
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 target="_blank"
               >
                 💬 WhatsApp
@@ -266,7 +266,7 @@ export default function StudentProfileDialog({
               <a
                 className="rounded-2xl border border-sky-500/40 bg-sky-500/10 px-2 py-2.5 text-center font-extrabold text-sky-600 transition hover:-translate-y-0.5"
                 href={`https://t.me/+${formattedPhone}`}
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 target="_blank"
               >
                 ✈️ Telegram
@@ -349,13 +349,13 @@ export default function StudentProfileDialog({
           aria-modal="true"
         >
           <div className="max-h-full text-center" onClick={(event) => event.stopPropagation()}>
-            <img alt={name} className="mx-auto max-h-[78vh] max-w-full rounded-3xl object-contain" src={avatar} />
+            <img decoding="async" alt={name} className="mx-auto max-h-[78vh] max-w-full rounded-3xl object-contain" src={avatar} />
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               <a
                 className="flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 font-extrabold text-white transition hover:bg-white/25"
                 download
                 href={avatar}
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 target="_blank"
               >
                 <Download size={17} />

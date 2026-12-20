@@ -959,7 +959,7 @@ export default function SettingsPage({
                     }}
                     type="button"
                   >
-                    <img alt="" className="h-full w-full object-cover" src={url} />
+                    <img decoding="async" alt="" className="h-full w-full object-cover" src={url} />
                   </button>
                 ))}
               </div>

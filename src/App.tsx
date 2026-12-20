@@ -1210,7 +1210,7 @@ function MainApp({
           </div>
           <button aria-label={tr(language, 'Settings', 'সেটিংস')} className="surface flex items-center gap-3 rounded-full py-2 pl-2 pr-4 text-left transition hover:-translate-y-0.5 hover:shadow-lg" onClick={() => goTab('settings')} type="button">
             {profile?.avatar ? (
-              <img alt="" className="h-10 w-10 rounded-full object-cover" src={formatAvatarUrl(profile.avatar, profile.first_name)} />
+              <img decoding="async" alt="" className="h-10 w-10 rounded-full object-cover" src={formatAvatarUrl(profile.avatar, profile.first_name)} />
             ) : (
               <span className="grid h-10 w-10 place-items-center rounded-full bg-sky-500/15 text-[#0284C7]">
                 <UserRound size={20} />

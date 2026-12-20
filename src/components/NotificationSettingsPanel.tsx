@@ -561,7 +561,7 @@ export default function NotificationSettingsPanel({
         </p>
 
         {showAlarmForm && (
-          <div className="surface mt-4 space-y-3 rounded-[1.5rem] p-5 shadow-sm" role="dialog" aria-label={tr(language, 'New Reminder', 'নতুন স্টাডি রিমাইন্ডার')}>
+          <div className="surface mt-4 space-y-3 rounded-[1.5rem] p-5 shadow-sm" aria-modal="true" role="dialog" aria-label={tr(language, 'New Reminder', 'নতুন স্টাডি রিমাইন্ডার')}>
             <h5 className="font-display inline-flex items-center gap-2 font-extrabold">
               <AlarmClock className="text-[#0284C7]" size={19} />
               {tr(language, 'New Reminder', 'নতুন স্টাডি রিমাইন্ডার')}

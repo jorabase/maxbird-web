@@ -539,7 +539,7 @@ export default function HomePage({
             >
               <span className="home5-avatar-inner">
                 {profile?.avatar ? (
-                  <img alt="" className="h-full w-full object-cover" src={formatAvatarUrl(profile.avatar, displayName)} />
+                  <img decoding="async" alt="" className="h-full w-full object-cover" src={formatAvatarUrl(profile.avatar, displayName)} />
                 ) : (
                   <span className="home5-avatar-fallback">{(displayName.trim()[0] ?? 'U').toUpperCase()}</span>
                 )}
@@ -1077,7 +1077,7 @@ export default function HomePage({
                       type="button"
                     >
                       <span className="home5-subject-badge" style={{ background: `${color}26`, color }}>
-                        {subject.icon ? <img alt="" className="h-6 w-6 object-contain" src={subject.icon} /> : <BookOpen size={21} />}
+                        {subject.icon ? <img decoding="async" alt="" className="h-6 w-6 object-contain" src={subject.icon} /> : <BookOpen size={21} />}
                       </span>
                       <span className="min-w-0 flex-1 text-left">
                         <span className="block truncate font-extrabold">{title}</span>

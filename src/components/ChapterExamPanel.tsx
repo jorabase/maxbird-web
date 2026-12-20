@@ -843,7 +843,7 @@ export default function ChapterExamPanel({
           <a
             className="block bg-amber-500/15 px-3 py-3 text-center text-[13px] font-bold text-amber-700 transition hover:bg-amber-500/25 dark:text-amber-300"
             href={pdfUrl}
-            rel="noreferrer"
+            rel="noopener noreferrer"
             target="_blank"
           >
             {tr(

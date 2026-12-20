@@ -430,7 +430,7 @@ export default function ReportPage({
           {item.rank != null ? num(item.rank) : '—'}
         </span>
         {avatar ? (
-          <img alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" loading="lazy" src={formatAvatarUrl(avatar, item.name)} />
+          <img decoding="async" alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" loading="lazy" src={formatAvatarUrl(avatar, item.name)} />
         ) : (
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-500/12 text-[#0284C7]">
             <UserRound size={20} />
@@ -462,7 +462,7 @@ export default function ReportPage({
       <>
         {winner && <Crown className="mx-auto mb-1 text-amber-500" size={26} />}
         {avatar ? (
-          <img alt="" className={`mx-auto rounded-full object-cover ${winner ? 'h-16 w-16 shrink-0 sm:h-20 sm:w-20 ring-4 ring-amber-400/50' : 'h-16 w-16'}`} loading="lazy" src={formatAvatarUrl(avatar, item.name)} />
+          <img decoding="async" alt="" className={`mx-auto rounded-full object-cover ${winner ? 'h-16 w-16 shrink-0 sm:h-20 sm:w-20 ring-4 ring-amber-400/50' : 'h-16 w-16'}`} loading="lazy" src={formatAvatarUrl(avatar, item.name)} />
         ) : (
           <span className={`mx-auto grid place-items-center rounded-full bg-sky-500/12 text-[#0284C7] ${winner ? 'h-16 w-16 shrink-0 sm:h-20 sm:w-20' : 'h-16 w-16'}`}>
             <UserRound size={winner ? 34 : 28} />
@@ -839,7 +839,7 @@ export default function ReportPage({
                                   type="button"
                                 >
                                   {subject.icon ? (
-                                    <img alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" loading="lazy" src={subject.icon} />
+                                    <img decoding="async" alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" loading="lazy" src={subject.icon} />
                                   ) : (
                                     <span
                                       className="grid h-11 w-11 shrink-0 place-items-center rounded-xl font-display font-extrabold text-white"
@@ -1085,7 +1085,7 @@ export default function ReportPage({
               tabIndex={canViewProfiles ? 0 : undefined}
             >
               {profile?.avatar ? (
-                <img alt="" className="h-11 w-11 shrink-0 rounded-full border-2 border-sky-400 object-cover" src={formatAvatarUrl(profile.avatar, profile.first_name)} />
+                <img decoding="async" alt="" className="h-11 w-11 shrink-0 rounded-full border-2 border-sky-400 object-cover" src={formatAvatarUrl(profile.avatar, profile.first_name)} />
               ) : (
                 <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-sky-400 bg-slate-800">
                   <UserRound size={20} />

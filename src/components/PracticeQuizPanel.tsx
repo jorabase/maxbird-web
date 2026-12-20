@@ -1249,7 +1249,7 @@ export default function PracticeQuizPanel({
               <div className="flex w-full items-center gap-3 rounded-2xl border border-white/10 bg-[#1C2541]/70 p-3.5">
                 <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full border-[1.5px] border-[#38BDF8] bg-[#38BDF8]/20">
                   {userAvatar?.trim() ? (
-                    <img alt="" className="h-full w-full object-cover" src={userAvatar} />
+                    <img decoding="async" alt="" className="h-full w-full object-cover" src={userAvatar} />
                   ) : (
                     <User className="text-[#38BDF8]" size={24} />
                   )}
@@ -2069,7 +2069,7 @@ export default function PracticeQuizPanel({
                     style={{ background: alpha(subjectColor, '26') }}
                   >
                     {subjectIcon ? (
-                      <img alt="" className="h-5 w-5 object-contain" src={subjectIcon} />
+                      <img decoding="async" alt="" className="h-5 w-5 object-contain" src={subjectIcon} />
                     ) : (
                       <BookOpen size={20} style={{ color: subjectColor }} />
                     )}
@@ -2210,7 +2210,7 @@ export default function PracticeQuizPanel({
                 style={{ background: alpha(subjectColor, '24') }}
               >
                 {subjectIcon ? (
-                  <img alt="" className="h-7 w-7 object-contain" src={subjectIcon} />
+                  <img decoding="async" alt="" className="h-7 w-7 object-contain" src={subjectIcon} />
                 ) : (
                   <BookOpen size={26} style={{ color: subjectColor }} />
                 )}

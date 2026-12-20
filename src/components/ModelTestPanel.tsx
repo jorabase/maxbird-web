@@ -66,7 +66,7 @@ function RichContent({ text }: { text?: string | null }) {
   return (
     <span className="space-y-3">
       {parts.map((part, index) => part.type === 'image' ? (
-        <img alt="" className="max-h-72 max-w-full rounded-2xl border border-slate-500/15 bg-white object-contain p-2" key={`${part.value}-${index}`} src={part.value} />
+        <img decoding="async" alt="" className="max-h-72 max-w-full rounded-2xl border border-slate-500/15 bg-white object-contain p-2" key={`${part.value}-${index}`} src={part.value} />
       ) : (
         <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere]" key={`${part.value}-${index}`}>{part.value}</span>
       ))}
@@ -1270,7 +1270,7 @@ export default function ModelTestPanel({
               <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {activePages.map((page) => (
                   <article className="surface-2 overflow-hidden rounded-2xl" key={page.pageNo}>
-                    {(page.previewUrl || page.url) && <img alt="" className="h-48 w-full bg-white object-contain" src={page.previewUrl || page.url} />}
+                    {(page.previewUrl || page.url) && <img decoding="async" alt="" className="h-48 w-full bg-white object-contain" src={page.previewUrl || page.url} />}
                     <div className="flex items-center justify-between gap-2 p-4">
                       <span className="font-extrabold">{tr(language, `Page ${page.pageNo}`, `${bnDigits(page.pageNo, language)} নম্বর পৃষ্ঠা`)}
                         <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-extrabold ${page.status === 'successful' ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300' : page.status === 'failed' ? 'bg-rose-500/12 text-rose-600 dark:text-rose-300' : 'bg-amber-500/12 text-amber-700 dark:text-amber-300'}`}>
@@ -1312,7 +1312,7 @@ export default function ModelTestPanel({
         {previewPage && (previewPage.previewUrl || previewPage.url) && (
           <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/80 p-4" onClick={() => setPreviewPage(null)}>
             <button aria-label="Close" className="absolute right-4 top-4 grid h-11 w-11 place-items-center rounded-full bg-white/15 text-white" onClick={() => setPreviewPage(null)} type="button"><X size={22} /></button>
-            <img alt="" className="max-h-[92vh] max-w-full rounded-2xl bg-white object-contain" src={previewPage.previewUrl || previewPage.url} />
+            <img decoding="async" alt="" className="max-h-[92vh] max-w-full rounded-2xl bg-white object-contain" src={previewPage.previewUrl || previewPage.url} />
           </div>
         )}
         {finalDialog && (
@@ -1507,7 +1507,7 @@ export default function ModelTestPanel({
                           ? tr(language, `The correct answer is option (${language === 'bn' ? indexToBengaliLetter(item.correctOption) : indexToEnglishLetter(item.correctOption)}): ${item.options[item.correctOption].text}`, `এই প্রশ্নের সঠিক উত্তর হলো অপশন (${language === 'bn' ? indexToBengaliLetter(item.correctOption) : indexToEnglishLetter(item.correctOption)}): ${item.options[item.correctOption].text}`)
                           : tr(language, 'No additional written explanation is attached for this question.', 'এই প্রশ্নের জন্য অতিরিক্ত লিখিত ব্যাখ্যা সংযুক্ত নেই।')}</p>
                       )}
-                    {item.solutionImage && <img alt="" className="mt-4 max-h-96 max-w-full rounded-2xl bg-white object-contain p-2" src={item.solutionImage} />}
+                    {item.solutionImage && <img decoding="async" alt="" className="mt-4 max-h-96 max-w-full rounded-2xl bg-white object-contain p-2" src={item.solutionImage} />}
                   </div>
                 </article>
               ))}

@@ -26,3 +26,7 @@ createRoot(document.getElementById('root')!).render(
     </QueryClientProvider>
   </StrictMode>,
 )
+
+window.addEventListener('unhandledrejection', (event) => {
+  console.error('[MaxBird unhandled promise rejection]', event.reason)
+})

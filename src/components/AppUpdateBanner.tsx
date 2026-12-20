@@ -99,7 +99,7 @@ export default function AppUpdateBanner() {
       <a
         className="primary-btn mt-4 block w-full px-6 text-center sm:ml-16 sm:w-auto sm:max-w-max"
         href={downloadUrl}
-        rel="noreferrer"
+        rel="noopener noreferrer"
         target="_blank"
       >
         {info.buttonText}

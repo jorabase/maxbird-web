@@ -623,7 +623,7 @@ export default function LiveHeaderBackground({
     <div aria-hidden="true" className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`}>
       {showCustomImage ? (
         <>
-          <img alt="" className="absolute inset-0 h-full w-full object-cover" src={config.customUri ?? ''} />
+          <img decoding="async" alt="" className="absolute inset-0 h-full w-full object-cover" src={config.customUri ?? ''} />
           <div
             className="absolute inset-0"
             style={{
