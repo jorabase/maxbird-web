@@ -1111,20 +1111,21 @@ export default function CoursesPage({
           {tr(language, 'All courses', 'সব কোর্স')}
         </button>
 
-        <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6] p-7 text-white shadow-2xl shadow-sky-950/20 sm:p-10">
+        <div className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6] p-5 text-white shadow-xl shadow-sky-950/20 sm:p-7">
           {selectedProgram.banner_url && (
             <img
               alt=""
-              className="absolute inset-0 h-full w-full object-cover opacity-25"
+              className="absolute inset-0 h-full w-full object-cover opacity-20"
               src={selectedProgram.banner_url}
             />
           )}
+          <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-[#0369A1]/85 via-[#0284C7]/70 to-transparent" />
           <div className="relative">
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-bold">
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-bold">
               <Sparkles size={16} />
               {accessLabel('ACTIVE', language)}
             </div>
-            <h2 className="font-display max-w-3xl text-4xl font-extrabold leading-tight">
+            <h2 className="font-display max-w-2xl text-[22px] font-extrabold leading-snug sm:text-[28px] lg:text-[32px]">
               {programTitle(selectedProgram)}
             </h2>
             <div className="mt-5 flex flex-wrap gap-2">
@@ -1314,18 +1315,6 @@ export default function CoursesPage({
         )}
 
         {(modelTestDashboard || modelTestDetail) && !dashboardClassLesson && (
-          <div className="space-y-4">
-            <button
-              className="ghost-btn inline-flex items-center gap-2"
-              onClick={backToSubjects}
-              type="button"
-            >
-              <ArrowLeft size={18} />
-              {tr(language, 'Subjects', 'বিষয়সমূহ')}
-            </button>
-          </div>
-        )}
-        {(modelTestDashboard || modelTestDetail) && !dashboardClassLesson && (
           <Suspense
             fallback={
               <div className="surface rounded-[2rem] p-8 text-center font-bold">
@@ -1443,7 +1432,7 @@ export default function CoursesPage({
               {phasesQuery.data && phasesQuery.data.length > 1 && (
                 <div
                   aria-label={tr(language, 'Phases', 'কোয়ার্টার')}
-                  className="mt-2 flex gap-2 overflow-x-auto pb-1"
+                  className="mt-2 flex gap-2 overflow-x-auto px-1 pb-1 [mask-image:linear-gradient(to_right,transparent,black_12px,black_calc(100%-12px),transparent)] [scroll-padding-inline:4px]"
                   role="tablist"
                 >
                   {phasesQuery.data.map((phase) => {

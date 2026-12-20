@@ -3,7 +3,7 @@ import { ModalPortal } from './ModalPortal'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft, ArrowRight, CheckCircle2, ChevronRight, Clock3, FileText,
-  ImagePlus, ListChecks, PlayCircle, RotateCcw, Sparkles, Trophy, Upload, X, XCircle,
+  BookOpenText, ImagePlus, ListChecks, MonitorPlay, PlayCircle, RotateCcw, Trophy, Upload, X, XCircle,
 } from 'lucide-react'
 import { isLessonLocked, type StudentLessonItem } from '../lib/lessons'
 import { isLessonLiveNow, isLessonUpcoming } from '../lib/liveClass'
@@ -637,9 +637,8 @@ export default function ModelTestPanel({
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         {back && <button aria-label={tr(language, 'Back', 'পেছনে')} className="ghost-btn shrink-0 !rounded-full !p-2.5" onClick={back} type="button"><ArrowLeft size={19} /></button>}
-        <h2 className="font-display min-w-0 truncate text-2xl font-extrabold sm:text-3xl" title={title}>{title}</h2>
+        <h2 className="font-display min-w-0 truncate text-xl font-extrabold sm:text-2xl" title={title}>{title}</h2>
       </div>
-      <button className="ghost-btn shrink-0 px-3 sm:px-4" onClick={onClose} type="button">{tr(language, 'Back to Home', 'হোমে ফিরে যান')}</button>
     </div>
   )
   const notices = (
@@ -683,13 +682,13 @@ export default function ModelTestPanel({
         {notices}
         <div className="mb-5 grid grid-cols-3 gap-2 sm:gap-3">
           {([
-            ['animated', tr(language, 'Animated', 'অ্যানিমেটেড')],
-            ['quiz', tr(language, 'Quiz', 'কুইজ')],
-            ['smart-notes', tr(language, 'Smart Notes', 'ই-বুক')],
-          ] as const).map(([kind, label]) => (
+            ['animated', tr(language, 'Animated', 'অ্যানিমেটেড'), MonitorPlay, '#8B5CF6'],
+            ['quiz', tr(language, 'Quiz', 'কুইজ'), ListChecks, '#10B981'],
+            ['smart-notes', tr(language, 'Smart Notes', 'ই-বুক'), BookOpenText, '#F59E0B'],
+          ] as const).map(([kind, label, Icon, iconColor]) => (
             <button className="surface min-w-0 rounded-2xl p-3 text-sm font-extrabold shadow-sm transition hover:-translate-y-0.5 sm:p-4 sm:text-base" key={kind}
               onClick={() => onShortcut ? onShortcut(kind) : setMessage(tr(language, 'Open a chapter from Courses to use this.', 'এটি ব্যবহার করতে কোর্স থেকে একটি অধ্যায় খুলুন।'))} type="button">
-              <Sparkles className="mx-auto mb-2" style={{ color: accent }} />{label}
+              <span aria-hidden className="mx-auto mb-2 grid h-9 w-9 place-items-center rounded-full" style={{ background: `${iconColor}1F`, color: iconColor }}><Icon size={18} strokeWidth={2.2} /></span>{label}
             </button>
           ))}
         </div>
