@@ -206,8 +206,6 @@ live_class {
   subject_id
   id
   type
-  is_free
-  is_locked
 }
 model_test {
   result_publish_time
@@ -217,35 +215,10 @@ model_test {
 topics {
   id
   name
-  title
-  description
 }
 color_code
 phase_id
-subject_code
-chapter_name
-program_id
-class_type
-type
-tag
-slide_url
-session_id
-is_free
-is_locked
-video_url
-stream_url
-recording_url
-attachments {
-  id
-  title
-  name
-  url
-  link
-  file_url
-  path
-  file_type
-  is_solution_sheet
-}`
+`
 
 const MINIMAL_FRAGMENT = `
 id
@@ -1089,76 +1062,41 @@ export async function fetchChapterLessons(input: {
   programId: string
   phaseId?: string | null
   batchId?: string | null
-  // Sibling chapters of the same subject: lessons belonging to them are
-  // excluded by filterLessonsForChapter (id match first, then name match).
   otherChapterIds?: string[]
   otherChapterNames?: string[]
 }): Promise<StudentLessonItem[]> {
-  // Android: listOfNotNull(chapterId.ifBlank { null },
-  // altChapterId?.ifBlank { null }).distinct() — no trimming.
-  const chapterIdsToTry = [
-    input.chapterId.trim() ? input.chapterId : null,
-    input.altChapterId?.trim() ? input.altChapterId : null,
-  ]
-    .filter((id): id is string => id != null)
+  // CourseViewModel.loadLessonsForChapter exactly: candidate ids together
+  // in ONE filterLessons call (not one call per id), other chapters of the
+  // subject excluded, empty result falls back to cached lessons.
+  const candidateChapterIds = [input.chapterId, input.altChapterId ?? '']
+    .filter((id) => id.trim())
     .filter((id, index, values) => values.indexOf(id) === index)
-
-  const collected: StudentLessonItem[] = []
-  if (input.programId.trim()) {
-    for (const chapterId of chapterIdsToTry) {
-      try {
-        const programLessons = input.phaseId?.trim()
-          ? await fetchLessonsWithPhase({
-              chapterId,
-              programId: input.programId,
-              phaseId: input.phaseId,
-              chapterName: input.chapterName,
-              batchId: input.batchId,
-              subjectTitle: input.subjectTitle,
-              otherChapterIds: input.otherChapterIds,
-              otherChapterNames: input.otherChapterNames,
-            })
-          : await fetchLessonsStandard({
-              chapterId,
-              programId: input.programId,
-              chapterName: input.chapterName,
-              batchId: input.batchId,
-              subjectTitle: input.subjectTitle,
-              otherChapterIds: input.otherChapterIds,
-              otherChapterNames: input.otherChapterNames,
-            })
-        // Android unions lessons across all candidate chapter ids.
-        collected.push(...programLessons)
-      } catch {
-        /* Android logs and tries the next candidate id */
-      }
-    }
-  }
-
-  const seen = new Set<string>()
-  const distinct = collected.filter((item) => {
-    const key = item.id?.trim() ? item.id : `${item.content_id}_${item.title}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-  if (distinct.length) {
-    saveLessonsToCache(distinct, input.programId)
-    return distinct
-  }
-
   const cached = findCachedLessonsForChapter(
-    [input.chapterId, input.altChapterId].filter(
-      (id): id is string => id != null,
-    ),
+    candidateChapterIds,
     input.chapterName,
     input.subjectTitle,
     input.otherChapterIds ?? [],
     input.otherChapterNames ?? [],
     input.programId,
   )
-  if (cached.length) return cached
-  return []
+  if (!input.programId.trim()) return cached
+  const allProgramLessons = await fetchAllLessonsForProgram(
+    input.programId,
+    input.phaseId?.trim() ? input.phaseId : null,
+    input.batchId,
+  )
+  let matched = filterLessonsForChapter(
+    allProgramLessons,
+    candidateChapterIds,
+    input.chapterName,
+    input.subjectTitle,
+    input.otherChapterIds ?? [],
+    input.otherChapterNames ?? [],
+    input.programId,
+  )
+  if (!matched.length && cached.length) matched = cached
+  if (matched.length) saveLessonsToCache(matched, input.programId)
+  return matched
 }
 
 async function fetchLiveClassDetailsOnce(

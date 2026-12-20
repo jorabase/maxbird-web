@@ -23,6 +23,7 @@ import {
   resolveCurrentPhase,
 } from '../lib/courses'
 import { effectiveAcademicBatchId, effectiveAcademicVendor } from '../lib/syllabus'
+import { getActiveProgramBatchId } from '../lib/activeProgram'
 import {
   examSessionId,
   fetchChapterLessons,
@@ -494,10 +495,10 @@ export default function CoursesPage({
         chapterId: academicChapterPrimaryId(selectedChapter!),
         altChapterId: academicChapterAltId(selectedChapter!),
         chapterName: academicChapterEffectiveName(selectedChapter!, language),
-        subjectTitle: selectedSubject?.display_bn ?? '',
+        subjectTitle: selectedSubjectTitle || selectedSubject?.display_bn || '',
         programId: selectedProgram!.id,
         phaseId: effectivePhaseId || null,
-        batchId: selectedChapter!.batch_id || batchId,
+        batchId: selectedProgram!.enrollment_details?.batch_id || getActiveProgramBatchId() || batchId,
         otherChapterIds: (chaptersQuery.data ?? [])
           .filter(
             (chapter) =>
@@ -1053,7 +1054,7 @@ export default function CoursesPage({
         )}
         {dashboardClassLesson && dashboardRoute === 'model' && (
           <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}</div>}>
-            <ModelTestPanel detail={modelTestContextFromLesson(dashboardClassLesson, { programId: selectedProgram.id, phaseId: effectivePhaseId, subjectCode: selectedSubjectCode, subjectTitle: selectedSubject?.display_bn ?? '', subjectColor: selectedSubject?.color_code ?? selectedSubjectColorCode ?? '#0072EC' })} onClose={() => setDashboardClassLesson(null)} />
+            <ModelTestPanel detail={modelTestContextFromLesson(dashboardClassLesson, { programId: selectedProgram.id, phaseId: effectivePhaseId, subjectCode: selectedSubjectCode, subjectTitle: selectedSubjectTitle || selectedSubject?.display_bn || '', subjectColor: selectedSubject?.color_code ?? selectedSubjectColorCode ?? '#0072EC' })} onClose={() => setDashboardClassLesson(null)} />
           </Suspense>
         )}
         {dashboardClassLesson && dashboardRoute === 'exam' && (
@@ -1799,7 +1800,7 @@ export default function CoursesPage({
                       const context = saveLessonOpenContext({
                         lesson, programId: selectedProgram.id, phaseId: effectivePhaseId,
                         subjectCode: selectedSubjectCode,
-                        subjectTitle: selectedSubject?.display_bn ?? '',
+                        subjectTitle: selectedSubjectTitle || selectedSubject?.display_bn || '',
                         chapterId: academicChapterPrimaryId(selectedChapter),
                         chapterName: academicChapterEffectiveName(selectedChapter, language),
                       })
@@ -1929,7 +1930,7 @@ export default function CoursesPage({
                     programId: selectedProgram.id,
                     phaseId: effectivePhaseId,
                     subjectCode: selectedSubjectCode,
-                    subjectTitle: selectedSubject?.display_bn ?? '',
+                    subjectTitle: selectedSubjectTitle || selectedSubject?.display_bn || '',
                     subjectColor: selectedSubject?.color_code ?? selectedSubjectColorCode ?? '#0072EC',
                   })}
                   onClose={() => setSelectedLesson(null)}
@@ -1952,7 +1953,7 @@ export default function CoursesPage({
                     altChapterId: selectedChapter.id,
                     chapterName: academicChapterEffectiveName(selectedChapter, language),
                     subjectCode: selectedSubjectCode,
-                    subjectTitle: selectedSubject?.display_bn ?? '',
+                    subjectTitle: selectedSubjectTitle || selectedSubject?.display_bn || '',
                     examTitle: formatLessonTitle(selectedLesson.title ?? tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'), language),
                     classCode: profile?.class?.code,
                     group: profile?.study_group,
