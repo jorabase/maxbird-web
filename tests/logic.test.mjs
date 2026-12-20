@@ -102,3 +102,9 @@ test('Modals/sheets render via ModalPortal to body (viewport-fixed)', () => {
     assert.match(read(f), /<ModalPortal>/, f)
   }
 })
+
+test('Model Test back returns to same course subjects, not chapters', () => {
+  const courses = read('src/pages/CoursesPage.tsx')
+  assert.match(courses, /if \(modelTestDashboard\) backToSubjects\(\)/)
+  assert.match(courses, /setSubjectShortcut\(kind === 'smart-notes' \? 'notes' : kind\)/)
+})

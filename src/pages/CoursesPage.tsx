@@ -1337,9 +1337,20 @@ export default function CoursesPage({
             <ModelTestPanel
               dashboard={modelTestDashboard ?? undefined}
               detail={modelTestDetail ?? undefined}
-              onClose={() => { setModelTestDashboard(null); setModelTestDetail(null) }}
+              onClose={() => {
+                // Android: model_test_subject is pushed from the subjects
+                // grid, so back pops to that same course's subjects — it
+                // must not fall through to the subject chapters view
+                // (selectedSubjectCode still set) of another phase/context.
+                if (modelTestDashboard) backToSubjects()
+                else setModelTestDetail(null)
+              }}
               onOpenClassLesson={(lesson) => { setSelectedLesson(null); setDashboardClassLesson(lesson) }}
-              onShortcut={() => { setModelTestDashboard(null); setModelTestDetail(null) }}
+              onShortcut={(kind) => {
+                setModelTestDashboard(null)
+                setModelTestDetail(null)
+                setSubjectShortcut(kind === 'smart-notes' ? 'notes' : kind)
+              }}
             />
           </Suspense>
         )}
