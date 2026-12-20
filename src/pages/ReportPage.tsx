@@ -1067,7 +1067,7 @@ export default function ReportPage({
           {/* Sticky my-rank bar (Android bottomBar) */}
           {leaderboardQuery.data && (
             <div
-              className={`sticky bottom-3 z-20 flex items-center gap-3 rounded-[1.5rem] bg-[#0F172A] p-4 text-white shadow-2xl ${
+              className={`sticky bottom-[calc(6.75rem+env(safe-area-inset-bottom))] z-20 lg:bottom-3 flex items-center gap-3 rounded-[1.5rem] bg-[#0F172A] p-4 text-white shadow-2xl ${
                 canViewProfiles ? 'cursor-pointer' : ''
               }`}
               onClick={canViewProfiles ? openMyProfile : undefined}
