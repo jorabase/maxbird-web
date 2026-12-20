@@ -221,7 +221,7 @@ export default function SmartNotesPanel({
         const opening = openMutation.isPending && openingKey === cardKey
         return (
           <button
-            className="surface-2 group relative overflow-hidden rounded-2xl px-2 py-4 text-center shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-wait sm:rounded-[1.25rem] sm:px-3 sm:py-5"
+            className="mb3-card surface-2 group relative overflow-hidden rounded-2xl px-2 py-4 text-center shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-wait sm:rounded-[1.25rem] sm:px-3 sm:py-5"
             disabled={opening}
             key={cardKey}
             onClick={() => {
@@ -302,7 +302,7 @@ export default function SmartNotesPanel({
     : ''
 
   return (
-    <section className="surface rounded-[2rem] p-4 shadow-sm sm:p-6 lg:p-8">
+    <section className="mb3-panel surface rounded-[2rem] p-4 shadow-sm sm:p-6 lg:p-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 items-start gap-2">
           {inChapterResources && selectedChapter.fromList && (
@@ -332,7 +332,7 @@ export default function SmartNotesPanel({
         </div>
         <div
           aria-label={tr(language, 'Smart Notes', 'স্মার্ট নোট')}
-          className="flex w-full rounded-full border border-slate-500/15 bg-slate-500/8 p-1 sm:w-auto"
+          className="mb3-segmented flex w-full rounded-full border border-slate-500/15 bg-slate-500/8 p-1 sm:w-auto"
           role="tablist"
         >
           {(
@@ -343,7 +343,7 @@ export default function SmartNotesPanel({
           ).map(([value, label]) => (
             <button
               aria-selected={tab === value}
-              className={`flex-1 truncate rounded-full px-3 py-2.5 text-[13px] transition sm:flex-none sm:px-5 ${
+              className={`mb3-btn flex-1 truncate rounded-full px-3 py-2.5 text-[13px] transition sm:flex-none sm:px-5 ${
                 tab === value ? 'font-bold text-white shadow' : 'muted font-medium'
               }`}
               style={tab === value ? { backgroundColor: accent } : undefined}
@@ -406,7 +406,7 @@ export default function SmartNotesPanel({
             const name = academicChapterEffectiveName(chapter, language)
             return (
               <button
-                className="surface-2 flex w-full items-center gap-3 rounded-2xl px-4 py-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg"
+                className="mb3-card surface-2 flex w-full items-center gap-3 rounded-2xl px-4 py-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg"
                 key={chapter.id?.trim() ? chapter.id : (chapter.chapter_id ?? index)}
                 onClick={() => {
                   setSelectedChapter({
@@ -465,7 +465,7 @@ export default function SmartNotesPanel({
           role="dialog"
         >
           <div
-            className="surface max-h-[500px] w-[90%] max-w-lg overflow-y-auto rounded-3xl p-5 shadow-2xl"
+            className="mb3-card surface max-h-[500px] w-[90%] max-w-lg overflow-y-auto rounded-3xl p-5 shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3">
@@ -487,7 +487,7 @@ export default function SmartNotesPanel({
             <div className="mt-4 space-y-2.5">
               {attachments.map((attachment, index) => (
                 <button
-                  className="flex w-full items-center gap-3 rounded-xl border border-slate-500/15 bg-slate-500/5 p-3 text-left transition hover:bg-slate-500/10"
+                  className="mb3-option flex w-full items-center gap-3 rounded-xl border border-slate-500/15 bg-slate-500/5 p-3 text-left transition hover:bg-slate-500/10"
                   key={attachment.id ?? attachment.url ?? index}
                   onClick={() => {
                     setActiveAttachment(attachment)

@@ -701,9 +701,9 @@ function Reader({
         : engineLabel
 
   return (
-    <section className="space-y-5">
-      <div className="flex flex-wrap items-center gap-3">
-        <button className="ghost-btn inline-flex items-center gap-2" onClick={onBack} type="button">
+    <section className="min-w-0 space-y-4 sm:space-y-5">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+        <button className="ghost-btn inline-flex items-center gap-2 text-sm shadow-sm" onClick={onBack} type="button">
           <ArrowLeft size={18} />
           {tr(language, 'Back', 'পেছনে')}
         </button>
@@ -720,7 +720,7 @@ function Reader({
         </button>
         {pdf && (
           <button
-            className="ghost-btn inline-flex items-center gap-2"
+            className="ghost-btn inline-flex items-center gap-2 text-sm shadow-sm"
             onClick={() => setShowSlideViewer(true)}
             type="button"
           >
@@ -732,7 +732,7 @@ function Reader({
           <>
             <button
               aria-pressed={audioActive}
-              className={`inline-flex items-center gap-2 rounded-full px-5 py-3 font-extrabold transition hover:-translate-y-0.5 ${audioActive ? 'bg-emerald-500 text-white' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'}`}
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-extrabold shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] sm:px-5 ${audioActive ? 'bg-emerald-500 text-white' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'}`}
               onClick={toggleReadAloud}
               type="button"
             >
@@ -742,7 +742,7 @@ function Reader({
                 : tr(language, 'Read Aloud', 'অডিও রিডার')}
             </button>
             <button
-              className="inline-flex items-center gap-2 rounded-full bg-violet-500/15 px-5 py-3 font-extrabold text-violet-600 transition hover:-translate-y-0.5 dark:text-violet-400"
+              className="inline-flex items-center gap-2 rounded-full bg-violet-500/15 px-4 py-2.5 text-sm font-extrabold text-violet-600 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] dark:text-violet-400 sm:px-5"
               onClick={() => {
                 if ('speechSynthesis' in window) {
                   setVoices(window.speechSynthesis.getVoices())
@@ -758,8 +758,8 @@ function Reader({
         )}
       </div>
 
-      <div className="surface rounded-[2rem] p-6 shadow-sm">
-        <p className="text-sm font-extrabold uppercase tracking-wide text-[#0284C7]">
+      <div className="surface rounded-[1.75rem] p-5 shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-6">
+        <p className="break-words text-xs font-extrabold uppercase leading-relaxed tracking-wide text-[#0284C7] sm:text-[13px]">
           {[
             file.classTitle,
             file.subjectTitle,
@@ -769,23 +769,23 @@ function Reader({
             .filter(Boolean)
             .join(' • ')}
         </p>
-        <h2 className="font-display mt-2 text-3xl font-extrabold">
+        <h2 className="font-display mt-2 break-words text-xl font-extrabold leading-tight sm:text-2xl">
           {file.title || tr(language, 'Book', 'বই')}
         </h2>
-        {file.description && <p className="muted mt-2">{file.description}</p>}
+        {file.description && <p className="muted mt-2 break-words text-sm leading-relaxed sm:text-[15px]">{file.description}</p>}
         {saveMessage && (
-          <p className="mt-3 rounded-2xl bg-sky-500/10 px-4 py-2 text-sm font-bold text-[#0369A1] dark:text-sky-300">
+          <p className="mt-3 break-words rounded-2xl bg-sky-500/10 px-4 py-2.5 text-sm font-bold leading-relaxed text-[#0369A1] dark:text-sky-300">
             {saveMessage}
           </p>
         )}
 
         {!pdf && (
-          <div className="mt-5 flex flex-wrap items-center gap-2">
+          <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-500/10 pt-4">
             <span className="muted text-sm font-extrabold">{tr(language, 'Theme', 'পড়ার থিম')}</span>
             {READER_THEMES.map((entry) => (
               <button
                 aria-pressed={theme === entry.id}
-                className={`rounded-full px-4 py-2 text-sm font-extrabold ${theme === entry.id ? 'bg-emerald-500 text-white' : 'bg-sky-500/10 text-[#0284C7]'}`}
+                className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-extrabold shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${theme === entry.id ? 'bg-emerald-500 text-white' : 'bg-sky-500/10 text-[#0284C7]'}`}
                 key={entry.id}
                 onClick={() => setTheme(entry.id)}
                 type="button"
@@ -797,7 +797,7 @@ function Reader({
             <span className="muted text-sm font-extrabold">{tr(language, 'Text Size', 'লেখার সাইজ')}</span>
             <button
               aria-label={tr(language, 'Decrease text size', 'লেখা ছোট করুন')}
-              className="rounded-xl bg-sky-500/10 px-3.5 py-2 text-sm font-extrabold text-[#0284C7]"
+              className="shrink-0 rounded-xl bg-sky-500/10 px-3.5 py-2 text-sm font-extrabold text-[#0284C7] transition duration-200 hover:bg-sky-500/15 active:scale-[0.97]"
               onClick={() => setTextZoom((current) => Math.max(current - 10, 75))}
               type="button"
             >
@@ -808,7 +808,7 @@ function Reader({
             </span>
             <button
               aria-label={tr(language, 'Increase text size', 'লেখা বড় করুন')}
-              className="rounded-xl bg-sky-500/10 px-3.5 py-2 text-sm font-extrabold text-[#0284C7]"
+              className="shrink-0 rounded-xl bg-sky-500/10 px-3.5 py-2 text-sm font-extrabold text-[#0284C7] transition duration-200 hover:bg-sky-500/15 active:scale-[0.97]"
               onClick={() => setTextZoom((current) => Math.min(current + 10, 175))}
               type="button"
             >
@@ -828,7 +828,7 @@ function Reader({
       </div>
 
       <div
-        className="relative overflow-hidden rounded-[2rem] border border-slate-500/15 shadow-xl transition-[padding] duration-300"
+        className="relative overflow-hidden rounded-[1.75rem] border border-slate-500/15 shadow-[0_18px_45px_rgb(15_23_42/0.10)] transition-[padding] duration-300"
         style={{
           background: containerBg,
           // Android pads the WebView by 108dp while the TTS bar is shown.
@@ -837,7 +837,7 @@ function Reader({
       >
         {pdf ? (
           <InlinePdfViewer
-            className="h-[78vh]"
+            className="h-[72dvh] sm:h-[76dvh]"
             title={file.title}
             url={libraryFileProxyUrl(file.fileUrl)}
           />
@@ -874,7 +874,7 @@ function Reader({
           </div>
         ) : (
           <iframe
-            className="h-[78vh] w-full"
+            className="h-[72dvh] w-full sm:h-[76dvh]"
             onLoad={() => {
               const frame = frameRef.current
               const doc = frame?.contentDocument
@@ -1007,7 +1007,7 @@ function Reader({
 
         {/* Bottom floating TTS audio player bar (Android reader). */}
         {showTtsControlBar && !pdf && (
-          <div className="surface absolute inset-x-3 bottom-2.5 z-20 rounded-[22px] !border-emerald-500/45 px-3.5 py-2.5 shadow-2xl">
+          <div className="surface absolute inset-x-2.5 bottom-2.5 z-20 rounded-[1.375rem] !border-emerald-500/45 px-3.5 py-2.5 shadow-[0_18px_45px_rgb(2_44_34/0.28)] sm:inset-x-4 sm:bottom-3.5">
             <div className="flex items-center gap-2">
               <span
                 className={`h-2 w-2 shrink-0 rounded-full ${speaking && !paused ? 'bg-emerald-500' : 'bg-amber-500'}`}
@@ -1103,7 +1103,7 @@ function Reader({
           role="dialog"
         >
           <div
-            className="surface max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-[24px] p-6 shadow-2xl"
+            className="surface max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-[1.5rem] p-5 shadow-2xl sm:p-6"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center gap-2.5">
@@ -1169,7 +1169,7 @@ function Reader({
 
               <div className="flex gap-2">
                 <button
-                  className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 px-2.5 py-2 text-xs font-extrabold text-emerald-700 dark:text-emerald-300"
+                  className="inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 break-words rounded-xl leading-tight shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] bg-emerald-500/15 px-2.5 py-2 text-xs font-extrabold text-emerald-700 dark:text-emerald-300"
                   onClick={() => testVoice('bn')}
                   type="button"
                 >
@@ -1179,7 +1179,7 @@ function Reader({
                     : tr(language, 'Bangla Test', 'বাংলা টেস্ট')}
                 </button>
                 <button
-                  className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500/15 px-2.5 py-2 text-xs font-extrabold text-sky-700 dark:text-sky-300"
+                  className="inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 break-words rounded-xl leading-tight shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] bg-sky-500/15 px-2.5 py-2 text-xs font-extrabold text-sky-700 dark:text-sky-300"
                   onClick={() => testVoice('en')}
                   type="button"
                 >
@@ -1257,7 +1257,7 @@ function formatLibraryFileSize(bytes: number, language: 'bn' | 'en'): string {
 function InfoPill({ text, color }: { text: string; color?: string }) {
   return (
     <span
-      className="rounded-md px-1.5 py-0.5 text-[10.5px] font-bold"
+      className="max-w-full break-words rounded-md px-1.5 py-0.5 text-[10.5px] font-bold leading-snug"
       style={
         color
           ? { background: `${color}24`, color }
@@ -1281,7 +1281,7 @@ function BreadcrumbChip({
   return (
     <button
       aria-current={active ? 'page' : undefined}
-      className={`max-w-[10.625rem] shrink-0 truncate rounded-[0.625rem] px-2.5 py-1.5 text-[11.5px] ${
+      className={`max-w-[8.5rem] shrink-0 truncate whitespace-nowrap rounded-[0.625rem] px-2.5 py-2 text-[11.5px] leading-tight shadow-sm transition duration-200 hover:-translate-y-px hover:shadow sm:max-w-[10.625rem] ${
         active
           ? 'bg-emerald-500/15 font-bold text-emerald-600 dark:text-emerald-400'
           : 'bg-slate-500/10 font-medium'
@@ -1309,7 +1309,7 @@ function LibraryEmptyState({
   onAction: () => void
 }) {
   return (
-    <div className="surface rounded-[2rem] px-7 py-10 text-center shadow-sm">
+    <div className="surface rounded-[1.75rem] px-5 py-9 text-center shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:px-7 sm:py-10">
       <span className="mx-auto grid h-[4.5rem] w-[4.5rem] place-items-center rounded-full bg-emerald-500/14 text-emerald-500">
         {icon}
       </span>
@@ -1318,7 +1318,7 @@ function LibraryEmptyState({
         {subtitle}
       </p>
       <button
-        className="mt-5 min-h-[2.875rem] rounded-[0.875rem] bg-emerald-500 px-5 py-2.5 font-bold text-white transition hover:-translate-y-0.5"
+        className="mt-5 min-h-[2.875rem] max-w-full break-words rounded-[0.875rem] bg-emerald-500 px-5 py-2.5 font-bold leading-tight text-white shadow-md shadow-emerald-600/20 transition duration-200 hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.98]"
         onClick={onAction}
         type="button"
       >
@@ -1473,7 +1473,7 @@ export default function LibraryPage() {
 
   const fileCard = (file: LibraryHtmlFile, showBreadcrumbSubtitle: boolean) => (
     <button
-      className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.125rem] p-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl sm:gap-4 sm:p-5"
+      className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.25rem] p-4 text-left shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_38px_rgb(15_23_42/0.11)] active:translate-y-0 active:scale-[0.99] hover:border-sky-500/35 sm:gap-4 sm:p-5"
       key={file.id}
       onClick={() => setSelectedFile(file)}
       type="button"
@@ -1524,7 +1524,7 @@ export default function LibraryPage() {
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <h2 className="font-display truncate text-[19px] font-extrabold leading-tight sm:text-2xl">
+            <h2 className="font-display line-clamp-2 break-words text-lg font-extrabold leading-tight sm:text-[22px]">
               {headerTitle}
             </h2>
             <p className="muted truncate text-[11.5px] font-semibold sm:text-[13px]">
@@ -1550,7 +1550,7 @@ export default function LibraryPage() {
         {selectedClass && (
           <nav
             aria-label={tr(language, 'Library', 'লাইব্রেরি')}
-            className="flex min-w-0 items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="-mx-2 flex min-w-0 snap-x items-center gap-1 overflow-x-auto scroll-px-2 px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             <BreadcrumbChip
               active={false}
@@ -1587,7 +1587,7 @@ export default function LibraryPage() {
 
         {/* LibrarySearchBar: global across all levels, clear button. */}
         {showSearch && (
-          <label className="surface flex min-w-0 items-center gap-3 rounded-2xl px-4 py-3.5 shadow-sm ring-emerald-500/40 focus-within:ring-2 sm:px-5">
+          <label className="surface flex min-w-0 items-center gap-3 rounded-2xl px-4 py-3 shadow-[0_10px_30px_rgb(15_23_42/0.06)] ring-emerald-500/40 transition duration-200 focus-within:ring-2 sm:px-5 sm:py-3.5">
             <Search className="shrink-0 text-emerald-500" size={20} />
             <input
               aria-label={tr(language, 'Search books, chapters...', 'বই, অধ্যায় বা পাঠ খুঁজুন...')}
@@ -1616,7 +1616,7 @@ export default function LibraryPage() {
         )}
 
         {libraryQuery.isLoading && !libraryQuery.data ? (
-          <div className="surface rounded-[2rem] p-10 text-center">
+          <div className="surface rounded-[1.75rem] p-8 text-center shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-10">
             <div className="mx-auto h-9 w-9 animate-spin rounded-full border-[3px] border-emerald-500/25 border-t-emerald-500" />
             <p className="muted mt-4 text-sm font-semibold">
               {tr(language, 'Loading library...', 'লাইব্রেরি লোড হচ্ছে...')}
@@ -1644,7 +1644,7 @@ export default function LibraryPage() {
                   `ফলাফল (${toBengaliDigits(searchResults.length)})`,
                 )}
               </h3>
-              <div className="grid min-w-0 gap-3 md:grid-cols-2">
+              <div className="grid min-w-0 gap-3 sm:gap-4 md:grid-cols-2">
                 {searchResults.map((file) => fileCard(file, true))}
               </div>
             </div>
@@ -1669,13 +1669,13 @@ export default function LibraryPage() {
         ) : !selectedClass ? (
           <div className="space-y-3 sm:space-y-4">
             {/* LibraryHeroBanner counts (offline/saved excluded on web). */}
-            <div className="overflow-hidden rounded-[1.375rem] border border-emerald-500/30 bg-gradient-to-br from-emerald-50 via-sky-50 to-teal-50 p-4 dark:from-[#072924] dark:via-[#0D2036] dark:to-[#071B26] sm:p-5">
+            <div className="overflow-hidden rounded-[1.5rem] border border-emerald-500/30 bg-gradient-to-br from-emerald-50 via-sky-50 to-teal-50 p-4 shadow-[0_12px_34px_rgb(6_95_70/0.10)] dark:from-[#072924] dark:via-[#0D2036] dark:to-[#071B26] sm:p-5">
               <div className="flex min-w-0 items-center gap-3">
                 <span className="grid h-12 w-12 shrink-0 place-items-center rounded-[0.9375rem] bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
                   <BookOpen size={26} />
                 </span>
                 <div className="min-w-0">
-                  <h3 className="font-display truncate text-[15px] font-extrabold text-emerald-950 dark:text-white sm:text-lg">
+                  <h3 className="font-display line-clamp-2 break-words text-[15px] font-extrabold leading-tight text-emerald-950 dark:text-white sm:text-lg">
                     {tr(language, 'Interactive Books', 'ইন্টারেক্টিভ বই')}
                   </h3>
                   <p className="truncate text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-200 sm:text-[13px]">
@@ -1699,7 +1699,7 @@ export default function LibraryPage() {
                 )
                 return (
                   <button
-                    className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.25rem] p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl"
+                    className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.25rem] p-4 text-left shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_38px_rgb(15_23_42/0.11)] active:translate-y-0 active:scale-[0.99] sm:p-5"
                     key={classGroup.id}
                     onClick={() => {
                       setSelectedClassId(classGroup.id)
@@ -1791,7 +1791,7 @@ export default function LibraryPage() {
                   )
                   return (
                     <button
-                      className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.125rem] p-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl sm:p-4"
+                      className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.25rem] p-4 text-left shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_38px_rgb(15_23_42/0.11)] active:translate-y-0 active:scale-[0.99]"
                       key={subject.id}
                       onClick={() => {
                         setSelectedSubjectId(subject.id)
@@ -1875,7 +1875,7 @@ export default function LibraryPage() {
               <div className="grid min-w-0 gap-3 lg:grid-cols-2">
                 {selectedSubject.chapters.map((chapter) => (
                   <button
-                    className="surface flex w-full min-w-0 items-center gap-3 rounded-[1.125rem] p-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl sm:p-4"
+                    className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.25rem] p-4 text-left shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_38px_rgb(15_23_42/0.11)] active:translate-y-0 active:scale-[0.99] hover:border-sky-500/35"
                     key={chapter.id}
                     onClick={() => {
                       setSelectedChapterId(chapter.id)
@@ -1928,7 +1928,7 @@ export default function LibraryPage() {
                 `পাঠসমূহ (${toBengaliDigits(selectedChapter.files.length)})`,
               )}
             </h3>
-            <div className="grid min-w-0 gap-3 md:grid-cols-2">
+            <div className="grid min-w-0 gap-3 sm:gap-4 md:grid-cols-2">
               {selectedChapter.files.map((file) => fileCard(file, false))}
             </div>
           </div>

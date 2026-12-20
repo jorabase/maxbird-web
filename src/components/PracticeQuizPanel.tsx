@@ -150,7 +150,7 @@ function ScreenHeader({
   right?: ReactNode
 }) {
   return (
-    <div className="surface overflow-hidden rounded-t-[1.75rem] border-x-0 border-t-0 shadow-sm">
+    <div className="mb3-header surface overflow-hidden rounded-t-[1.75rem] border-x-0 border-t-0 shadow-sm">
       <div className="flex items-center gap-1 px-2 py-1.5 sm:px-3">
         {onBack ? (
           <button
@@ -184,7 +184,7 @@ function ScreenHeader({
 
 function BottomBar({ children }: { children: ReactNode }) {
   return (
-    <div className="surface sticky bottom-3 z-20 mt-4 rounded-[1.25rem] p-3 shadow-xl sm:bottom-4">
+    <div className="mb3-card mb3-sticky-bar surface sticky bottom-3 z-20 mt-4 rounded-[1.25rem] p-3 shadow-xl sm:bottom-4">
       {children}
     </div>
   )
@@ -205,7 +205,7 @@ function PrimaryButton({
 }) {
   return (
     <button
-      className={`flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] px-5 text-[15px] font-bold text-white shadow-lg transition enabled:hover:-translate-y-0.5 enabled:active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-500/20 disabled:text-slate-500 disabled:shadow-none dark:disabled:text-slate-400 ${className}`}
+      className={`mb3-btn flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] px-5 text-[15px] font-bold text-white shadow-lg transition enabled:hover:-translate-y-0.5 enabled:active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-500/20 disabled:text-slate-500 disabled:shadow-none dark:disabled:text-slate-400 ${className}`}
       disabled={disabled}
       onClick={onClick}
       style={disabled ? undefined : { background: color, boxShadow: `0 12px 28px ${alpha(color, '40')}` }}
@@ -242,7 +242,7 @@ function DialogShell({
       role="dialog"
     >
       <div
-        className="surface w-full max-w-md rounded-[1.5rem] p-6 shadow-2xl"
+        className="mb3-card surface w-full max-w-md rounded-[1.5rem] p-6 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         {children}
@@ -839,7 +839,7 @@ export default function PracticeQuizPanel({
       : NaN
     return (
       <section
-        className="surface overflow-hidden rounded-[1.75rem] shadow-xl"
+        className="mb3-panel surface overflow-hidden rounded-[1.75rem] shadow-xl"
         onKeyDown={(event) => {
           if (showExitDialog || showSubmitDialog) return
           if (event.key === 'ArrowRight' && !isLast) goTo(currentIndex + 1)
@@ -847,7 +847,7 @@ export default function PracticeQuizPanel({
         }}
         ref={panelRef}
       >
-        <div className="surface border-x-0 border-t-0 shadow-sm">
+        <div className="mb3-header surface border-x-0 border-t-0 shadow-sm">
           <div className="flex items-center justify-between gap-2 px-3 py-2">
             <button
               aria-label="Exit Quiz"
@@ -859,7 +859,7 @@ export default function PracticeQuizPanel({
             </button>
             <span
               aria-live="off"
-              className={`inline-flex items-center gap-1.5 rounded-full border-[1.5px] px-3.5 py-1.5 text-[15px] font-bold tabular-nums ${isUrgent ? 'animate-pulse' : ''}`}
+              className={`mb3-chip inline-flex items-center gap-1.5 rounded-full border-[1.5px] px-3.5 py-1.5 text-[15px] font-bold tabular-nums ${isUrgent ? 'animate-pulse' : ''}`}
               style={{
                 color: timerColor,
                 borderColor: alpha(timerColor, '99'),
@@ -936,7 +936,7 @@ export default function PracticeQuizPanel({
         <div className="mx-auto w-full max-w-3xl p-4 sm:p-5">
           {question ? (
             <div className="flex flex-col gap-4" key={question.id}>
-              <div className="surface rounded-[18px] p-[18px] shadow-sm">
+              <div className="mb3-card surface rounded-[18px] p-[18px] shadow-sm">
                 <div className="flex items-center justify-between gap-2">
                   <span
                     className="rounded-lg px-2 py-1 text-xs font-bold"
@@ -996,7 +996,7 @@ export default function PracticeQuizPanel({
                   return (
                     <button
                       aria-pressed={isSelected}
-                      className="surface flex items-center gap-3.5 rounded-[14px] px-4 py-3.5 text-left shadow-sm transition hover:-translate-y-0.5"
+                      className="mb3-option surface flex items-center gap-3.5 rounded-[14px] px-4 py-3.5 text-left shadow-sm transition hover:-translate-y-0.5"
                       key={`${optNo}-${optIdx}`}
                       onClick={() => selectOption(question.id, optNo)}
                       style={
@@ -1487,7 +1487,7 @@ export default function PracticeQuizPanel({
     })
 
     return (
-      <section className="surface overflow-hidden rounded-[1.75rem] shadow-xl" ref={panelRef}>
+      <section className="mb3-panel surface overflow-hidden rounded-[1.75rem] shadow-xl" ref={panelRef}>
         <ScreenHeader
           onBack={() => setStage('result')}
           right={
@@ -1905,7 +1905,7 @@ export default function PracticeQuizPanel({
   // ---------- PracticeQuizCountSelectionScreen ----------
   if (stage === 'count') {
     return (
-      <section className="surface overflow-hidden rounded-[1.75rem] shadow-xl" ref={panelRef}>
+      <section className="mb3-panel surface overflow-hidden rounded-[1.75rem] shadow-xl" ref={panelRef}>
         <ScreenHeader
           onBack={() => {
             setError('')
@@ -2152,7 +2152,7 @@ export default function PracticeQuizPanel({
   const chaptersEnabled = selectedChapterIds.size > 0
 
   return (
-    <section className="surface overflow-hidden rounded-[1.75rem] shadow-xl" ref={panelRef}>
+    <section className="mb3-panel surface overflow-hidden rounded-[1.75rem] shadow-xl" ref={panelRef}>
       <ScreenHeader
         onBack={onBack}
         progress={0.33}

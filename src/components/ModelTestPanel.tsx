@@ -634,9 +634,9 @@ export default function ModelTestPanel({
   const accent = dashboard?.subjectColor && /^#[0-9a-f]{6}$/i.test(dashboard.subjectColor) ? dashboard.subjectColor : '#0072EC'
 
   const header = (title: string, back?: () => void) => (
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+    <div className="mb3-header mb-5 flex flex-wrap items-center justify-between gap-3">
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        {back && <button aria-label={tr(language, 'Back', 'পেছনে')} className="ghost-btn shrink-0 !rounded-full !p-2.5" onClick={back} type="button"><ArrowLeft size={19} /></button>}
+        {back && <button aria-label={tr(language, 'Back', 'পেছনে')} className="mb3-icon-btn ghost-btn shrink-0 !rounded-full !p-2.5" onClick={back} type="button"><ArrowLeft size={19} /></button>}
         <h2 className="font-display min-w-0 truncate text-xl font-extrabold sm:text-2xl" title={title}>{title}</h2>
       </div>
     </div>
@@ -651,7 +651,7 @@ export default function ModelTestPanel({
   const pdfDialog = pdf && (
     <ModalPortal>
     <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-3 backdrop-blur-sm">
-      <div className="surface flex max-h-[94dvh] w-full max-w-5xl flex-col rounded-[1.75rem] p-4 shadow-2xl">
+      <div className="mb3-card surface flex max-h-[94dvh] w-full max-w-5xl flex-col rounded-[1.75rem] p-4 shadow-2xl">
         <div className="mb-3 flex items-center justify-between gap-3">
           <h3 className="font-display min-w-0 flex-1 truncate text-lg font-extrabold">{pdf.title}</h3>
           <div className="flex shrink-0 gap-2">
@@ -686,17 +686,17 @@ export default function ModelTestPanel({
             ['quiz', tr(language, 'Quiz', 'কুইজ'), ListChecks, '#10B981'],
             ['smart-notes', tr(language, 'Smart Notes', 'ই-বুক'), BookOpenText, '#F59E0B'],
           ] as const).map(([kind, label, Icon, iconColor]) => (
-            <button className="surface min-w-0 rounded-2xl p-3 text-sm font-extrabold shadow-sm transition hover:-translate-y-0.5 sm:p-4 sm:text-base" key={kind}
+            <button className="mb3-card surface min-w-0 rounded-2xl p-3 text-sm font-extrabold shadow-sm transition hover:-translate-y-0.5 sm:p-4 sm:text-base" key={kind}
               onClick={() => onShortcut ? onShortcut(kind) : setMessage(tr(language, 'Open a chapter from Courses to use this.', 'এটি ব্যবহার করতে কোর্স থেকে একটি অধ্যায় খুলুন।'))} type="button">
               <span aria-hidden className="mx-auto mb-2 grid h-9 w-9 place-items-center rounded-full" style={{ background: `${iconColor}1F`, color: iconColor }}><Icon size={18} strokeWidth={2.2} /></span>{label}
             </button>
           ))}
         </div>
-        <div className="surface mb-5 grid grid-cols-2 rounded-2xl p-1.5">
-          <button className={`min-w-0 truncate rounded-xl px-3 py-3 font-extrabold sm:px-4 ${tab === 'model' ? 'text-white' : ''}`} onClick={() => setTab('model')} style={tab === 'model' ? { backgroundColor: accent } : undefined} type="button">
+        <div className="mb3-segmented surface mb-5 grid grid-cols-2 rounded-2xl p-1.5">
+          <button className={`mb3-btn min-w-0 truncate rounded-xl px-3 py-3 font-extrabold sm:px-4 ${tab === 'model' ? 'text-white' : ''}`} onClick={() => setTab('model')} style={tab === 'model' ? { backgroundColor: accent } : undefined} type="button">
             {tests.length > 0 ? tr(language, `Model Tests (${tests.length})`, `মডেল টেস্ট (${bnDigits(tests.length, language)})`) : tr(language, 'Model Tests', 'মডেল টেস্ট')}
           </button>
-          <button className={`min-w-0 truncate rounded-xl px-3 py-3 font-extrabold sm:px-4 ${tab === 'class' ? 'text-white' : ''}`} onClick={() => setTab('class')} style={tab === 'class' ? { backgroundColor: accent } : undefined} type="button">
+          <button className={`mb3-btn min-w-0 truncate rounded-xl px-3 py-3 font-extrabold sm:px-4 ${tab === 'class' ? 'text-white' : ''}`} onClick={() => setTab('class')} style={tab === 'class' ? { backgroundColor: accent } : undefined} type="button">
             {classes.length > 0 ? tr(language, `Classes (${classes.length})`, `ক্লাস (${bnDigits(classes.length, language)})`) : tr(language, 'Classes', 'ক্লাস')}
           </button>
         </div>
@@ -710,7 +710,7 @@ export default function ModelTestPanel({
         ) : tab === 'model' ? (
           tests.length ? <div className="grid gap-4 md:grid-cols-2">
             {tests.map((item) => (
-              <button className="surface rounded-[1.5rem] p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl" key={item.id}
+              <button className="mb3-card surface rounded-[1.5rem] p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl" key={item.id}
                 onClick={() => openDetail(modelTestContextFromLesson(item, {
                   programId: dashboard.programId, phaseId: dashboard.phaseId, subjectCode: dashboard.subjectCode,
                   subjectTitle: dashboard.subjectTitle, subjectColor: dashboard.subjectColor,
@@ -742,7 +742,7 @@ export default function ModelTestPanel({
                 : isLessonUpcoming(item) ? tr(language, 'Upcoming', 'আপকামিং') : tr(language, 'Recorded', 'রেকর্ড ক্লাস')
               const itemLocked = isLessonLocked(item)
               return (
-                <button aria-disabled={itemLocked} className={`surface rounded-[1.5rem] p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl ${itemLocked ? 'opacity-70' : ''}`} key={item.id}
+                <button aria-disabled={itemLocked} className={`mb3-card surface rounded-[1.5rem] p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl ${itemLocked ? 'opacity-70' : ''}`} key={item.id}
                   onClick={() => itemLocked
                     ? setMessage(tr(language, 'This class is locked.', 'এই ক্লাসটি লক করা আছে।'))
                     : onOpenClassLesson ? onOpenClassLesson(item) : setMessage(tr(language, 'Open this class from Courses.', 'কোর্স থেকে এই ক্লাসটি খুলুন।'))} type="button">
@@ -790,7 +790,7 @@ export default function ModelTestPanel({
           </p>
         )}
         {!info && !loading && (
-          <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
+          <div className="mb3-card surface rounded-[2rem] p-6 shadow-sm sm:p-8">
             <p className="muted font-semibold">
               {context.startTime
                 ? `${formatDate(context.startTime, language)}${context.endTime ? ` — ${formatDate(context.endTime, language)}` : ''}`
@@ -835,7 +835,7 @@ export default function ModelTestPanel({
             </div>
 
             {status !== 'missed' && (
-              <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
+              <div className="mb3-card surface rounded-[2rem] p-6 shadow-sm sm:p-8">
                 <h3 className="font-display text-xl font-extrabold">{tr(language, 'Test Rules', 'টেস্টের নিয়মাবলী')}</h3>
                 <ul className="muted mt-3 list-disc space-y-2 pl-5 font-semibold">
                   <li>{tr(language, 'The live exam can only be taken once.', 'পরীক্ষা শুধুমাত্র একবারই দেওয়া যাবে।')}</li>
@@ -864,7 +864,7 @@ export default function ModelTestPanel({
             </div>
 
             {(info.hierarchy?.length || info.subjects?.length) ? (
-              <details className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
+              <details className="mb3-card surface rounded-[2rem] p-6 shadow-sm sm:p-8">
                 <summary className="cursor-pointer font-display text-xl font-extrabold">{tr(language, 'Included Syllabus:', 'অন্তর্ভুক্ত সিলেবাস:')}
                   <span className="muted mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm font-bold">
                     <span>{tr(language, 'Subjects', 'বিষয়')}: {tr(language, `${info.hierarchy?.length || info.subjects?.length || 0}`, `${bnDigits(info.hierarchy?.length || info.subjects?.length || 0, language)}টি`)}</span>
@@ -886,7 +886,7 @@ export default function ModelTestPanel({
               </details>
             ) : null}
 
-            <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
+            <div className="mb3-card surface rounded-[2rem] p-6 shadow-sm sm:p-8">
               <h3 className="font-display text-xl font-extrabold">{tr(language, 'Practice Test', 'প্র্যাকটিস টেস্ট')}</h3>
               <p className="muted mt-2 font-semibold">{tr(language, 'Take unlimited practice attempts anytime', 'যতবার খুশি প্র্যাকটিস টেস্ট দিতে পারবেন (আনলিমিটেড)')}</p>
               <button className="primary-btn mt-4 !w-auto px-6 disabled:opacity-50" disabled={loading || locked} onClick={() => void startExam(true)} type="button">
@@ -1048,7 +1048,7 @@ export default function ModelTestPanel({
         </p>
         <div className="space-y-5">
           {cqSession.questions.map((question, index) => (
-            <article className="surface rounded-[2rem] p-6 shadow-sm sm:p-8" key={question.id}>
+            <article className="mb3-card surface rounded-[2rem] p-6 shadow-sm sm:p-8" key={question.id}>
               <h3 className="font-display text-xl font-extrabold">{tr(language, `Creative Question ${index + 1}`, `সৃজনশীল প্রশ্ন ${bnDigits(index + 1, language)}`)}</h3>
               <div className="mt-4 leading-relaxed"><RichContent text={question.stimulus} /></div>
               <div className="mt-5 space-y-3">
@@ -1199,7 +1199,7 @@ export default function ModelTestPanel({
             </div>
             <div className="space-y-5">
               {cqSession.questions.map((question, index) => (
-                <article className="surface rounded-[2rem] p-6 shadow-sm sm:p-8" key={question.id}>
+                <article className="mb3-card surface rounded-[2rem] p-6 shadow-sm sm:p-8" key={question.id}>
                   <div className="flex items-start justify-between gap-3">
                     <div className="font-display text-lg font-extrabold leading-relaxed">{bnDigits(index + 1, language)}. {question.stimulus?.trim() ? <RichContent text={question.stimulus.replace(/\$/g, '')} /> : tr(language, 'Stem', 'উদ্দীপক')}</div>
                     {question.totalMarks != null && <span className="muted shrink-0 font-extrabold">{bnDigits(Math.trunc(question.totalMarks), language)}</span>}
@@ -1261,7 +1261,7 @@ export default function ModelTestPanel({
         )}
 
         {stage === 'cq-page' && activeQuestion && (
-          <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
+          <div className="mb3-card surface rounded-[2rem] p-6 shadow-sm sm:p-8">
             <div className="surface-2 mb-5 rounded-2xl p-4">
               <h3 className="font-display text-lg font-extrabold">{tr(language, `Question ${cqSession.questions.findIndex((q) => q.id === activeQuestion.id) + 1}`, `${bnDigits(cqSession.questions.findIndex((q) => q.id === activeQuestion.id) + 1, language)} নম্বর প্রশ্ন`)}</h3>
               <p className="muted mt-1 line-clamp-2 font-semibold">{activeQuestion.stimulus.replace(/\$/g, '').replace(/<[^>]+>/g, '')}</p>
@@ -1462,7 +1462,7 @@ export default function ModelTestPanel({
             </div>
             <div className="space-y-5">
               {filtered.map(({ item, originalIndex }) => (
-                <article className="surface rounded-[2rem] p-6 shadow-sm sm:p-8" key={item.id}>
+                <article className="mb3-card surface rounded-[2rem] p-6 shadow-sm sm:p-8" key={item.id}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-display text-lg font-extrabold">{tr(language, `Question ${originalIndex + 1}`, `প্রশ্ন ${bnDigits(originalIndex + 1, language)}`)}</h3>
                     {item.userOption == null ? <span className="rounded-full bg-amber-500/12 px-3 py-1 text-xs font-extrabold text-amber-600 dark:text-amber-300">{tr(language, 'Skipped', 'অনুত্তরিত')}</span>

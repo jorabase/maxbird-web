@@ -84,7 +84,7 @@ function TopBar({
   right?: React.ReactNode
 }) {
   return (
-    <div className="surface flex items-center gap-1 border-x-0 border-t-0 px-2 py-1.5 shadow-sm sm:px-3">
+    <div className="mb3-header surface flex items-center gap-1 border-x-0 border-t-0 px-2 py-1.5 shadow-sm sm:px-3">
       {onBack ? (
         <button
           aria-label="Back"
@@ -383,7 +383,7 @@ export default function ChapterExamPanel({
     ] as const
     return (
       <section
-        className="surface overflow-hidden rounded-[1.75rem] shadow-xl"
+        className="mb3-panel surface overflow-hidden rounded-[1.75rem] shadow-xl"
         ref={panelRef}
       >
         <div className="mx-auto w-full max-w-2xl px-5 py-6 sm:px-8">
@@ -430,7 +430,7 @@ export default function ChapterExamPanel({
           </div>
           <ErrorBanner message={error} />
           <button
-            className="mt-5 flex h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#0072EC] text-base font-bold text-white shadow-lg shadow-[#0072EC]/30 transition hover:-translate-y-0.5 active:scale-[0.99] disabled:opacity-60"
+            className="mb3-btn mt-5 flex h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#0072EC] text-base font-bold text-white shadow-lg shadow-[#0072EC]/30 transition hover:-translate-y-0.5 active:scale-[0.99] disabled:opacity-60"
             disabled={infoQuery.isLoading && !info}
             onClick={() => {
               setError('')
@@ -484,7 +484,7 @@ export default function ChapterExamPanel({
     ]
     return (
       <section
-        className="surface overflow-hidden rounded-[1.75rem] shadow-xl"
+        className="mb3-panel surface overflow-hidden rounded-[1.75rem] shadow-xl"
         ref={panelRef}
       >
         <TopBar onBack={() => setStage('intro')} title={displayTitle} />
@@ -528,7 +528,7 @@ export default function ChapterExamPanel({
           </div>
           <ErrorBanner message={error} />
           <button
-            className="mt-2 flex h-[50px] w-full items-center justify-center gap-2.5 rounded-xl bg-[#0072EC] text-base font-bold text-white shadow-lg shadow-[#0072EC]/30 transition enabled:hover:-translate-y-0.5 enabled:active:scale-[0.99] disabled:opacity-60"
+            className="mb3-btn mt-2 flex h-[50px] w-full items-center justify-center gap-2.5 rounded-xl bg-[#0072EC] text-base font-bold text-white shadow-lg shadow-[#0072EC]/30 transition enabled:hover:-translate-y-0.5 enabled:active:scale-[0.99] disabled:opacity-60"
             disabled={startMutation.isPending}
             onClick={() => startMutation.mutate()}
             type="button"
@@ -551,7 +551,7 @@ export default function ChapterExamPanel({
   if (stage === 'submitting') {
     return (
       <section
-        className="surface overflow-hidden rounded-[1.75rem] shadow-xl"
+        className="mb3-panel surface overflow-hidden rounded-[1.75rem] shadow-xl"
         ref={panelRef}
       >
         <div className="flex flex-col items-center px-6 py-24 text-center">
@@ -570,7 +570,7 @@ export default function ChapterExamPanel({
     const selectedAns = currentQuestion ? answers[currentQuestion.id ?? ''] ?? '' : ''
     return (
       <section
-        className="surface overflow-hidden rounded-[1.75rem] shadow-xl"
+        className="mb3-panel surface overflow-hidden rounded-[1.75rem] shadow-xl"
         ref={panelRef}
       >
         <TopBar
@@ -628,7 +628,7 @@ export default function ChapterExamPanel({
                   return (
                     <button
                       aria-pressed={isSelected}
-                      className={`flex items-center gap-3 rounded-[14px] border p-3.5 text-left transition hover:-translate-y-0.5 ${
+                      className={`mb3-option flex items-center gap-3 rounded-[14px] border p-3.5 text-left transition hover:-translate-y-0.5 ${
                         isSelected
                           ? 'border-2 border-[#0072EC] bg-blue-500/10'
                           : 'border-slate-500/20'
@@ -693,7 +693,7 @@ export default function ChapterExamPanel({
               <div className="mt-6 flex items-center justify-between gap-3 pb-2">
                 {currentIndex > 0 ? (
                   <button
-                    className="ghost-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold"
+                    className="mb3-btn ghost-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold"
                     onClick={() => {
                       recordCurrentTime()
                       setCurrentIndex((index) => Math.max(0, index - 1))
@@ -707,7 +707,7 @@ export default function ChapterExamPanel({
                   <span className="w-px" />
                 )}
                 <button
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0072EC] px-5 py-2.5 text-[15px] font-bold text-white shadow-lg shadow-[#0072EC]/30 transition hover:-translate-y-0.5 active:scale-[0.99]"
+                  className="mb3-btn inline-flex items-center gap-1.5 rounded-xl bg-[#0072EC] px-5 py-2.5 text-[15px] font-bold text-white shadow-lg shadow-[#0072EC]/30 transition hover:-translate-y-0.5 active:scale-[0.99]"
                   onClick={() => {
                     if (currentIndex < questions.length - 1) {
                       recordCurrentTime()
@@ -835,7 +835,7 @@ export default function ChapterExamPanel({
     const circumference = 2 * Math.PI * 40
     return (
       <section
-        className="surface overflow-hidden rounded-[1.75rem] shadow-xl"
+        className="mb3-panel surface overflow-hidden rounded-[1.75rem] shadow-xl"
         ref={panelRef}
       >
         <TopBar
@@ -967,7 +967,7 @@ export default function ChapterExamPanel({
   const correctOptText =
     correctIdx != null ? cleanOptionText(options[correctIdx]?.description) : ''
   return (
-    <section className="surface overflow-hidden rounded-[1.75rem] shadow-xl" ref={panelRef}>
+    <section className="mb3-panel surface overflow-hidden rounded-[1.75rem] shadow-xl" ref={panelRef}>
       <TopBar
         onBack={() => setStage('performance')}
         right={
@@ -1165,7 +1165,7 @@ export default function ChapterExamPanel({
           <div className="mt-6 flex items-center justify-between gap-3 pb-2">
             {solutionIndex > 0 ? (
               <button
-                className="ghost-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold"
+                className="mb3-btn ghost-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold"
                 onClick={() => setSolutionIndex((index) => Math.max(0, index - 1))}
                 type="button"
               >
@@ -1177,7 +1177,7 @@ export default function ChapterExamPanel({
             )}
             {solutionIndex < solutions.length - 1 && (
               <button
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0072EC] px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-[#0072EC]/30 transition hover:-translate-y-0.5 active:scale-[0.99]"
+                className="mb3-btn inline-flex items-center gap-1.5 rounded-xl bg-[#0072EC] px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-[#0072EC]/30 transition hover:-translate-y-0.5 active:scale-[0.99]"
                 onClick={() =>
                   setSolutionIndex((index) => Math.min(solutions.length - 1, index + 1))
                 }

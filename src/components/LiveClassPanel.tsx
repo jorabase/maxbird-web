@@ -508,7 +508,7 @@ export default function LiveClassPanel({
     : fallbackUrls
 
   return (
-    <section className="relative overflow-hidden rounded-[2rem] bg-[#0B1120] text-white shadow-2xl shadow-sky-950/30">
+    <section className="mb3-panel mb3-panel-dark relative overflow-hidden rounded-[2rem] bg-[#0B1120] text-white shadow-2xl shadow-sky-950/30">
       {toast && (
         <div className="fixed left-1/2 top-5 z-[80] w-[min(92vw,34rem)] -translate-x-1/2 rounded-2xl bg-slate-950/95 px-5 py-4 text-center font-bold shadow-2xl ring-1 ring-white/15">
           {toast}
@@ -518,7 +518,7 @@ export default function LiveClassPanel({
       <header className="flex flex-wrap items-start justify-between gap-4 p-5 sm:p-7">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-2 rounded-full bg-rose-500 px-3 py-1 text-xs font-extrabold">
+            <span className="mb3-chip inline-flex items-center gap-2 rounded-full bg-rose-500 px-3 py-1 text-xs font-extrabold">
               <Radio size={14} /> LIVE
             </span>
             <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-white/80">
@@ -554,7 +554,7 @@ export default function LiveClassPanel({
         {onClose && (
           <button
             aria-label={tr(language, 'Leave live class', 'লাইভ ক্লাস থেকে বের হোন')}
-            className="rounded-full bg-white/10 p-3 transition hover:bg-white/20"
+            className="mb3-icon-btn mb3-icon-btn-dark rounded-full bg-white/10 p-3 transition hover:bg-white/20"
             onClick={leave}
             type="button"
           >
@@ -608,7 +608,7 @@ export default function LiveClassPanel({
 
       {uiState.kind === 'Preview' && (
         <div className="px-5 pb-7 sm:px-7">
-          <div className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0369A1] via-[#0B1426] to-[#4C1D95] p-6 sm:p-9">
+          <div className="mb3-card mb3-hero-card relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0369A1] via-[#0B1426] to-[#4C1D95] p-6 sm:p-9">
             <div className="absolute -right-16 -top-20 h-64 w-64 rounded-full bg-sky-400/20 blur-3xl" />
             <div className="relative grid gap-8 lg:grid-cols-[1.25fr_.75fr] lg:items-end">
               <div>
@@ -643,7 +643,7 @@ export default function LiveClassPanel({
                   </span>
                 </div>
                 <button
-                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#0284C7] to-[#00B4D8] px-6 py-4 font-display text-lg font-extrabold shadow-xl transition hover:-translate-y-0.5 disabled:opacity-60"
+                  className="mb3-btn mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#0284C7] to-[#00B4D8] px-6 py-4 font-display text-lg font-extrabold shadow-xl transition hover:-translate-y-0.5 disabled:opacity-60"
                   disabled={joining}
                   onClick={() => void joinAsStudent()}
                   type="button"
@@ -731,7 +731,7 @@ export default function LiveClassPanel({
 
           </div>
 
-          <aside className="flex min-h-[28rem] flex-col overflow-hidden rounded-[1.75rem] bg-white/[.06] ring-1 ring-white/10">
+          <aside className="mb3-card mb3-card-dark flex min-h-[28rem] flex-col overflow-hidden rounded-[1.75rem] bg-white/[.06] ring-1 ring-white/10">
             <div className="border-b border-white/10 p-5">
               <h4 className="font-display inline-flex items-center gap-2 text-xl font-extrabold">
                 <Megaphone className="text-[#38BDF8]" />

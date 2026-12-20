@@ -348,9 +348,9 @@ export default function ReportPage({
 
   if (!selectedProgram) {
     return (
-      <section className="surface rounded-[2rem] p-8 text-center">
+      <section className="surface rounded-[1.75rem] p-6 text-center shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-8">
         <Trophy className="mx-auto text-[#0284C7]" size={38} />
-        <h2 className="font-display mt-4 text-2xl font-extrabold">
+        <h2 className="font-display mt-4 break-words text-xl font-extrabold leading-tight sm:text-2xl">
           {tr(language, 'Report Card', 'রিপোর্ট কার্ড')}
         </h2>
         <p className="muted mx-auto mt-2 max-w-xl">
@@ -408,9 +408,9 @@ export default function ReportPage({
     const school = effectiveLeaderboardCollege(item)
     return (
       <article
-        className={`surface flex items-center gap-3 rounded-[1.25rem] p-3 shadow-sm sm:gap-4 sm:p-4 ${
+        className={`surface flex min-w-0 items-center gap-2.5 rounded-[1.25rem] p-3 shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:gap-4 sm:p-4 ${
           isMe ? '!border-[#0284C7] bg-sky-500/10' : ''
-        } ${canViewProfiles ? 'cursor-pointer transition hover:-translate-y-0.5 hover:shadow-lg' : ''}`}
+        } ${canViewProfiles ? 'cursor-pointer transition duration-200 hover:-translate-y-0.5 hover:border-sky-500/35 hover:shadow-[0_16px_38px_rgb(15_23_42/0.11)] active:scale-[0.99]' : ''}`}
         key={`${itemUserId || item.rank || index}-${index}`}
         onClick={canViewProfiles ? () => openProfile(item) : undefined}
         onKeyDown={
@@ -426,7 +426,7 @@ export default function ReportPage({
         role={canViewProfiles ? 'button' : undefined}
         tabIndex={canViewProfiles ? 0 : undefined}
       >
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-sky-500/12 font-display text-sm font-extrabold text-[#0284C7]">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sky-500/12 font-display text-[13px] font-extrabold text-[#0284C7] sm:h-10 sm:w-10 sm:text-sm">
           {item.rank != null ? num(item.rank) : '—'}
         </span>
         {avatar ? (
@@ -440,7 +440,7 @@ export default function ReportPage({
           <p className="truncate font-extrabold">{name}</p>
           {school && <p className="muted truncate text-sm">{school}</p>}
         </div>
-        <span className="shrink-0 rounded-xl bg-sky-500/12 px-3 py-1.5 font-display font-extrabold text-[#0284C7]">
+        <span className="shrink-0 whitespace-nowrap rounded-xl bg-sky-500/12 px-2.5 py-1.5 font-display text-sm font-extrabold text-[#0284C7] sm:px-3 sm:text-base">
           {num(effectiveLeaderboardScore(item))}%
         </span>
       </article>
@@ -473,12 +473,12 @@ export default function ReportPage({
         <p className="font-display mt-1 font-extrabold text-[#0284C7]">
           {num(effectiveLeaderboardScore(item))}%
         </p>
-        <span className={`mt-2 inline-block rounded-t-xl px-4 py-2 font-display font-extrabold text-white ${winner ? 'bg-amber-500 text-xl' : 'bg-[#8B5CF6]'}`}>
+        <span className={`mt-2 inline-block max-w-full whitespace-nowrap rounded-t-xl px-3 py-1.5 font-display font-extrabold text-white sm:px-4 sm:py-2 ${winner ? 'bg-amber-500 text-xl' : 'bg-[#8B5CF6]'}`}>
           {badge}
         </span>
       </>
     )
-    const className2 = `min-w-0 flex-1 rounded-[1.5rem] p-3 text-center sm:p-4 ${winner ? 'surface shadow-lg' : ''} ${canViewProfiles ? 'cursor-pointer transition hover:-translate-y-0.5' : ''}`
+    const className2 = `min-w-0 flex-1 rounded-[1.5rem] p-2.5 text-center sm:p-4 ${winner ? 'surface shadow-[0_16px_38px_rgb(15_23_42/0.12)]' : ''} ${canViewProfiles ? 'cursor-pointer transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_34px_rgb(15_23_42/0.10)] active:scale-[0.99]' : ''}`
     return canViewProfiles ? (
       <button className={className2} onClick={() => openProfile(item)} type="button">
         {inner}
@@ -489,22 +489,22 @@ export default function ReportPage({
   }
 
   return (
-    <section className="space-y-5">
-      <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#0F172A] via-[#1E293B] to-[#1E3A8A] p-6 text-white shadow-2xl shadow-sky-950/20 sm:p-8">
+    <section className="min-w-0 space-y-4 sm:space-y-5">
+      <div className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0F172A] via-[#1E293B] to-[#1E3A8A] p-5 text-white shadow-[0_20px_50px_rgb(8_47_73/0.28)] sm:p-6 lg:p-7">
         <div className="relative flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <h2 className="font-display text-3xl font-extrabold sm:text-4xl">
+            <h2 className="font-display break-words text-2xl font-extrabold leading-tight sm:text-[28px]">
               {tab === 'overview'
                 ? tr(language, 'Report Card', 'রিপোর্ট কার্ড')
                 : tr(language, 'Leaderboard', 'লিডারবোর্ড')}
             </h2>
-            <p className="mt-1 truncate font-semibold text-white/70">{programTitle(selectedProgram)}</p>
+            <p className="mt-1 line-clamp-2 break-words text-sm font-semibold leading-snug text-white/70 sm:text-[15px]">{programTitle(selectedProgram)}</p>
           </div>
           <div className="flex items-center gap-2">
             {activePrograms.length > 1 && (
               <select
                 aria-label={tr(language, 'Course', 'কোর্স')}
-                className="input !w-auto !border-white/20 !bg-white/95 text-slate-900"
+                className="input !w-auto max-w-[11rem] truncate !border-white/20 !bg-white/95 !px-3 !py-2.5 text-sm text-slate-900 sm:max-w-[14rem]"
                 onChange={(event) => {
                   setSelectedProgramId(event.target.value)
                   setSelectedPhaseId('')
@@ -521,7 +521,7 @@ export default function ReportPage({
             )}
             <button
               aria-label={tr(language, 'Refresh', 'রিফ্রেশ')}
-              className="grid h-11 w-11 place-items-center rounded-full bg-white/15 transition hover:bg-white/25"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/15 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-white/25 active:scale-95"
               onClick={refresh}
               type="button"
             >
@@ -529,7 +529,7 @@ export default function ReportPage({
             </button>
             <button
               aria-label={tr(language, 'Share', 'শেয়ার')}
-              className="grid h-11 w-11 place-items-center rounded-full bg-white/15 transition hover:bg-white/25"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/15 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-white/25 active:scale-95"
               onClick={shareCurrentTab}
               type="button"
             >
@@ -541,14 +541,14 @@ export default function ReportPage({
 
       {/* Quarter switcher chips */}
       {phases.length > 0 && (
-        <div className="-mx-1 flex gap-2.5 overflow-x-auto px-1 py-1">
+        <div className="-mx-2 flex snap-x gap-2 overflow-x-auto scroll-px-2 px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden gap-2.5">
           {phases.map((phase) => {
             const selected = phase.id === effectivePhaseId
             const isActive = phase.is_current === true || phase.status?.toUpperCase() === 'ACTIVE'
             const isCompleted = phase.status?.toUpperCase() === 'COMPLETED'
             return (
               <button
-                className={`shrink-0 rounded-2xl border px-4 py-2.5 text-left shadow-sm transition ${
+                className={`max-w-[16rem] shrink-0 snap-start rounded-2xl border px-4 py-2.5 text-left shadow-[0_8px_24px_rgb(15_23_42/0.07)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_32px_rgb(15_23_42/0.11)] active:scale-[0.98] ${
                   selected
                     ? 'border-[#3B82F6] bg-[#1E3A8A] text-white'
                     : 'surface hover:-translate-y-0.5'
@@ -557,7 +557,7 @@ export default function ReportPage({
                 onClick={() => setSelectedPhaseId(phase.id)}
                 type="button"
               >
-                <span className="flex items-center gap-2 font-bold">
+                <span className="flex min-w-0 items-center gap-2 truncate font-bold leading-snug">
                   <span
                     className={`h-2.5 w-2.5 shrink-0 rounded-full ${
                       isActive ? 'bg-emerald-500' : isCompleted ? 'bg-[#3B82F6]' : 'bg-slate-400'
@@ -581,7 +581,7 @@ export default function ReportPage({
       )}
 
       {/* Tab switcher */}
-      <div className="surface grid grid-cols-2 gap-1 rounded-[1.25rem] p-1 shadow-sm" role="tablist">
+      <div className="surface grid grid-cols-2 gap-1 rounded-[1.25rem] p-1 shadow-[0_10px_30px_rgb(15_23_42/0.06)]" role="tablist">
         {(
           [
             { id: 'overview', en: 'Overview', bn: 'রেজাল্ট', Icon: FileText },
@@ -590,8 +590,8 @@ export default function ReportPage({
         ).map(({ id, en, bn, Icon }) => (
           <button
             aria-selected={tab === id}
-            className={`flex items-center justify-center gap-2 rounded-2xl px-4 py-3 font-extrabold transition ${
-              tab === id ? 'bg-[#1E3A8A] text-white shadow' : 'muted hover:bg-sky-500/10'
+            className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl px-2 py-2.5 text-sm font-extrabold leading-tight transition duration-200 active:scale-[0.98] sm:gap-2 sm:px-4 sm:py-3 sm:text-base ${
+              tab === id ? 'bg-[#1E3A8A] text-white shadow-md shadow-sky-950/20' : 'muted hover:bg-sky-500/10'
             }`}
             key={id}
             onClick={() => setTab(id)}
@@ -607,13 +607,13 @@ export default function ReportPage({
       {tab === 'overview' ? (
         <>
           {reportQuery.isLoading ? (
-            <div className="surface rounded-[2rem] p-8 text-center font-bold">
+            <div className="surface rounded-[1.75rem] p-6 text-center font-bold shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-8">
               {tr(language, 'Loading report…', 'রিপোর্ট লোড হচ্ছে…')}
             </div>
           ) : (
             <>
               {!report && (
-                <p className="surface rounded-[1.5rem] p-4 text-center font-bold">
+                <p className="surface break-words rounded-[1.5rem] p-4 text-center font-bold leading-relaxed shadow-[0_10px_30px_rgb(15_23_42/0.06)]">
                   {tr(
                     language,
                     'Report data for this quarter is not available yet.',
@@ -622,7 +622,7 @@ export default function ReportPage({
                 </p>
               )}
               {/* Performance report banner */}
-              <div className="overflow-hidden rounded-[2rem] bg-gradient-to-r from-[#0F172A] via-[#1E293B] to-[#1E3A8A] p-6 text-white shadow-xl sm:p-8">
+              <div className="overflow-hidden rounded-[1.75rem] bg-gradient-to-r from-[#0F172A] via-[#1E293B] to-[#1E3A8A] p-5 text-white shadow-[0_18px_45px_rgb(8_47_73/0.24)] sm:p-6 lg:p-7">
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/20 px-2.5 py-1 text-xs font-extrabold text-amber-300">
                   <Trophy size={14} />
                   {tr(language, 'Performance Report', 'পারফরম্যান্স রিপোর্ট')}
@@ -630,7 +630,7 @@ export default function ReportPage({
                 <p className="mt-4 text-sm font-semibold text-slate-400">
                   {tr(language, 'Total Score', 'সর্বমোট স্কোর')}
                 </p>
-                <p className="font-display text-5xl font-extrabold">{percent(totalScore)}</p>
+                <p className="font-display text-4xl font-extrabold leading-none sm:text-5xl">{percent(totalScore)}</p>
                 {classRank?.rank != null && classRank.rank > 0 && (
                   <p className="mt-2 inline-flex items-center gap-1.5 font-bold text-sky-400">
                     <Trophy size={16} />
@@ -644,8 +644,8 @@ export default function ReportPage({
               </div>
 
               {/* Learning progress */}
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="surface rounded-[1.75rem] p-6 text-center shadow-sm">
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
+                <div className="surface rounded-[1.5rem] p-5 text-center shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_38px_rgb(15_23_42/0.10)] sm:p-6">
                   <p className="mb-3 text-left text-sm font-extrabold">
                     {tr(language, 'Classes', 'ক্লাস কমপ্লিশন')}
                   </p>
@@ -659,7 +659,7 @@ export default function ReportPage({
                   </p>
                   <p className="muted text-sm font-semibold">{tr(language, 'Attended', 'উপস্থিতি সংখ্যা')}</p>
                 </div>
-                <div className="surface rounded-[1.75rem] p-6 text-center shadow-sm">
+                <div className="surface rounded-[1.5rem] p-5 text-center shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_38px_rgb(15_23_42/0.10)] sm:p-6">
                   <p className="mb-3 text-left text-sm font-extrabold">
                     {tr(language, 'Exams', 'চ্যাপ্টার এক্সাম')}
                   </p>
@@ -680,42 +680,42 @@ export default function ReportPage({
                 <h3 className="font-display mb-3 text-lg font-extrabold">
                   {tr(language, 'Learning Activity', 'লার্নিং এক্টিভিটি')}
                 </h3>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  <div className="surface rounded-[1.25rem] p-4 shadow-sm">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+                  <div className="surface min-w-0 rounded-[1.25rem] p-4 shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_38px_rgb(15_23_42/0.10)]">
                     <CheckCircle2 className="text-amber-600" />
-                    <p className="font-display mt-2 text-2xl font-extrabold">
+                    <p className="font-display mt-2 break-words text-xl font-extrabold leading-tight sm:text-2xl">
                       {activity?.practice_quiz_attempted != null
                         ? tr(language, `${activity.practice_quiz_attempted}`, `${num(activity.practice_quiz_attempted)}টি`)
                         : '—'}
                     </p>
-                    <p className="muted text-sm font-bold">{tr(language, 'Quizzes Attempted', 'প্র্যাকটিস কুইজ দিয়েছো')}</p>
+                    <p className="muted break-words text-[13px] font-bold leading-snug sm:text-sm">{tr(language, 'Quizzes Attempted', 'প্র্যাকটিস কুইজ দিয়েছো')}</p>
                   </div>
-                  <div className="surface rounded-[1.25rem] p-4 shadow-sm">
+                  <div className="surface min-w-0 rounded-[1.25rem] p-4 shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_38px_rgb(15_23_42/0.10)]">
                     <BookOpen className="text-[#7C3AED]" />
-                    <p className="font-display mt-2 text-2xl font-extrabold">
+                    <p className="font-display mt-2 break-words text-xl font-extrabold leading-tight sm:text-2xl">
                       {activity?.learning_resource_viewed != null
                         ? tr(language, `${activity.learning_resource_viewed}`, `${num(activity.learning_resource_viewed)}টি`)
                         : '—'}
                     </p>
-                    <p className="muted text-sm font-bold">{tr(language, 'Resources Viewed', 'লার্নিং রিসোর্স দেখেছো')}</p>
+                    <p className="muted break-words text-[13px] font-bold leading-snug sm:text-sm">{tr(language, 'Resources Viewed', 'লার্নিং রিসোর্স দেখেছো')}</p>
                   </div>
                   {activity?.animated_lessons_watched != null && activity.animated_lessons_watched > 0 && (
-                    <div className="surface rounded-[1.25rem] p-4 shadow-sm">
+                    <div className="surface min-w-0 rounded-[1.25rem] p-4 shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_38px_rgb(15_23_42/0.10)]">
                       <PlayCircle className="text-pink-600" />
-                      <p className="font-display mt-2 text-2xl font-extrabold">
+                      <p className="font-display mt-2 break-words text-xl font-extrabold leading-tight sm:text-2xl">
                         {tr(language, `${activity.animated_lessons_watched}`, `${num(activity.animated_lessons_watched)}টি`)}
                       </p>
-                      <p className="muted text-sm font-bold">{tr(language, 'Animated Watched', 'অ্যানিমেটেড লেসন দেখেছো')}</p>
+                      <p className="muted break-words text-[13px] font-bold leading-snug sm:text-sm">{tr(language, 'Animated Watched', 'অ্যানিমেটেড লেসন দেখেছো')}</p>
                     </div>
                   )}
                 </div>
               </div>
 
               {/* Performance trend */}
-              <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
+              <div className="surface rounded-[1.75rem] p-5 shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-6 lg:p-7">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
-                    <h3 className="font-display text-xl font-extrabold">
+                    <h3 className="font-display break-words text-lg font-extrabold leading-tight sm:text-xl">
                       {tr(language, 'Performance Trend', 'পারফরম্যান্স ট্রেন্ড')}
                     </h3>
                     {trendQuery.data?.summary?.current_average != null && (
@@ -728,10 +728,10 @@ export default function ReportPage({
                       </p>
                     )}
                   </div>
-                  <div className="flex gap-1 rounded-xl bg-sky-500/10 p-1">
+                  <div className="flex max-w-full shrink-0 gap-1 overflow-x-auto rounded-xl bg-sky-500/10 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {METRICS.map((item) => (
                       <button
-                        className={`rounded-lg px-3.5 py-1.5 text-sm font-extrabold transition ${
+                        className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-sm font-extrabold leading-tight transition duration-200 active:scale-[0.97] ${
                           metric === item.id ? 'bg-[#1E3A8A] text-white' : 'muted'
                         }`}
                         key={item.id}
@@ -774,15 +774,15 @@ export default function ReportPage({
                         return <circle cx={x} cy={y} fill="#2563EB" key={index} r="4" stroke="#fff" strokeWidth="2" />
                       })}
                     </svg>
-                    <div className="muted flex justify-between gap-2 text-xs font-bold">
+                    <div className="muted flex justify-between gap-1 text-[11px] font-bold sm:gap-2 sm:text-xs">
                       {(trendLabels.length > 8
                         ? trendLabels.filter((_, index) => index % 2 === 0 || index === trendLabels.length - 1)
                         : trendLabels
                       ).map((label, index) => (
-                        <span className="truncate" key={`${label}-${index}`}>{label}</span>
+                        <span className="min-w-0 flex-1 truncate text-center" key={`${label}-${index}`}>{label}</span>
                       ))}
                     </div>
-                    <p className="muted mt-3 text-sm font-semibold">
+                    <p className="muted mt-3 break-words text-sm font-semibold leading-relaxed">
                       {trendPoints.map((point) => `${num(Math.round(point))}%`).join(' • ')}
                     </p>
                   </>
@@ -795,11 +795,11 @@ export default function ReportPage({
 
               {/* Subject-wise performance */}
               <div>
-                <h3 className="font-display mb-3 text-xl font-extrabold">
+                <h3 className="font-display mb-3 break-words text-lg font-extrabold leading-tight sm:text-xl">
                   {tr(language, 'Subject Performance', 'বিষয়ভিত্তিক পারফরম্যান্স')}
                 </h3>
                 {subjectGroups.length === 0 ? (
-                  <p className="surface muted rounded-[1.5rem] p-6 text-center font-bold">
+                  <p className="surface muted break-words rounded-[1.5rem] p-6 text-center font-bold leading-relaxed shadow-[0_10px_30px_rgb(15_23_42/0.06)]">
                     {tr(language, 'No subject performance data found', 'কোনো বিষয়ভিত্তিক তথ্য পাওয়া যায়নি')}
                   </p>
                 ) : (
@@ -807,10 +807,10 @@ export default function ReportPage({
                     {subjectGroups.map((group, groupIndex) => (
                       <div key={`${group.performance_level ?? 'group'}-${groupIndex}`}>
                         <div className="mb-3 flex items-center gap-3">
-                          <span className="rounded-lg bg-sky-500/12 px-3 py-1 font-extrabold text-[#0284C7]">
+                          <span className="max-w-full break-words rounded-lg bg-sky-500/12 px-3 py-1 text-sm font-extrabold leading-snug text-[#0284C7] sm:text-base">
                             {group.label || tr(language, 'Performance', 'পারফরম্যান্স')}
                           </span>
-                          <span className="muted text-sm font-bold">
+                          <span className="muted break-words text-[13px] font-bold leading-snug sm:text-sm">
                             {tr(
                               language,
                               `${group.subjects?.length ?? 0} subjects`,
@@ -823,11 +823,11 @@ export default function ReportPage({
                             const key = `${groupIndex}-${subject.subject_id ?? subject.title ?? index}`
                             const expanded = expandedSubjects.has(key)
                             return (
-                              <article className="surface rounded-[1.5rem] p-4 shadow-sm" key={key}>
+                              <article className="surface min-w-0 rounded-[1.5rem] p-4 shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:border-sky-500/30 hover:shadow-[0_16px_38px_rgb(15_23_42/0.10)] sm:p-5" key={key}>
                                 <button
                                   aria-expanded={expanded}
                                   aria-label={expanded ? tr(language, 'Collapse', 'সংকুচিত করুন') : tr(language, 'Expand', 'বিস্তারিত দেখুন')}
-                                  className="flex w-full items-center gap-3 text-left"
+                                  className="flex w-full min-w-0 items-center gap-3 rounded-xl text-left"
                                   onClick={() =>
                                     setExpandedSubjects((current) => {
                                       const next = new Set(current)
@@ -852,12 +852,12 @@ export default function ReportPage({
                                     <span className="flex flex-wrap items-center gap-2 font-extrabold">
                                       {subject.title || tr(language, 'Subject', 'বিষয়')}
                                       {subject.is_topper && (
-                                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-extrabold text-amber-600">
+                                        <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-extrabold leading-tight text-amber-600">
                                           {tr(language, 'Topper 👑', 'টপার 👑')}
                                         </span>
                                       )}
                                     </span>
-                                    <span className="muted block text-sm font-semibold">
+                                    <span className="muted block break-words text-[13px] font-semibold leading-snug sm:text-sm">
                                       {tr(
                                         language,
                                         `Yours: ${subject.student_avg_score != null ? `${subject.student_avg_score}%` : '—'}`,
@@ -922,13 +922,13 @@ export default function ReportPage({
       ) : (
         <>
           {/* Subject picker chips */}
-          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 py-1">
+          <div className="-mx-2 flex snap-x gap-2 overflow-x-auto scroll-px-2 px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {subjects.map((subject) => {
               const code = subject.code ?? ''
               const selected = code === selectedSubjectId
               return (
                 <button
-                  className={`flex shrink-0 items-center gap-2 rounded-full border px-4 py-2 font-extrabold shadow-sm transition ${
+                  className={`flex max-w-[15rem] shrink-0 snap-start items-center gap-2 truncate whitespace-nowrap rounded-full border px-4 py-2 text-sm font-extrabold leading-tight shadow-[0_8px_24px_rgb(15_23_42/0.07)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_32px_rgb(15_23_42/0.11)] active:scale-[0.98] sm:text-base ${
                     selected ? 'border-transparent text-white' : 'surface hover:-translate-y-0.5'
                   }`}
                   key={code || subject.display_bn}
@@ -948,7 +948,7 @@ export default function ReportPage({
           </div>
 
           {/* Search */}
-          <label className="surface flex items-center gap-3 rounded-2xl px-4 py-3 shadow-sm">
+          <label className="surface flex min-w-0 items-center gap-3 rounded-2xl px-4 py-3 shadow-[0_10px_30px_rgb(15_23_42/0.06)] ring-sky-500/35 transition duration-200 focus-within:ring-2">
             <Search className={`shrink-0 ${search ? 'text-[#2563EB]' : 'muted'}`} size={19} />
             <input
               className="min-w-0 flex-1 bg-transparent font-semibold outline-none"
@@ -969,7 +969,7 @@ export default function ReportPage({
           </label>
 
           {leaderboardQuery.isLoading && !leaderboardQuery.data ? (
-            <div className="surface rounded-[2rem] p-8 text-center font-bold">
+            <div className="surface rounded-[1.75rem] p-6 text-center font-bold shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-8">
               {tr(language, 'Loading leaderboard…', 'লিডারবোর্ড লোড হচ্ছে…')}
             </div>
           ) : searching ? (
@@ -997,7 +997,7 @@ export default function ReportPage({
                 </div>
               ) : (
                 !isSearching && (
-                  <div className="surface rounded-[2rem] p-8 text-center">
+                  <div className="surface rounded-[1.75rem] p-6 text-center shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-8">
                     <SearchX className="muted mx-auto" size={44} />
                     <p className="mt-3 font-bold">
                       {tr(
@@ -1019,11 +1019,11 @@ export default function ReportPage({
             </>
           ) : filteredLeaderboard.length ? (
             <>
-              <div className="surface rounded-[2rem] p-4 shadow-sm sm:p-6">
+              <div className="surface rounded-[1.75rem] p-3.5 shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-6">
                 <h3 className="font-display mb-4 text-center text-lg font-extrabold">
                   {tr(language, '🏆 Top 3 Students', '🏆 শীর্ষ ৩ মেধাবী শিক্ষার্থী')}
                 </h3>
-                <div className="flex items-end gap-2 sm:gap-4">
+                <div className="flex items-end gap-1.5 sm:gap-4">
                   {podiumColumn(filteredLeaderboard[1], 2)}
                   {podiumColumn(filteredLeaderboard[0], 1)}
                   {podiumColumn(filteredLeaderboard[2], 3)}
@@ -1031,7 +1031,7 @@ export default function ReportPage({
               </div>
               {filteredLeaderboard.length > 3 && (
                 <>
-                  <h3 className="font-display text-lg font-extrabold">
+                  <h3 className="font-display break-words text-base font-extrabold leading-tight sm:text-lg">
                     {tr(
                       language,
                       `Top Students (${filteredLeaderboard.length})`,
@@ -1052,7 +1052,7 @@ export default function ReportPage({
               )}
             </>
           ) : (
-            <div className="surface rounded-[2rem] p-8 text-center">
+            <div className="surface rounded-[1.75rem] p-6 text-center shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-8">
               <SearchX className="muted mx-auto" size={44} />
               <p className="muted mt-3 font-bold">
                 {tr(
@@ -1067,7 +1067,7 @@ export default function ReportPage({
           {/* Sticky my-rank bar (Android bottomBar) */}
           {leaderboardQuery.data && (
             <div
-              className={`sticky bottom-[calc(6.75rem+env(safe-area-inset-bottom))] z-20 lg:bottom-3 flex items-center gap-3 rounded-[1.5rem] bg-[#0F172A] p-4 text-white shadow-2xl ${
+              className={`sticky bottom-[calc(5.625rem+env(safe-area-inset-bottom))] z-20 flex min-w-0 items-center gap-2.5 rounded-[1.5rem] border border-white/10 bg-[#0F172A] p-3.5 text-white shadow-[0_20px_50px_rgb(2_12_27/0.38)] transition duration-200 sm:gap-3 sm:p-4 lg:bottom-4 ${
                 canViewProfiles ? 'cursor-pointer' : ''
               }`}
               onClick={canViewProfiles ? openMyProfile : undefined}
@@ -1108,7 +1108,7 @@ export default function ReportPage({
                 </p>
               </div>
               <button
-                className="flex shrink-0 items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 font-extrabold transition hover:bg-[#1D4ED8]"
+                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#2563EB] px-3 py-2 text-sm font-extrabold leading-tight shadow-md shadow-blue-950/30 transition duration-200 hover:-translate-y-0.5 hover:bg-[#1D4ED8] active:scale-[0.97] sm:px-4 sm:text-base"
                 onClick={(event) => {
                   event.stopPropagation()
                   const lines = [

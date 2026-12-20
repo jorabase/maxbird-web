@@ -159,12 +159,12 @@ function ShikhoServerEnrollmentSection({
       : 3
   if (isJoined) {
     return (
-      <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/60 bg-emerald-950/65 px-3 py-2">
+      <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/50 bg-emerald-950/65 px-3 py-2 shadow-sm">
         <span className="flex min-w-0 items-center gap-2">
           <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-emerald-500/25 text-emerald-300">
             <BadgeCheck size={14} />
           </span>
-          <span className="truncate text-xs font-bold text-emerald-50">
+          <span className="min-w-0 text-xs font-bold leading-snug text-emerald-50 [overflow-wrap:anywhere]">
             {isFreeCourse
               ? tr(language, 'Free Access Active', 'ফ্রি ক্লাস অ্যাক্সেস সক্রিয়')
               : tr(
@@ -176,7 +176,7 @@ function ShikhoServerEnrollmentSection({
         </span>
         <button
           aria-label={tr(language, 'Resync', 'পুনরায় সিঙ্ক')}
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/35 bg-white/15 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-white/25 disabled:opacity-60"
+          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-white/35 bg-white/15 px-2.5 py-1 text-[11px] font-bold leading-none text-white transition duration-200 hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 active:scale-[0.97] disabled:opacity-60"
           disabled={isJoining}
           onClick={onJoin}
           type="button"
@@ -189,7 +189,7 @@ function ShikhoServerEnrollmentSection({
   }
   return (
     <button
-      className="mt-3 flex w-full items-center justify-center gap-2 rounded-[22px] border border-sky-400/70 bg-slate-950/80 px-3.5 py-2.5 text-[13px] font-extrabold text-white shadow transition hover:brightness-125 disabled:opacity-70"
+      className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-sky-400/60 bg-slate-950/80 px-3.5 py-2.5 text-center text-[13px] font-extrabold leading-snug text-white shadow-sm transition duration-200 ease-out hover:-translate-y-px hover:shadow-md hover:brightness-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.99] disabled:opacity-70 motion-reduce:transform-none"
       disabled={isJoining}
       onClick={onJoin}
       type="button"
@@ -206,7 +206,7 @@ function ShikhoServerEnrollmentSection({
           ) : (
             <Gift className="text-amber-400" size={18} />
           )}
-          <span className="truncate">
+          <span className="min-w-0 [overflow-wrap:anywhere]">
             {isFreeCourse
               ? tr(language, 'Activate Free Access', 'ফ্রি ক্লাস অ্যাক্সেস চালু করুন')
               : tr(
@@ -1030,12 +1030,12 @@ export default function CoursesPage({
 
   if (!className) {
     return (
-      <section className="surface rounded-[2rem] p-8 text-center">
+      <section className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
         <BookOpen className="mx-auto text-[#0284C7]" size={36} />
-        <h2 className="font-display mt-4 text-2xl font-extrabold">
+        <h2 className="font-display mt-4 text-xl font-extrabold leading-tight sm:text-2xl">
           {tr(language, 'Complete your profile first', 'আগে আপনার প্রোফাইল সম্পূর্ণ করুন')}
         </h2>
-        <p className="muted mx-auto mt-2 max-w-md">
+        <p className="muted mx-auto mt-2 max-w-md text-sm leading-relaxed sm:text-[15px]">
           {tr(
             language,
             'Your class information is needed to load the correct courses.',
@@ -1095,11 +1095,11 @@ export default function CoursesPage({
     }
 
     return (
-      <section className="space-y-6">
+      <section className="space-y-5 sm:space-y-6">
         {inSubjectsView && (
         <>
         <button
-          className="ghost-btn inline-flex items-center gap-2"
+          className="ghost-btn inline-flex min-h-10 items-center gap-2 rounded-full px-3.5 text-sm font-bold leading-none transition duration-200 hover:-translate-y-px hover:shadow-sm active:translate-y-0 active:scale-[0.97] motion-reduce:transform-none"
           onClick={() => {
             setSelectedProgram(null)
             resetDownstream()
@@ -1111,7 +1111,7 @@ export default function CoursesPage({
           {tr(language, 'All courses', 'সব কোর্স')}
         </button>
 
-        <div className="relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6] p-5 text-white shadow-xl shadow-sky-950/20 sm:p-7">
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6] p-4 text-white shadow-lg shadow-sky-950/20 ring-1 ring-white/10 sm:rounded-[1.75rem] sm:p-6 lg:p-7">
           {selectedProgram.banner_url && (
             <img
               alt=""
@@ -1121,27 +1121,27 @@ export default function CoursesPage({
           )}
           <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-[#0369A1]/85 via-[#0284C7]/70 to-transparent" />
           <div className="relative">
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-bold">
+            <div className="mb-3 inline-flex max-w-full items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold leading-tight ring-1 ring-inset ring-white/25 backdrop-blur sm:text-[13px]">
               <Sparkles size={16} />
               {accessLabel('ACTIVE', language)}
             </div>
-            <h2 className="font-display max-w-2xl text-[22px] font-extrabold leading-snug sm:text-[28px] lg:text-[32px]">
+            <h2 className="font-display max-w-2xl text-xl font-extrabold leading-snug tracking-[-0.01em] [overflow-wrap:anywhere] sm:text-2xl lg:text-[28px]">
               {programTitle(selectedProgram)}
             </h2>
-            <div className="mt-3 flex flex-wrap gap-1.5 text-xs font-bold">
+            <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-bold leading-tight sm:text-xs">
               {(Array.isArray(selectedProgram.classes) ? selectedProgram.classes : selectedProgram.classes ? [selectedProgram.classes] : []).map((cls) => (
-                <span className="rounded-full bg-white/20 px-2.5 py-1 backdrop-blur" key={cls}>{cls}</span>
+                <span className="inline-flex max-w-full items-center rounded-full bg-white/20 px-2.5 py-1 text-center leading-tight ring-1 ring-inset ring-white/20 backdrop-blur [overflow-wrap:anywhere]" key={cls}>{cls}</span>
               ))}
               {selectedProgram.enrollment_details?.type && (
-                <span className="rounded-full bg-white/20 px-2.5 py-1 backdrop-blur">{selectedProgram.enrollment_details.type}</span>
+                <span className="inline-flex max-w-full items-center rounded-full bg-white/20 px-2.5 py-1 text-center leading-tight ring-1 ring-inset ring-white/20 backdrop-blur [overflow-wrap:anywhere]">{selectedProgram.enrollment_details.type}</span>
               )}
               {(selectedProgram.subjects?.length ?? 0) > 0 && (
-                <span className="rounded-full bg-white/20 px-2.5 py-1 backdrop-blur">{tr(language, `${selectedProgram.subjects!.length} subjects`, `${toLocalizedDigits(selectedProgram.subjects!.length, language)}টি বিষয়`)}</span>
+                <span className="inline-flex max-w-full items-center rounded-full bg-white/20 px-2.5 py-1 text-center leading-tight ring-1 ring-inset ring-white/20 backdrop-blur [overflow-wrap:anywhere]">{tr(language, `${selectedProgram.subjects!.length} subjects`, `${toLocalizedDigits(selectedProgram.subjects!.length, language)}টি বিষয়`)}</span>
               )}
             </div>
-            <div className="mt-5 flex flex-wrap gap-2">
+            <div className="mt-4 flex flex-wrap gap-2 sm:mt-5">
               <button
-                className="inline-flex items-center gap-2 rounded-2xl bg-white/15 px-5 py-2.5 font-extrabold text-white backdrop-blur transition hover:bg-white/25"
+                className="inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-2xl bg-white/15 px-4 py-2.5 text-center text-sm font-extrabold leading-snug text-white ring-1 ring-inset ring-white/20 backdrop-blur transition duration-200 hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-[0.98] sm:px-5 sm:text-[15px]"
                 onClick={() => setShowSubjectFilter(true)}
                 type="button"
               >
@@ -1157,7 +1157,7 @@ export default function CoursesPage({
                 if (detail.isTrialCurrentlyActive && detail.totalPrice > 0) {
                   return (
                     <button
-                      className="inline-flex items-center gap-2 rounded-2xl bg-[#4ADE80] px-5 py-2.5 font-extrabold text-[#064E3B] transition hover:brightness-105"
+                      className="inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-2xl bg-[#4ADE80] px-4 py-2.5 text-center text-sm font-extrabold leading-snug text-[#064E3B] shadow-sm transition duration-200 hover:-translate-y-px hover:shadow-md hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 active:translate-y-0 active:scale-[0.98] sm:px-5 sm:text-[15px] motion-reduce:transform-none"
                       onClick={() => setCommerceProgram(selectedProgram)}
                       type="button"
                     >
@@ -1175,7 +1175,7 @@ export default function CoursesPage({
                       ? detail.nextInstallmentAmount
                       : detail.dueAmount
                   return detail.hasPendingInstallmentPayment ? (
-                    <span className="inline-flex items-center gap-2 rounded-2xl bg-amber-400/25 px-5 py-2.5 font-extrabold text-amber-100">
+                    <span className="inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-2xl bg-amber-400/25 px-4 py-2.5 text-center text-sm font-extrabold leading-snug text-amber-100 ring-1 ring-inset ring-amber-300/30 sm:px-5 sm:text-[15px] [overflow-wrap:anywhere]">
                       {tr(
                         language,
                         `Verifying installment payment (TrxID: ${detail.pendingInstallmentTxId})`,
@@ -1184,7 +1184,7 @@ export default function CoursesPage({
                     </span>
                   ) : (
                     <button
-                      className="inline-flex items-center gap-2 rounded-2xl bg-[#FBBF24] px-5 py-2.5 font-extrabold text-[#0F172A] transition hover:brightness-105"
+                      className="inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-2xl bg-[#FBBF24] px-4 py-2.5 text-center text-sm font-extrabold leading-snug text-[#0F172A] shadow-sm transition duration-200 hover:-translate-y-px hover:shadow-md hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 active:translate-y-0 active:scale-[0.98] sm:px-5 sm:text-[15px] motion-reduce:transform-none"
                       onClick={() => setCommerceProgram(selectedProgram)}
                       type="button"
                     >
@@ -1205,11 +1205,11 @@ export default function CoursesPage({
         {/* CourseSubjectsDetailView header: Subjects + count + Switch. */}
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="font-display truncate text-lg font-bold">
+            <h3 className="font-display truncate text-base font-extrabold leading-tight sm:text-lg">
               {tr(language, 'Subjects', 'বিষয়সমূহ')}
             </h3>
             {subjects.length > 0 && (
-              <p className="muted truncate text-xs font-medium">
+              <p className="muted mt-0.5 truncate text-xs font-medium leading-snug">
                 {tr(
                   language,
                   `${subjects.length} subjects`,
@@ -1219,7 +1219,7 @@ export default function CoursesPage({
             )}
           </div>
           <button
-            className="ghost-btn inline-flex min-h-9 shrink-0 items-center rounded-full px-3 text-xs font-semibold"
+            className="ghost-btn inline-flex min-h-9 shrink-0 items-center justify-center rounded-full px-3.5 text-xs font-bold leading-none transition active:scale-[0.97]"
             onClick={() => {
               setSelectedProgram(null)
               resetDownstream()
@@ -1235,19 +1235,19 @@ export default function CoursesPage({
           <div
             aria-busy="true"
             aria-label={tr(language, 'Loading subjects…', 'বিষয় লোড হচ্ছে…')}
-            className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4"
+            className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 lg:gap-5 xl:grid-cols-4"
             role="status"
           >
             {[0, 1, 2, 3, 4, 5].map((index) => (
-              <div className="shimmer-box h-40 rounded-[20px]" key={index} />
+              <div className="shimmer-box h-[148px] rounded-[20px] sm:h-40" key={index} />
             ))}
           </div>
         )}
 
         {!subjectsQuery.isLoading && subjectsQuery.isError && subjects.length === 0 && (
-          <div className="surface rounded-[2rem] p-8 text-center">
+          <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
             <BookOpen aria-hidden className="mx-auto text-rose-500" size={48} />
-            <p className="mt-3 text-sm font-semibold">
+            <p className="mx-auto mt-3 max-w-md text-sm font-semibold leading-relaxed [overflow-wrap:anywhere]">
               {subjectsQuery.error instanceof Error
                 ? subjectsQuery.error.message
                 : tr(language, 'No subjects found', 'বিষয় পাওয়া যায়নি')}
@@ -1263,9 +1263,9 @@ export default function CoursesPage({
         )}
 
         {!subjectsQuery.isLoading && !subjectsQuery.isError && subjects.length === 0 && (
-          <div className="surface rounded-[2rem] p-8 text-center">
+          <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
             <Inbox aria-hidden className="muted mx-auto opacity-50" size={48} />
-            <p className="mt-2.5 text-[15px] font-bold">
+            <p className="mt-2.5 text-[15px] font-bold leading-snug">
               {allSubjects.length > 0
                 ? tr(language, 'No subjects selected', 'কোনো বিষয় নির্বাচন করা হয়নি')
                 : tr(language, 'No subjects in this course', 'এই কোর্সে কোনো বিষয় নেই')}
@@ -1274,7 +1274,7 @@ export default function CoursesPage({
         )}
 
         {subjects.length > 0 && (
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 lg:gap-5 xl:grid-cols-4">
             {subjects.map((subject, index) => (
               <SubjectGridCard
                 key={subject.code ?? subject.display_bn ?? index}
@@ -1328,7 +1328,7 @@ export default function CoursesPage({
         {(modelTestDashboard || modelTestDetail) && !dashboardClassLesson && (
           <Suspense
             fallback={
-              <div className="surface rounded-[2rem] p-8 text-center font-bold">
+              <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                 {tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}
               </div>
             }
@@ -1345,7 +1345,7 @@ export default function CoursesPage({
 
         {inDashboardLessonView && (
           <button
-            className="ghost-btn inline-flex items-center gap-2"
+            className="ghost-btn inline-flex min-h-10 items-center gap-2 rounded-full px-3.5 text-sm font-bold leading-none transition duration-200 hover:-translate-y-px hover:shadow-sm active:translate-y-0 active:scale-[0.97] motion-reduce:transform-none"
             onClick={() => setDashboardClassLesson(null)}
             type="button"
           >
@@ -1354,17 +1354,17 @@ export default function CoursesPage({
           </button>
         )}
         {dashboardClassLesson && dashboardRoute === 'model' && (
-          <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}</div>}>
+          <Suspense fallback={<div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">{tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}</div>}>
             <ModelTestPanel detail={modelTestContextFromLesson(dashboardClassLesson, { programId: selectedProgram.id, phaseId: effectivePhaseId, subjectCode: selectedSubjectCode, subjectTitle: selectedSubjectTitle || selectedSubject?.display_bn || '', subjectColor: selectedSubject?.color_code ?? selectedSubjectColorCode ?? '#0072EC' })} onClose={() => setDashboardClassLesson(null)} />
           </Suspense>
         )}
         {dashboardClassLesson && dashboardRoute === 'exam' && (
-          <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading chapter exam…', 'অধ্যায় পরীক্ষা লোড হচ্ছে…')}</div>}>
+          <Suspense fallback={<div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">{tr(language, 'Loading chapter exam…', 'অধ্যায় পরীক্ষা লোড হচ্ছে…')}</div>}>
             <ChapterExamPanel context={{ sessionId: examSessionId(dashboardClassLesson), lessonId: dashboardClassLesson.id, chapterId: dashboardClassLesson.chapter_id || dashboardClassLesson.live_class?.chapter_id || '', altChapterId: dashboardClassLesson.live_class?.chapter_id || dashboardClassLesson.chapter_id || '', chapterName: dashboardClassLesson.chapter_name || dashboardClassLesson.live_class?.chapter_name || '', subjectCode: dashboardClassLesson.subject_id || dashboardClassLesson.live_class?.subject_id || selectedSubjectCode, subjectTitle: dashboardClassLesson.subject_name || dashboardClassLesson.live_class?.subject_name || selectedSubject?.display_bn || selectedSubjectCode, examTitle: formatLessonTitle(dashboardClassLesson.title ?? tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'), language), classCode: profile?.class?.code, group: profile?.study_group, lesson: dashboardClassLesson, siblingLessons: lessonsQuery.data ?? [] }} programId={selectedProgram.id} />
           </Suspense>
         )}
         {dashboardClassLesson && dashboardRoute === 'live' && (
-          <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading live class...', 'লাইভ ক্লাসের তথ্য লোড হচ্ছে...')}</div>}>
+          <Suspense fallback={<div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">{tr(language, 'Loading live class...', 'লাইভ ক্লাসের তথ্য লোড হচ্ছে...')}</div>}>
             <LiveClassPanel
               canViewProfiles={canViewProfiles}
               lesson={dashboardClassLesson}
@@ -1375,15 +1375,15 @@ export default function CoursesPage({
           </Suspense>
         )}
         {dashboardClassLesson && dashboardRoute === 'player' && dashboardClassQuery.isLoading && (
-          <div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Preparing lesson…', 'লেসন প্রস্তুত হচ্ছে…')}</div>
+          <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">{tr(language, 'Preparing lesson…', 'লেসন প্রস্তুত হচ্ছে…')}</div>
         )}
         {dashboardClassLesson && dashboardRoute === 'player' && dashboardClassQuery.isError && (
-          <div className="surface rounded-[2rem] p-8 text-center font-bold text-rose-500">
+          <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold text-rose-500">
             {dashboardClassQuery.error instanceof Error ? dashboardClassQuery.error.message : tr(language, 'Could not prepare this lesson', 'এই লেসন প্রস্তুত করা যায়নি')}
           </div>
         )}
         {dashboardClassLesson && dashboardRoute === 'player' && dashboardClassQuery.data && (
-          <Suspense fallback={<div className="surface rounded-[2rem] p-8 text-center font-bold">{tr(language, 'Loading player…', 'প্লেয়ার লোড হচ্ছে…')}</div>}>
+          <Suspense fallback={<div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">{tr(language, 'Loading player…', 'প্লেয়ার লোড হচ্ছে…')}</div>}>
             <LessonPlayer
               attachments={dashboardClassQuery.data.attachments}
               lesson={dashboardClassQuery.data.lesson}
@@ -1406,11 +1406,11 @@ export default function CoursesPage({
           <div className="space-y-4">
             {/* SubjectChaptersScreen top bar: back, subject dot, title,
                 then phase/quarter tabs inside the subject screen. */}
-            <div className="surface sticky top-2 z-20 rounded-2xl px-3 py-2.5 shadow-sm">
+            <div className="surface sticky top-2 z-20 rounded-[20px] px-2.5 py-2.5 shadow-md shadow-slate-950/5 sm:px-3.5">
               <div className="flex min-w-0 items-center gap-2">
                 <button
                   aria-label={tr(language, 'Back to subjects', 'বিষয়সমূহে ফিরুন')}
-                  className="grid h-10 w-10 shrink-0 place-items-center rounded-full transition hover:bg-slate-500/10 focus-visible:outline-none focus-visible:ring-2"
+                  className="grid h-10 w-10 shrink-0 place-items-center rounded-full transition duration-200 hover:bg-slate-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 active:scale-95"
                   onClick={backToSubjects}
                   type="button"
                 >
@@ -1421,12 +1421,12 @@ export default function CoursesPage({
                   className="h-3 w-3 shrink-0 rounded-full"
                   style={{ background: subjectColor }}
                 />
-                <h3 className="font-display min-w-0 flex-1 truncate text-lg font-bold">
+                <h3 className="font-display min-w-0 flex-1 truncate text-base font-extrabold leading-tight sm:text-lg">
                   {subjectTitle}
                 </h3>
                 {(chaptersQuery.data?.length ?? 0) > 0 && (
                   <span
-                    className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold"
+                    className="inline-flex max-w-[42%] shrink-0 items-center rounded-full px-2.5 py-1 text-center text-[11px] font-bold leading-tight [overflow-wrap:anywhere] sm:max-w-none"
                     style={{
                       background: colorWithAlpha(subjectColor, 0.12),
                       color: subjectColor,
@@ -1443,7 +1443,7 @@ export default function CoursesPage({
               {phasesQuery.data && phasesQuery.data.length > 1 && (
                 <div
                   aria-label={tr(language, 'Phases', 'কোয়ার্টার')}
-                  className="mt-2 flex gap-2 overflow-x-auto px-1 pb-1 [mask-image:linear-gradient(to_right,transparent,black_12px,black_calc(100%-12px),transparent)] [scroll-padding-inline:4px]"
+                  className="mt-2.5 flex gap-2 overflow-x-auto overscroll-x-contain px-1 py-1 [scroll-padding-inline:4px] [scrollbar-width:none] [-webkit-overflow-scrolling:touch] [&::-webkit-scrollbar]:hidden"
                   role="tablist"
                 >
                   {phasesQuery.data.map((phase) => {
@@ -1451,7 +1451,7 @@ export default function CoursesPage({
                     return (
                       <button
                         aria-selected={isSelected}
-                        className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-[7px] text-xs transition active:scale-[0.98] ${
+                        className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-[7px] text-xs leading-none shadow-sm transition duration-200 hover:-translate-y-px hover:shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 focus-visible:ring-offset-1 active:translate-y-0 active:scale-[0.97] motion-reduce:transform-none ${
                           isSelected ? 'font-bold text-white' : 'font-medium'
                         }`}
                         key={phase.id}
@@ -1504,7 +1504,7 @@ export default function CoursesPage({
             {subjectShortcut === 'quiz' && (
               <Suspense
                 fallback={
-                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                  <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                     {tr(language, 'Loading practice quiz…', 'প্র্যাকটিস কুইজ লোড হচ্ছে…')}
                   </div>
                 }
@@ -1531,7 +1531,7 @@ export default function CoursesPage({
             {subjectShortcut === 'notes' && (
               <Suspense
                 fallback={
-                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                  <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                     {tr(language, 'Loading smart notes…', 'স্মার্ট নোট লোড হচ্ছে…')}
                   </div>
                 }
@@ -1550,13 +1550,13 @@ export default function CoursesPage({
             )}
 
             {subjectShortcut === 'animated' && !animatedChapter && (
-              <div className="surface overflow-hidden rounded-[18px] shadow-sm">
-                <div className="border-b border-[var(--border)] px-4 py-3">
-                  <p className="truncate font-bold">
+              <div className="surface overflow-hidden rounded-[20px] shadow-sm">
+                <div className="border-b border-[var(--border)] px-4 py-3.5 sm:px-5">
+                  <p className="truncate text-[15px] font-extrabold leading-snug">
                     {(selectedSubject?.display_bn ?? selectedSubjectTitle) ||
                       tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসন')}
                   </p>
-                  <p className="muted truncate text-[13px] font-medium">
+                  <p className="muted mt-0.5 truncate text-[13px] font-medium leading-snug">
                     {(chaptersQuery.data?.length ?? 0) > 0
                       ? tr(
                           language,
@@ -1603,21 +1603,21 @@ export default function CoursesPage({
                       return (
                         <li key={`${chapter.chapter_id ?? chapter.id}_${index}`}>
                           <button
-                            className="flex w-full min-w-0 items-center justify-between gap-3 px-4 py-4 text-left transition hover:bg-slate-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8B5CF6]/60 active:scale-[0.995]"
+                            className="group flex w-full min-w-0 items-center justify-between gap-3 px-4 py-3.5 text-left transition duration-200 hover:bg-slate-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8B5CF6]/60 active:bg-slate-500/10 active:scale-[0.995] sm:px-5 sm:py-4"
                             onClick={() => setAnimatedChapter(chapter)}
                             type="button"
                           >
                             <span className="min-w-0 flex-1">
-                              <span className="block text-base font-bold leading-snug [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
+                              <span className="block text-[15px] font-bold leading-snug [display:-webkit-box] sm:text-base [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
                                 {academicChapterEffectiveName(chapter, language)}
                               </span>
-                              <span className="muted mt-1 block text-[13px] font-medium">
+                              <span className="muted mt-1 block text-[13px] font-medium leading-snug">
                                 {serialText}
                               </span>
                             </span>
                             <span
                               aria-hidden
-                              className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#E0E7FF] text-[#3B4FE4]"
+                              className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#E0E7FF] text-[#3B4FE4] shadow-sm transition duration-200 group-hover:scale-105"
                             >
                               <PlayCircle size={20} />
                             </span>
@@ -1633,7 +1633,7 @@ export default function CoursesPage({
             {subjectShortcut === 'animated' && animatedChapter && (
               <Suspense
                 fallback={
-                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                  <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                     {tr(language, 'Loading animated lessons…', 'অ্যানিমেটেড লেসন লোড হচ্ছে…')}
                   </div>
                 }
@@ -1683,7 +1683,7 @@ export default function CoursesPage({
                 >
                   <Compass size={16} />
                 </span>
-                <h4 className="truncate text-[15px] font-extrabold">
+                <h4 className="min-w-0 truncate text-[15px] font-extrabold leading-tight sm:text-base">
                   {tr(
                     language,
                     `Chapters (${chaptersQuery.data?.length ?? 0})`,
@@ -1701,7 +1701,7 @@ export default function CoursesPage({
                 )
                 return (
                   <span
-                    className="max-w-[45%] shrink-0 truncate rounded-[10px] px-2 py-[3px] text-[11px] font-bold"
+                    className="inline-flex max-w-[45%] shrink-0 items-center rounded-full px-2.5 py-1 text-center text-[11px] font-bold leading-tight [overflow-wrap:anywhere]"
                     style={{
                       background: colorWithAlpha(phaseColor, 0.12),
                       color: phaseColor,
@@ -1717,11 +1717,11 @@ export default function CoursesPage({
               <div
                 aria-busy="true"
                 aria-label={tr(language, 'Loading chapters…', 'অধ্যায় লোড হচ্ছে…')}
-                className="grid gap-3 lg:grid-cols-2"
+                className="grid gap-3 sm:gap-3.5 lg:grid-cols-2 lg:gap-4"
                 role="status"
               >
                 {[0, 1, 2, 3].map((index) => (
-                  <div className="shimmer-box h-[92px] rounded-[18px]" key={index} />
+                  <div className="shimmer-box h-[92px] rounded-[20px]" key={index} />
                 ))}
               </div>
             )}
@@ -1729,9 +1729,9 @@ export default function CoursesPage({
             {!chaptersQuery.isLoading &&
               chaptersQuery.isError &&
               (chaptersQuery.data?.length ?? 0) === 0 && (
-                <div className="surface rounded-[2rem] p-8 text-center">
+                <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
                   <BookOpen aria-hidden className="mx-auto text-rose-500" size={32} />
-                  <p className="mt-4 text-[15px] font-semibold">
+                  <p className="mx-auto mt-4 max-w-md text-[15px] font-semibold leading-relaxed [overflow-wrap:anywhere]">
                     {chaptersQuery.error instanceof Error && chaptersQuery.error.message
                       ? tr(
                           language,
@@ -1741,7 +1741,7 @@ export default function CoursesPage({
                       : tr(language, 'No chapters found', 'অধ্যায় পাওয়া যায়নি')}
                   </p>
                   <button
-                    className="mx-auto mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 font-bold text-white transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98]"
+                    className="mx-auto mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-extrabold leading-none text-white shadow-sm transition duration-200 hover:-translate-y-px hover:shadow-md hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.98] motion-reduce:transform-none"
                     onClick={() => void chaptersQuery.refetch()}
                     style={{
                       background: subjectChapterColor(
@@ -1758,7 +1758,7 @@ export default function CoursesPage({
             {!chaptersQuery.isLoading &&
               !chaptersQuery.isError &&
               chaptersQuery.data?.length === 0 && (
-                <div className="surface rounded-[18px] p-8 text-center">
+                <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
                   <Inbox aria-hidden className="muted mx-auto opacity-50" size={44} />
                   <p className="muted mt-2.5 text-sm font-medium">
                     {tr(language, 'No chapters in this phase', 'এই কোয়ার্টারে কোনো অধ্যায় নেই')}
@@ -1767,7 +1767,7 @@ export default function CoursesPage({
               )}
 
             {(chaptersQuery.data?.length ?? 0) > 0 && (
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-3.5 lg:gap-4">
                 {chaptersQuery.data?.map((chapter) => (
                   <ChapterCard
                     chapter={chapter}
@@ -1809,27 +1809,27 @@ export default function CoursesPage({
         )}
 
         {inChapterView && selectedChapter && (
-          <div className="space-y-5">
+          <div className="space-y-4 sm:space-y-5">
             {/* ChapterLessonsScreen header: back, chapter name, subject
                 below in the subject color. */}
-            <div className="surface sticky top-2 z-20 flex min-w-0 items-center gap-2 rounded-2xl px-3 py-2.5 shadow-sm">
+            <div className="surface sticky top-2 z-20 flex min-w-0 items-center gap-2 rounded-[20px] px-2.5 py-2.5 shadow-md shadow-slate-950/5 sm:px-3.5">
               <button
                 aria-label={tr(language, 'Back to chapters', 'অধ্যায়সমূহে ফিরুন')}
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-full transition hover:bg-slate-500/10 focus-visible:outline-none focus-visible:ring-2"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-full transition duration-200 hover:bg-slate-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 active:scale-95"
                 onClick={selectedLesson ? () => setSelectedLesson(null) : backToChapters}
                 type="button"
               >
                 <ArrowLeft size={20} />
               </button>
               <div className="min-w-0 flex-1">
-              <h3 className="font-display truncate text-[17px] font-bold sm:text-xl">
+              <h3 className="font-display truncate text-base font-extrabold leading-tight sm:text-lg lg:text-xl">
                 {selectedChapterDisplayName?.trim()
                   ? selectedChapterDisplayName
                   : tr(language, 'Lessons', 'ক্লাস ও পরীক্ষা')}
               </h3>
               {(selectedSubject?.display_bn ?? selectedSubjectTitle).trim() && (
                 <p
-                  className="truncate text-xs font-medium"
+                  className="mt-0.5 truncate text-xs font-semibold leading-snug"
                   style={{
                     color: subjectChapterColor(
                       selectedSubject?.color_code ?? selectedSubjectColorCode,
@@ -1859,7 +1859,7 @@ export default function CoursesPage({
             {showChapterTools && openShortcut === 'quiz' && (
               <Suspense
                 fallback={
-                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                  <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                     {tr(language, 'Loading practice quiz…', 'প্র্যাকটিস কুইজ লোড হচ্ছে…')}
                   </div>
                 }
@@ -1885,7 +1885,7 @@ export default function CoursesPage({
             {showChapterTools && openShortcut === 'notes' && (
               <Suspense
                 fallback={
-                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                  <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                     {tr(language, 'Loading smart notes…', 'স্মার্ট নোট লোড হচ্ছে…')}
                   </div>
                 }
@@ -1905,7 +1905,7 @@ export default function CoursesPage({
             {showChapterTools && openShortcut === 'animated' && (
               <Suspense
                 fallback={
-                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                  <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                     {tr(language, 'Loading animated lessons…', 'অ্যানিমেটেড লেসন লোড হচ্ছে…')}
                   </div>
                 }
@@ -1936,7 +1936,7 @@ export default function CoursesPage({
               <div>
                 <div
                   aria-label={tr(language, 'Lesson filters', 'ক্লাস ফিল্টার')}
-                  className="-mx-1 flex gap-2 overflow-x-auto px-1 py-1"
+                  className="-mx-1 flex gap-2 overflow-x-auto overscroll-x-contain px-1 py-1.5 [scrollbar-width:none] [-webkit-overflow-scrolling:touch] [&::-webkit-scrollbar]:hidden"
                   role="tablist"
                 >
                   {(
@@ -1960,7 +1960,7 @@ export default function CoursesPage({
                     return (
                       <button
                         aria-selected={active}
-                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-[12.5px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98] ${
+                        className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12.5px] leading-none shadow-sm transition duration-200 hover:-translate-y-px hover:shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.97] motion-reduce:transform-none ${
                           active ? 'font-bold text-white' : 'surface font-medium'
                         }`}
                         key={tab.key}
@@ -1972,7 +1972,7 @@ export default function CoursesPage({
                         <Icon aria-hidden size={15} />
                         <span className="whitespace-nowrap">{tab.label}</span>
                         <span
-                          className="rounded-full px-1.5 py-0.5 text-[11px] font-bold"
+                          className="inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-extrabold leading-none tabular-nums"
                           style={
                             active
                               ? { background: 'rgb(255 255 255 / 0.25)', color: '#fff' }
@@ -1988,7 +1988,7 @@ export default function CoursesPage({
                     )
                   })}
                 </div>
-                <h4 className="mt-3 truncate text-[15px] font-bold">
+                <h4 className="mt-3 truncate text-[15px] font-extrabold leading-tight sm:text-base">
                   {filterSectionTitle[lessonFilter]}
                 </h4>
               </div>
@@ -2000,11 +2000,11 @@ export default function CoursesPage({
               <div
                 aria-busy="true"
                 aria-label={tr(language, 'Loading lessons…', 'লেসন লোড হচ্ছে…')}
-                className="grid gap-3 lg:grid-cols-2"
+                className="grid gap-3 sm:gap-3.5 lg:grid-cols-2 lg:gap-4"
                 role="status"
               >
                 {[0, 1, 2, 3].map((index) => (
-                  <div className="shimmer-box h-40 rounded-[18px]" key={index} />
+                  <div className="shimmer-box h-40 rounded-[20px]" key={index} />
                 ))}
               </div>
             )}
@@ -2015,11 +2015,11 @@ export default function CoursesPage({
               !lessonsQuery.isLoading &&
               (phasesQuery.isSuccess || phasesQuery.isError) &&
               allLessons.length === 0 && (
-              <div className="surface rounded-[2rem] p-8 text-center">
+              <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
                 <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-rose-500/10 text-rose-500">
                   <PlayCircle aria-hidden size={32} />
                 </span>
-                <p className="mt-4 text-[15px] font-semibold">
+                <p className="mx-auto mt-4 max-w-md text-[15px] font-semibold leading-relaxed [overflow-wrap:anywhere]">
                   {(() => {
                     const errorMsg =
                       lessonsQuery.error instanceof Error
@@ -2040,7 +2040,7 @@ export default function CoursesPage({
                   })()}
                 </p>
                 <button
-                  className="mx-auto mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 font-bold text-white transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98]"
+                  className="mx-auto mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-extrabold leading-none text-white shadow-sm transition duration-200 hover:-translate-y-px hover:shadow-md hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.98] motion-reduce:transform-none"
                   onClick={() => void lessonsQuery.refetch()}
                   style={{
                     background: subjectChapterColor(
@@ -2055,13 +2055,13 @@ export default function CoursesPage({
             )}
 
             {showChapterTools && filteredLessons.length === 0 && (
-              <div className="rounded-[14px] bg-slate-500/10 px-6 py-8 text-center">
-                <p className="muted text-[13.5px]">{filterEmptyText[lessonFilter]}</p>
+              <div className="rounded-[20px] bg-slate-500/10 px-5 py-8 text-center ring-1 ring-inset ring-slate-500/10 sm:px-6">
+                <p className="muted text-[13.5px] font-medium leading-relaxed">{filterEmptyText[lessonFilter]}</p>
               </div>
             )}
 
             {!selectedLesson && (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-2 sm:gap-3.5 lg:gap-4">
               {filteredLessons.map((lesson) => {
                 const completed = isLessonCompletedLocally(lesson, completedIds)
                 const meta = lessonCardMeta(lesson, completed, language)
@@ -2080,7 +2080,7 @@ export default function CoursesPage({
                 return (
                   <button
                     aria-pressed={false}
-                    className="surface group w-full min-w-0 rounded-[18px] p-3.5 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.995]"
+                    className="surface group w-full min-w-0 rounded-[20px] p-3.5 text-left shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.99] motion-reduce:transform-none motion-reduce:transition-none sm:p-4"
                     key={lesson.id || `${lesson.content_id}-${lesson.start_time}`}
                     onClick={() => {
                       // Non-exam, non-model lessons are marked completed
@@ -2142,7 +2142,7 @@ export default function CoursesPage({
                     <span className="flex items-start justify-between gap-2">
                       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <span
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-[7px] py-[3px] text-[10.5px] font-bold"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-[10.5px] font-extrabold leading-none ring-1 ring-inset ring-current/15"
                           style={{
                             background: colorWithAlpha(meta.tagBase, meta.tagAlpha),
                             color: meta.color,
@@ -2159,7 +2159,7 @@ export default function CoursesPage({
                         </span>
                         {classTypeBadge.label !== meta.badge && (
                           <span
-                            className="min-w-0 truncate rounded-md px-1.5 py-[3px] text-[10px] font-semibold"
+                            className="inline-flex min-w-0 max-w-full items-center rounded-full px-2 py-1 text-center text-[10px] font-bold leading-tight ring-1 ring-inset ring-current/15 [overflow-wrap:anywhere]"
                             style={{
                               background: classTypeBadge.backgroundColor,
                               color: classTypeBadge.textColor,
@@ -2177,10 +2177,10 @@ export default function CoursesPage({
                         />
                       )}
                     </span>
-                    <span className="mt-2.5 flex items-center gap-3">
+                    <span className="mt-3 flex items-center gap-3">
                       <span
                         aria-hidden
-                        className="grid h-12 w-12 shrink-0 place-items-center rounded-[14px]"
+                        className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl shadow-sm transition duration-200 group-hover:scale-[1.04] sm:h-12 sm:w-12"
                         style={{
                           background: colorWithAlpha(meta.tagBase, meta.tagAlpha),
                           color: meta.color,
@@ -2189,11 +2189,11 @@ export default function CoursesPage({
                         <StateIcon size={24} />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block text-[14.5px] font-bold leading-snug [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
+                        <span className="block text-[15px] font-bold leading-snug [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
                           {formatLessonTitle(lesson.title, language)}
                         </span>
                         {dateText && (
-                          <span className="muted mt-1 flex items-center gap-1 text-[11.5px]">
+                          <span className="muted mt-1.5 flex min-w-0 items-center gap-1 text-[11.5px] font-medium leading-snug">
                             <Clock aria-hidden className="shrink-0 opacity-70" size={12} />
                             <span className="truncate">{dateText}</span>
                           </span>
@@ -2201,14 +2201,14 @@ export default function CoursesPage({
                       </span>
                     </span>
                     <span
-                      className="mt-3 flex items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5"
+                      className="mt-3 flex items-center justify-between gap-2.5 rounded-xl px-3 py-2"
                       style={{ background: colorWithAlpha(meta.tagBase, 0.5) }}
                     >
-                      <span className="muted min-w-0 flex-1 truncate text-[11px]">
+                      <span className="muted min-w-0 flex-1 line-clamp-2 text-[11px] font-medium leading-snug">
                         {meta.description}
                       </span>
                       <span
-                        className="inline-flex shrink-0 items-center gap-[3px] whitespace-nowrap text-xs font-bold"
+                        className="inline-flex shrink-0 items-center gap-[3px] whitespace-nowrap rounded-full bg-white/35 px-2 py-1 text-xs font-extrabold leading-none dark:bg-black/15"
                         style={{ color: meta.color }}
                       >
                         {meta.action}
@@ -2229,7 +2229,7 @@ export default function CoursesPage({
             {selectedLesson && selectedRoute === 'model' && (
               <Suspense
                 fallback={
-                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                  <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                     {tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}
                   </div>
                 }
@@ -2249,7 +2249,7 @@ export default function CoursesPage({
             {selectedLesson && selectedRoute === 'exam' && (
               <Suspense
                 fallback={
-                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                  <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                     {tr(language, 'Loading chapter exam…', 'অধ্যায় পরীক্ষা লোড হচ্ছে…')}
                   </div>
                 }
@@ -2276,7 +2276,7 @@ export default function CoursesPage({
             {selectedLesson && selectedRoute === 'live' && (
               <Suspense
                 fallback={
-                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                  <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                     {tr(language, 'Loading live class...', 'লাইভ ক্লাসের তথ্য লোড হচ্ছে...')}
                   </div>
                 }
@@ -2298,12 +2298,12 @@ export default function CoursesPage({
               </Suspense>
             )}
             {selectedLesson && selectedRoute === 'player' && resolvedLessonQuery.isLoading && (
-              <div className="surface rounded-[2rem] p-8 text-center font-bold">
+              <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                 {tr(language, 'Preparing lesson…', 'লেসন প্রস্তুত হচ্ছে…')}
               </div>
             )}
             {selectedLesson && selectedRoute === 'player' && resolvedLessonQuery.isError && (
-              <div className="surface rounded-[2rem] p-8 text-center">
+              <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
                 <p className="font-bold text-rose-500">
                   {resolvedLessonQuery.error instanceof Error
                     ? resolvedLessonQuery.error.message
@@ -2321,7 +2321,7 @@ export default function CoursesPage({
             {selectedLesson && selectedRoute === 'player' && resolvedLessonQuery.data && (
               <Suspense
                 fallback={
-                  <div className="surface rounded-[2rem] p-8 text-center font-bold">
+                  <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
                     {tr(language, 'Loading player…', 'প্লেয়ার লোড হচ্ছে…')}
                   </div>
                 }
@@ -2376,19 +2376,19 @@ export default function CoursesPage({
   }
 
   return (
-    <section className="space-y-8">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <section className="space-y-6 sm:space-y-7 lg:space-y-8">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-3">
         <div>
-          <h2 className="font-display text-3xl font-extrabold">
+          <h2 className="font-display text-[22px] font-extrabold leading-tight tracking-[-0.01em] sm:text-2xl lg:text-[28px]">
             {tr(language, 'My courses', 'আমার কোর্স')}
           </h2>
-          <p className="muted mt-1">
+          <p className="muted mt-1 text-sm font-medium leading-snug">
             {profile?.class?.display || className}
             {batchId ? ` • ${batchId}` : ''}
           </p>
         </div>
         <button
-          className="ghost-btn inline-flex items-center gap-2"
+          className="ghost-btn inline-flex min-h-10 items-center gap-2 rounded-full px-3.5 text-sm font-bold leading-none transition duration-200 hover:-translate-y-px hover:shadow-sm active:translate-y-0 active:scale-[0.97] motion-reduce:transform-none"
           onClick={() => setShowEnrollments(true)}
           type="button"
         >
@@ -2399,7 +2399,7 @@ export default function CoursesPage({
 
       {joinMessage && (
         <div
-          className={`rounded-2xl px-4 py-3 text-sm font-bold ${
+          className={`rounded-2xl px-4 py-3 text-sm font-bold leading-relaxed shadow-sm ring-1 ring-inset ring-current/10 [overflow-wrap:anywhere] ${
             joinMessage.kind === 'success'
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               : 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
@@ -2411,13 +2411,13 @@ export default function CoursesPage({
       )}
 
       {(programsQuery.isLoading || commerceQuery.isLoading) && (
-        <div className="surface rounded-[2rem] p-10 text-center font-bold">
+        <div className="surface rounded-3xl p-8 text-center font-bold shadow-sm sm:p-10">
           {tr(language, 'Loading courses…', 'কোর্স লোড হচ্ছে…')}
         </div>
       )}
 
       {programsQuery.isError && (
-        <div className="surface rounded-[2rem] p-8 text-center">
+        <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
           <p className="font-extrabold text-rose-500">
             {programsQuery.error instanceof Error
               ? programsQuery.error.message
@@ -2434,12 +2434,12 @@ export default function CoursesPage({
       )}
 
       {!programsQuery.isLoading && activePrograms.length === 0 && (
-        <div className="surface rounded-[2rem] p-8 text-center">
+        <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
           <LockKeyhole className="mx-auto text-[#0284C7]" size={36} />
-          <h3 className="font-display mt-4 text-xl font-extrabold">
+          <h3 className="font-display mt-4 text-lg font-extrabold leading-snug sm:text-xl">
             {tr(language, 'No unlocked course yet', 'এখনো কোনো আনলকড কোর্স নেই')}
           </h3>
-          <p className="muted mx-auto mt-2 max-w-md">
+          <p className="muted mx-auto mt-2 max-w-md text-sm leading-relaxed sm:text-[15px]">
             {tr(
               language,
               'Courses approved or unlocked by admin will appear here.',
@@ -2449,7 +2449,7 @@ export default function CoursesPage({
         </div>
       )}
 
-      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-4 sm:gap-5 md:grid-cols-2 xl:grid-cols-3">
         {activePrograms.map((program) => {
           const detail = courseCommerceDetail(
             commerceQuery.data,
@@ -2464,49 +2464,49 @@ export default function CoursesPage({
           const remainingTrial = remainingTrialTimeText(detail.trialEndsAt, language)
           return (
             <article
-              className="surface group overflow-hidden rounded-[2rem] shadow-sm transition hover:-translate-y-1 hover:shadow-2xl"
+              className="surface group min-w-0 overflow-hidden rounded-3xl shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-xl focus-within:shadow-xl active:scale-[0.995] motion-reduce:transform-none motion-reduce:transition-none"
               key={program.id}
             >
               <button
-                className="block w-full text-left"
+                className="block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0284C7]/70 active:opacity-95"
                 onClick={() => { backgroundJoinCourse(program); resetDownstream(); setSelectedProgram(program); onRouteChange?.(courseHash(program.id)) }}
                 type="button"
               >
                 {program.banner_url ? (
-                  <img decoding="async" alt="" className="h-44 w-full object-cover" src={program.banner_url} />
+                  <img decoding="async" alt="" className="h-40 w-full object-cover object-center transition duration-500 ease-out group-hover:scale-[1.02] motion-reduce:transform-none sm:h-44" src={program.banner_url} />
                 ) : (
-                  <div className="h-44 bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6]" />
+                  <div className="h-40 bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6] sm:h-44" />
                 )}
-                <div className="p-5 pb-0">
-                  <span className="rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-extrabold text-emerald-600 dark:text-emerald-300">
+                <div className="p-4 pb-0 sm:p-5 sm:pb-0">
+                  <span className="inline-flex max-w-full items-center rounded-full bg-emerald-500/12 px-2.5 py-1 text-center text-[11px] font-extrabold leading-tight text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300 sm:text-xs">
                     {detail.isTrialCurrentlyActive
                       ? tr(language, 'Free Trial Active', 'ফ্রি ট্রায়াল চলমান')
                       : accessLabel('ACTIVE', language)}
                   </span>
                   {!detail.isTrialCurrentlyActive && detail.dueAmount > 0 && (
-                    <span className="ml-2 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-extrabold text-amber-600 dark:text-amber-300">
+                    <span className="ml-1.5 mt-1.5 inline-flex max-w-full items-center rounded-full bg-amber-500/15 px-2.5 py-1 text-center text-[11px] font-extrabold leading-tight text-amber-700 ring-1 ring-inset ring-amber-500/35 dark:text-amber-300 sm:ml-2 sm:mt-0 sm:text-xs">
                       {tr(language, 'Installment', 'কিস্তি চলমান')}
                     </span>
                   )}
                   {!detail.isTrialCurrentlyActive &&
                     detail.dueAmount <= 0 &&
                     detail.totalPrice > 0 && (
-                      <span className="ml-2 rounded-full bg-sky-500/15 px-3 py-1 text-xs font-extrabold text-sky-600 dark:text-sky-300">
+                      <span className="ml-1.5 mt-1.5 inline-flex max-w-full items-center rounded-full bg-sky-500/15 px-2.5 py-1 text-center text-[11px] font-extrabold leading-tight text-sky-700 ring-1 ring-inset ring-sky-500/35 dark:text-sky-300 sm:ml-2 sm:mt-0 sm:text-xs">
                         {tr(language, 'Paid in Full', 'পরিশোধিত')}
                       </span>
                     )}
-                  <h3 className="font-display mt-3 text-xl font-extrabold leading-snug">
+                  <h3 className="font-display mt-3 line-clamp-3 text-lg font-extrabold leading-snug [overflow-wrap:anywhere] sm:text-xl">
                     {programTitle(program)}
                   </h3>
-                  <p className="muted mt-2 text-sm">
+                  <p className="muted mt-2 text-[13px] font-semibold leading-snug sm:text-sm">
                     {program.subjects?.length ?? 0} {tr(language, 'subjects', 'বিষয়')}
                   </p>
                 </div>
               </button>
-              <div className="p-5 pt-4">
+              <div className="p-4 pt-3.5 sm:p-5 sm:pt-4">
                 {detail.isTrialCurrentlyActive ? (
                   <>
-                    <p className="text-sm font-extrabold text-violet-600 dark:text-violet-300">
+                    <p className="rounded-xl bg-violet-500/10 px-3 py-2 text-[13px] font-extrabold leading-snug text-violet-700 ring-1 ring-inset ring-violet-500/20 dark:text-violet-300 sm:text-sm">
                       {remainingTrial
                         ? tr(
                             language,
@@ -2517,7 +2517,7 @@ export default function CoursesPage({
                     </p>
                     {detail.totalPrice > 0 && (
                       <button
-                        className="mt-3 w-full rounded-xl bg-[#4ADE80] px-3 py-2.5 font-extrabold text-[#064E3B] transition hover:brightness-105"
+                        className="mt-3 min-h-11 w-full rounded-2xl bg-[#4ADE80] px-3 py-2.5 text-center text-sm font-extrabold leading-snug text-[#064E3B] shadow-sm transition duration-200 hover:-translate-y-px hover:shadow-md hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.99] motion-reduce:transform-none sm:text-[15px]"
                         onClick={() => setCommerceProgram(program)}
                         type="button"
                       >
@@ -2531,7 +2531,7 @@ export default function CoursesPage({
                   </>
                 ) : detail.dueAmount > 0 ? (
                   <>
-                    <div className="flex flex-col gap-1 text-sm font-extrabold sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                    <div className="flex flex-col gap-1.5 rounded-xl bg-slate-500/[0.07] px-3 py-2.5 text-[13px] font-extrabold leading-snug ring-1 ring-inset ring-slate-500/10 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:text-sm">
                       <span className="min-w-0 break-words text-emerald-600 dark:text-emerald-300">
                         {tr(
                           language,
@@ -2548,7 +2548,7 @@ export default function CoursesPage({
                       </span>
                     </div>
                     {detail.hasPendingInstallmentPayment ? (
-                      <p className="mt-3 rounded-[10px] bg-amber-500/20 px-2.5 py-2 text-center text-xs font-extrabold text-amber-700 dark:text-amber-200">
+                      <p className="mt-3 rounded-xl bg-amber-500/20 px-3 py-2.5 text-center text-xs font-extrabold leading-relaxed text-amber-700 ring-1 ring-inset ring-amber-500/25 [overflow-wrap:anywhere] dark:text-amber-200">
                         {tr(
                           language,
                           `Verifying installment payment (TrxID: ${detail.pendingInstallmentTxId})`,
@@ -2557,7 +2557,7 @@ export default function CoursesPage({
                       </p>
                     ) : (
                       <button
-                        className="mt-3 w-full rounded-xl bg-[#FBBF24] px-3 py-2.5 font-extrabold text-[#0F172A] transition hover:brightness-105"
+                        className="mt-3 min-h-11 w-full rounded-2xl bg-[#FBBF24] px-3 py-2.5 text-center text-sm font-extrabold leading-snug text-[#0F172A] shadow-sm transition duration-200 hover:-translate-y-px hover:shadow-md hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.99] motion-reduce:transform-none sm:text-[15px]"
                         onClick={() => setCommerceProgram(program)}
                         type="button"
                       >
@@ -2585,10 +2585,10 @@ export default function CoursesPage({
 
       {lockedPrograms.length > 0 && (
         <div>
-          <h3 className="font-display mb-4 text-2xl font-extrabold">
+          <h3 className="font-display mb-3.5 text-lg font-extrabold leading-tight sm:mb-4 sm:text-xl lg:text-2xl">
             {tr(language, 'More courses', 'আরও কোর্স')}
           </h3>
-          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-4 sm:gap-5 md:grid-cols-2 xl:grid-cols-3">
             {lockedPrograms.map((program) => {
               const state = resolveCourseAccessState(
                 commerceQuery.data,
@@ -2597,32 +2597,32 @@ export default function CoursesPage({
               )
               return (
                 <article
-                  className="surface overflow-hidden rounded-[2rem] shadow-sm"
+                  className="surface min-w-0 overflow-hidden rounded-3xl shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-lg focus-within:shadow-lg motion-reduce:transform-none"
                   key={program.id}
                 >
                   <div className="relative">
                     {program.banner_url ? (
                       <img
                         alt=""
-                        className="h-44 w-full object-cover opacity-80"
+                        className="h-40 w-full object-cover object-center opacity-80 saturate-[0.85] sm:h-44"
                         src={program.banner_url}
                       />
                     ) : (
-                      <div className="h-44 bg-gradient-to-br from-[#111C2D] to-[#1A283F]" />
+                      <div className="h-40 bg-gradient-to-br from-[#111C2D] to-[#1A283F] sm:h-44" />
                     )}
-                    <span className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-black/45 text-white backdrop-blur">
+                    <span className="absolute right-3.5 top-3.5 grid h-10 w-10 place-items-center rounded-full bg-black/50 text-white shadow-md ring-1 ring-white/25 backdrop-blur sm:right-4 sm:top-4">
                       <LockKeyhole size={19} />
                     </span>
                   </div>
-                  <div className="p-5">
-                    <span className="rounded-full bg-amber-500/12 px-3 py-1 text-xs font-extrabold text-amber-600 dark:text-amber-300">
+                  <div className="p-4 sm:p-5">
+                    <span className="inline-flex max-w-full items-center rounded-full bg-amber-500/12 px-2.5 py-1 text-center text-[11px] font-extrabold leading-tight text-amber-700 ring-1 ring-inset ring-amber-500/30 dark:text-amber-300 sm:text-xs">
                       {accessLabel(state, language)}
                     </span>
-                    <h4 className="font-display mt-3 text-lg font-extrabold leading-snug">
+                    <h4 className="font-display mt-3 line-clamp-3 text-base font-extrabold leading-snug [overflow-wrap:anywhere] sm:text-lg">
                       {programTitle(program)}
                     </h4>
                     <button
-                      className="primary-btn mt-4"
+                      className="primary-btn mt-4 min-h-11 text-center text-sm leading-snug transition duration-200 hover:-translate-y-px hover:shadow-md active:translate-y-0 active:scale-[0.99] motion-reduce:transform-none sm:text-[15px]"
                       onClick={() => setCommerceProgram(program)}
                       type="button"
                     >

@@ -2525,7 +2525,7 @@ export default function LessonPlayer({
                 {onBack && (
                   <button
                     aria-label={tr(language, 'Back', 'পেছনে')}
-                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/15 transition hover:bg-white/25"
+                    className="mb3-player-btn grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/15 transition hover:bg-white/25"
                     onClick={() => {
                       if (isFullscreen) void toggleFullscreen()
                       else onBack()
@@ -2543,7 +2543,7 @@ export default function LessonPlayer({
                 {isFullscreen && (
                   <button
                     aria-label={tr(language, 'Lock screen', 'স্ক্রিন লক')}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1.5 text-[11px] font-bold transition hover:bg-white/25"
+                    className="mb3-player-chip inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1.5 text-[11px] font-bold transition hover:bg-white/25"
                     onClick={() => {
                       setScreenLocked(true)
                       setPanel(null)
@@ -2564,7 +2564,7 @@ export default function LessonPlayer({
                 )}
                 <button
                   aria-label={tr(language, 'Aspect ratio', 'ভিডিও সাইজ')}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1.5 text-[11px] font-bold transition hover:bg-white/25"
+                  className="mb3-player-chip inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1.5 text-[11px] font-bold transition hover:bg-white/25"
                   onClick={cycleResizeMode}
                   type="button"
                 >
@@ -2628,7 +2628,7 @@ export default function LessonPlayer({
               >
                 <button
                   aria-label={tr(language, 'Rewind 10 seconds', '১০ সেকেন্ড পেছনে')}
-                  className="grid h-12 w-12 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition hover:bg-black/65 sm:h-14 sm:w-14"
+                  className="mb3-player-btn grid h-12 w-12 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition hover:bg-black/65 sm:h-14 sm:w-14"
                   onClick={() => seekBy(-SEEK_STEP_SECONDS)}
                   type="button"
                 >
@@ -2640,7 +2640,7 @@ export default function LessonPlayer({
                       ? tr(language, 'Pause', 'পজ')
                       : tr(language, 'Play', 'প্লে')
                   }
-                  className="grid h-16 w-16 place-items-center rounded-full bg-white text-slate-950 shadow-xl transition hover:scale-[1.04] sm:h-[72px] sm:w-[72px]"
+                  className="mb3-player-btn mb3-player-btn-main grid h-16 w-16 place-items-center rounded-full bg-white text-slate-950 shadow-xl transition hover:scale-[1.04] sm:h-[72px] sm:w-[72px]"
                   onClick={() => void togglePlay()}
                   type="button"
                 >
@@ -2652,7 +2652,7 @@ export default function LessonPlayer({
                 </button>
                 <button
                   aria-label={tr(language, 'Forward 10 seconds', '১০ সেকেন্ড সামনে')}
-                  className="grid h-12 w-12 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition hover:bg-black/65 sm:h-14 sm:w-14"
+                  className="mb3-player-btn grid h-12 w-12 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition hover:bg-black/65 sm:h-14 sm:w-14"
                   onClick={() => seekBy(SEEK_STEP_SECONDS)}
                   type="button"
                 >

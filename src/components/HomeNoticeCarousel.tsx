@@ -50,27 +50,27 @@ export default function HomeNoticeCarousel({
 
   const pill = (notice: AppNotice, fallback: boolean) => (
     <span
-      className={`inline-flex max-w-[38%] shrink-0 items-center gap-1 rounded-md border border-white/35 px-1.5 py-[2.5px] text-[10px] font-medium text-white/90 sm:text-xs ${
+      className={`inline-flex max-w-[46%] shrink-0 items-center gap-1 rounded-full border border-white/40 px-2.5 py-1 text-[10px] font-bold leading-none text-white shadow-md backdrop-blur transition duration-200 group-hover:bg-white/25 sm:max-w-[38%] sm:px-3 sm:py-1.5 sm:text-xs ${
         fallback ? 'bg-white/[0.18]' : 'bg-black/35'
       }`}
     >
-      <span className="truncate">{notice.actionButtonText || tr(language, 'View', 'দেখুন')}</span>
+      <span className="min-w-0 truncate">{notice.actionButtonText || tr(language, 'View', 'দেখুন')}</span>
       <ArrowRight size={11} />
     </span>
   )
 
   const fallbackBanner = (notice: AppNotice) => (
-    <span className="flex h-full w-full items-center justify-between gap-2 bg-[linear-gradient(90deg,#0F172A,#1E3A8A,#0284C7)] px-3.5 py-2.5 text-left">
+    <span className="flex h-full w-full items-center justify-between gap-2.5 bg-[linear-gradient(90deg,#0F172A,#1E3A8A,#0284C7)] px-3.5 py-3 text-left sm:gap-3 sm:px-5 sm:py-3.5 lg:px-6">
       <span className="flex min-w-0 flex-1 items-center gap-2.5">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/15 text-[#38BDF8]">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/15 text-[#38BDF8] shadow-sm ring-1 ring-inset ring-white/20 sm:h-11 sm:w-11">
           <Megaphone size={20} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-bold text-white sm:text-base">
+          <span className="line-clamp-2 text-[13px] font-extrabold leading-snug text-white [overflow-wrap:anywhere] sm:text-base lg:text-lg">
             {notice.title || tr(language, 'Important Notice', 'গুরুত্বপূর্ণ নোটিশ')}
           </span>
           {notice.description && (
-            <span className="mt-0.5 block truncate text-[11px] text-[#E2E8F0] sm:text-sm">
+            <span className="mt-0.5 line-clamp-1 text-[11px] font-medium leading-snug text-[#E2E8F0] sm:line-clamp-2 sm:text-sm">
               {notice.description}
             </span>
           )}
@@ -87,7 +87,7 @@ export default function HomeNoticeCarousel({
       <>
         <img
           alt={notice.title}
-          className="absolute inset-0 h-full w-full object-cover"
+          className="absolute inset-0 h-full w-full object-cover object-center transition duration-500 ease-out group-hover:scale-[1.015] motion-reduce:transform-none"
           draggable={false}
           onError={() => setFailedIds((ids) => new Set(ids).add(notice.id))}
           onLoad={() => setLoadedIds((ids) => new Set(ids).add(notice.id))}
@@ -99,7 +99,7 @@ export default function HomeNoticeCarousel({
           </span>
         )}
         {hasAction && (
-          <span className="absolute bottom-2 right-2.5 z-[1]">
+          <span className="absolute bottom-2.5 right-2.5 z-[1] max-w-[calc(100%-1.25rem)] sm:bottom-3 sm:right-3.5">
             {pill(notice, false)}
           </span>
         )}
@@ -108,11 +108,11 @@ export default function HomeNoticeCarousel({
       fallbackBanner(notice)
     )
     const className =
-      'relative block aspect-[16/4.8] w-full shrink-0 select-none overflow-hidden rounded-2xl border border-[#38BDF8]/35 bg-[#0A1224] shadow'
+      'group relative block aspect-[16/6.2] w-full shrink-0 select-none overflow-hidden rounded-[20px] border border-[#38BDF8]/35 bg-[#0A1224] shadow-md shadow-sky-950/10 ring-1 ring-inset ring-white/10 transition duration-200 sm:aspect-[16/4.8] sm:rounded-3xl lg:aspect-[16/4.4]'
     return hasAction ? (
       <button
         aria-label={notice.title || notice.actionButtonText}
-        className={`${className} cursor-pointer text-left`}
+        className={`${className} cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/70 focus-visible:ring-offset-2 active:scale-[0.995] motion-reduce:transform-none`}
         key={notice.id}
         onClick={() => {
           if (!draggedRef.current) onNoticeClick(notice)
@@ -168,7 +168,7 @@ export default function HomeNoticeCarousel({
       }}
       role="region"
     >
-      <div className="touch-pan-y overflow-hidden rounded-2xl">
+      <div className="touch-pan-y overflow-hidden rounded-[20px] sm:rounded-3xl">
         <div
           className="flex transition-transform duration-[650ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
           style={{ transform: `translateX(-${current * 100}%)` }}
@@ -177,19 +177,19 @@ export default function HomeNoticeCarousel({
         </div>
       </div>
       {count > 1 && (
-        <div className="mt-2 flex items-center justify-center">
+        <div className="mt-1.5 flex items-center justify-center sm:mt-2">
           {notices.map((notice, dotIndex) => (
             <button
               aria-current={dotIndex === current || undefined}
               aria-label={`${dotIndex + 1} / ${count}`}
-              className="px-[3px] py-1"
+              className="grid min-h-7 min-w-7 place-items-center rounded-full px-[3px] py-1 transition duration-200 hover:bg-slate-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 active:scale-95"
               key={notice.id}
               onClick={() => goTo(dotIndex)}
               type="button"
             >
               <span
-                className={`block h-[5px] rounded-full transition-all duration-300 ${
-                  dotIndex === current ? 'w-5 bg-[#0284C7]' : 'w-1.5 bg-[#94A3B8]/50'
+                className={`block h-1.5 rounded-full transition-all duration-300 ${
+                  dotIndex === current ? 'w-6 bg-[#0284C7]' : 'w-1.5 bg-[#94A3B8]/50'
                 }`}
               />
             </button>

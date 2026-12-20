@@ -329,7 +329,7 @@ export default function AnimatedLessonsPanel({
     )
 
   return (
-    <section className="surface rounded-[2rem] p-5 shadow-sm sm:p-8">
+    <section className="mb3-panel surface rounded-[2rem] p-5 shadow-sm sm:p-8">
       {/* AnimatedLessonListScreen top bar */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -344,7 +344,7 @@ export default function AnimatedLessonsPanel({
           </p>
         </div>
         {topics.length > 0 && (
-          <span className="inline-flex items-center gap-1.5 rounded-xl border border-purple-500/35 bg-purple-500/10 px-3 py-1.5 text-xs font-extrabold text-purple-700 dark:text-purple-300">
+          <span className="mb3-chip inline-flex items-center gap-1.5 rounded-xl border border-purple-500/35 bg-purple-500/10 px-3 py-1.5 text-xs font-extrabold text-purple-700 dark:text-purple-300">
             <TvMinimalPlay size={14} />
             {tr(
               language,
@@ -399,7 +399,7 @@ export default function AnimatedLessonsPanel({
       ) : (
         <>
           {/* Gamified Chapter Quest Summary Banner */}
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[1.25rem] border border-[#8B5CF6]/35 bg-gradient-to-br from-[#0F172A] to-[#1E1B4B] p-4 text-white">
+          <div className="mb3-card mb3-hero-card mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[1.25rem] border border-[#8B5CF6]/35 bg-gradient-to-br from-[#0F172A] to-[#1E1B4B] p-4 text-white">
             <div className="flex min-w-0 items-center gap-3">
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[0.875rem] border border-[#8B5CF6]/60 bg-[#8B5CF6]/25">
                 <Clapperboard size={22} />
@@ -434,7 +434,7 @@ export default function AnimatedLessonsPanel({
 
           {selected && selectedUrl && (
             <div
-              className="relative mt-6 overflow-hidden rounded-[1.75rem] bg-black shadow-xl"
+              className="mb3-player-frame relative mt-6 overflow-hidden rounded-[1.75rem] bg-black shadow-xl"
               ref={playerBoxRef}
             >
               <div className="relative">
@@ -595,7 +595,7 @@ export default function AnimatedLessonsPanel({
                 )}
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   <button
-                    className="ghost-btn inline-flex items-center gap-1 !px-3 !py-1.5 text-sm disabled:opacity-40"
+                    className="mb3-btn ghost-btn inline-flex items-center gap-1 !px-3 !py-1.5 text-sm disabled:opacity-40"
                     disabled={!prevTopic}
                     onClick={() => prevTopic && switchToVideo(prevTopic)}
                     type="button"
@@ -603,7 +603,7 @@ export default function AnimatedLessonsPanel({
                     <SkipBack size={15} /> {tr(language, 'Previous', 'পূর্ববর্তী')}
                   </button>
                   <button
-                    className="ghost-btn inline-flex items-center gap-1 !px-3 !py-1.5 text-sm disabled:opacity-40"
+                    className="mb3-btn ghost-btn inline-flex items-center gap-1 !px-3 !py-1.5 text-sm disabled:opacity-40"
                     disabled={!nextTopic}
                     onClick={() => nextTopic && switchToVideo(nextTopic)}
                     type="button"
@@ -611,7 +611,7 @@ export default function AnimatedLessonsPanel({
                     {tr(language, 'Next', 'পরবর্তী')} <SkipForward size={15} />
                   </button>
                   <button
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-bold ${
+                    className={`mb3-chip mb3-chip-btn inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-bold ${
                       autoPlay
                         ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
                         : 'border-white/20 bg-white/10 text-slate-400'

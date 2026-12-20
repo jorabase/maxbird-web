@@ -51,7 +51,7 @@ export function DigitBoxes({
 
   return (
     <div
-      className={`digit-boxes ${accent === 'emerald' ? 'digit-boxes-emerald' : ''} ${shakeKey ? 'auth-shake' : ''}`}
+      className={`mb3-digit-boxes digit-boxes ${accent === 'emerald' ? 'digit-boxes-emerald' : ''} ${shakeKey ? 'auth-shake' : ''}`}
       key={shakeKey || undefined}
     >
       {Array.from({ length }, (_, index) => {
@@ -122,7 +122,7 @@ export function SessionExpiredDialog({
       className="fixed inset-0 z-[90] grid place-items-center bg-black/55 p-3 backdrop-blur-sm"
       role="alertdialog"
     >
-      <div className="surface w-full max-w-md rounded-3xl p-6 text-center shadow-2xl">
+      <div className="mb3-card mb3-auth-card surface w-full max-w-md rounded-3xl p-6 text-center shadow-2xl">
         <div
           className="mx-auto grid h-16 w-16 place-items-center rounded-full"
           style={{ background: 'color-mix(in srgb, var(--error-container) 60%, transparent)', color: 'var(--error)' }}
@@ -140,7 +140,7 @@ export function SessionExpiredDialog({
           )}
         </p>
         <button
-          className="primary-btn mt-5 flex items-center justify-center gap-2"
+          className="mb3-btn primary-btn mt-5 flex items-center justify-center gap-2"
           onClick={onLoginAgain}
           ref={buttonRef}
           type="button"

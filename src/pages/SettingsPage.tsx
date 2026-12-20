@@ -367,7 +367,7 @@ export default function SettingsPage({
     return (
       <Suspense
         fallback={
-          <div className="surface mx-auto w-full max-w-3xl rounded-[2rem] p-8 text-center font-bold">
+          <div className="surface mx-auto w-full max-w-3xl rounded-[1.75rem] p-6 text-center font-bold shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-8">
             {tr(language, 'Loading syllabus…', 'সিলেবাস লোড হচ্ছে…')}
           </div>
         }
@@ -389,12 +389,12 @@ export default function SettingsPage({
     const boardOptions = (value: string) =>
       value && !EDUCATION_BOARDS.includes(value) ? [...EDUCATION_BOARDS, value] : EDUCATION_BOARDS
     const chipClass = (selected: boolean) =>
-      `flex-1 rounded-xl border px-3 py-3 text-sm font-bold transition ${
+      `min-h-11 min-w-0 flex-1 break-words rounded-xl border px-2.5 py-2.5 text-sm font-bold leading-tight shadow-sm transition duration-200 hover:-translate-y-px hover:shadow active:scale-[0.98] sm:px-3 sm:py-3 ${
         selected
           ? 'border-[#0284C7] bg-[#0284C7] text-white'
           : 'surface-2 hover:border-sky-500/50'
       }`
-    const sectionClass = 'surface rounded-[1.5rem] p-5 shadow-sm sm:p-6'
+    const sectionClass = 'surface rounded-[1.5rem] p-4 shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-6'
     const fieldError = (key: string) =>
       fieldErrors[key] ? (
         <span className="mt-1 block text-sm font-bold text-rose-500">{fieldErrors[key]}</span>
@@ -402,7 +402,7 @@ export default function SettingsPage({
     const digitsOnly = (value: string, max: number) => value.replace(/\D/g, '').slice(0, max)
 
     return (
-      <section className="mx-auto w-full max-w-3xl space-y-5 pb-28">
+      <section className="mx-auto w-full max-w-3xl space-y-4 pb-[calc(11rem+env(safe-area-inset-bottom))] sm:space-y-5 lg:pb-28">
         <div className="flex items-center gap-3">
           <button
             aria-label={tr(language, 'Back', 'পেছনে')}
@@ -412,7 +412,7 @@ export default function SettingsPage({
           >
             <ArrowLeft size={20} />
           </button>
-          <h2 className="font-display text-2xl font-extrabold">
+          <h2 className="font-display min-w-0 break-words text-xl font-extrabold leading-tight sm:text-2xl">
             {tr(language, 'Edit Profile', 'প্রোফাইল এডিট')}
           </h2>
         </div>
@@ -422,7 +422,7 @@ export default function SettingsPage({
             {tr(language, 'Loading…', 'লোড হচ্ছে…')}
           </p>
         ) : profileQuery.isError ? (
-          <p className="rounded-2xl bg-rose-500/10 p-4 font-bold text-rose-600 dark:text-rose-300">
+          <p className="break-words rounded-2xl bg-rose-500/10 p-4 font-bold leading-relaxed text-rose-600 dark:text-rose-300">
             {profileQuery.error instanceof Error
               ? profileQuery.error.message
               : tr(language, 'Could not load profile info', 'প্রোফাইল তথ্য লোড করা যায়নি')}
@@ -430,12 +430,12 @@ export default function SettingsPage({
         ) : (
           <>
             {errorMessage && (
-              <p className="rounded-2xl bg-rose-500/10 p-4 font-bold text-rose-600 dark:text-rose-300">
+              <p className="break-words rounded-2xl bg-rose-500/10 p-4 font-bold leading-relaxed text-rose-600 dark:text-rose-300">
                 {errorMessage}
               </p>
             )}
             {message && (
-              <p className="flex gap-2 rounded-2xl bg-emerald-500/10 p-4 font-bold text-emerald-700 dark:text-emerald-300">
+              <p className="flex gap-2 break-words rounded-2xl bg-emerald-500/10 p-4 font-bold leading-relaxed text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="shrink-0" /> {message}
               </p>
             )}
@@ -494,12 +494,12 @@ export default function SettingsPage({
 
             {/* 1. Personal Info */}
             <div className={sectionClass}>
-              <h3 className="font-display mb-4 text-lg font-extrabold">
+              <h3 className="font-display mb-4 break-words text-base font-extrabold leading-tight sm:text-lg">
                 {tr(language, 'Personal Info', 'ব্যক্তিগত তথ্য')}
               </h3>
               <div className="grid gap-4 md:grid-cols-2">
                 <label className="block">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'Full Name', 'পূর্ণ নাম')}
                   </span>
                   <input
@@ -521,7 +521,7 @@ export default function SettingsPage({
                   )}
                 </label>
                 <label className="block">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'Phone Number', 'ফোন নম্বর (অ্যাকাউন্ট)')}
                   </span>
                   <span className="relative block">
@@ -533,7 +533,7 @@ export default function SettingsPage({
                   </span>
                 </label>
                 <div>
-                  <span className="mb-2 block font-extrabold">{tr(language, 'Gender', 'লিঙ্গ')}</span>
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">{tr(language, 'Gender', 'লিঙ্গ')}</span>
                   <div className="flex gap-2.5">
                     {(
                       [
@@ -553,7 +553,7 @@ export default function SettingsPage({
                   </div>
                 </div>
                 <label className="block">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'Date of Birth', 'জন্মতারিখ')}
                   </span>
                   <input
@@ -576,12 +576,12 @@ export default function SettingsPage({
 
             {/* 2. Guardian Info */}
             <div className={sectionClass}>
-              <h3 className="font-display mb-4 text-lg font-extrabold">
+              <h3 className="font-display mb-4 break-words text-base font-extrabold leading-tight sm:text-lg">
                 {tr(language, 'Guardian Info', 'অভিভাবকের তথ্য')}
               </h3>
               <div className="grid gap-4 md:grid-cols-2">
                 <label className="block">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'Guardian Name', 'অভিভাবকের নাম')}
                   </span>
                   <input
@@ -592,7 +592,7 @@ export default function SettingsPage({
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'Guardian Mobile', 'অভিভাবকের মোবাইল নম্বর')}
                   </span>
                   <input
@@ -611,7 +611,7 @@ export default function SettingsPage({
 
             {/* 3. Institution */}
             <div className={sectionClass}>
-              <h3 className="font-display mb-4 text-lg font-extrabold">
+              <h3 className="font-display mb-4 break-words text-base font-extrabold leading-tight sm:text-lg">
                 {tr(language, 'Institution', 'শিক্ষাপ্রতিষ্ঠান')}
               </h3>
               <p className="flex items-center gap-2 rounded-xl bg-sky-500/10 p-3 text-sm font-bold">
@@ -631,7 +631,7 @@ export default function SettingsPage({
               </p>
               <div className="mt-4 grid gap-4 md:grid-cols-2">
                 <div className="md:col-span-2">
-                  <span className="mb-2 block font-extrabold">{tr(language, 'Shift', 'শিফট')}</span>
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">{tr(language, 'Shift', 'শিফট')}</span>
                   <div className="flex gap-2">
                     {(
                       [
@@ -652,7 +652,7 @@ export default function SettingsPage({
                   </div>
                 </div>
                 <label className="block">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'Division', 'বিভাগ (Division)')}
                   </span>
                   <select
@@ -683,7 +683,7 @@ export default function SettingsPage({
                   </select>
                 </label>
                 <label className="block">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'District', 'জেলা (District)')}
                   </span>
                   <select
@@ -718,11 +718,11 @@ export default function SettingsPage({
                   </select>
                 </label>
                 <div className="md:col-span-2">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'School / College', 'স্কুল / কলেজ')}
                   </span>
                   <button
-                    className="surface-2 flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3.5 text-left transition hover:border-sky-500/50"
+                    className="surface-2 flex w-full min-w-0 items-center justify-between gap-3 rounded-xl px-4 py-3.5 text-left shadow-sm transition duration-200 hover:-translate-y-px hover:border-sky-500/50 hover:shadow active:scale-[0.99]"
                     onClick={() => {
                       setSchoolSearch('')
                       setSchoolResults([])
@@ -730,7 +730,7 @@ export default function SettingsPage({
                     }}
                     type="button"
                   >
-                    <span className={selectedSchoolName ? 'font-bold' : 'muted font-semibold'}>
+                    <span className={`min-w-0 break-words leading-snug ${selectedSchoolName ? 'font-bold' : 'muted font-semibold'}`}>
                       {selectedSchoolName ||
                         tr(language, 'Search & select institution', 'স্কুল / কলেজ খুঁজে বেছে নাও')}
                     </span>
@@ -742,12 +742,12 @@ export default function SettingsPage({
 
             {/* 4. Board Exam Info */}
             <div className={sectionClass}>
-              <h3 className="font-display mb-4 text-lg font-extrabold">
+              <h3 className="font-display mb-4 break-words text-base font-extrabold leading-tight sm:text-lg">
                 {tr(language, 'Board Exam Info', 'বোর্ড পরীক্ষার তথ্য')}
               </h3>
               <div className="grid gap-4 md:grid-cols-2">
                 <label className="block">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'SSC Board', 'এসএসসি বোর্ড (SSC Board)')}
                   </span>
                   <select
@@ -766,7 +766,7 @@ export default function SettingsPage({
                   </select>
                 </label>
                 <label className="block">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'SSC Roll Number', 'এসএসসি রোল নম্বর')}
                   </span>
                   <input
@@ -781,7 +781,7 @@ export default function SettingsPage({
                   {fieldError('sscRoll')}
                 </label>
                 <label className="block md:col-span-2">
-                  <span className="mb-2 block font-extrabold">
+                  <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                     {tr(language, 'Board Registration No.', 'বোর্ড রেজিস্ট্রেশন নম্বর')}
                   </span>
                   <input
@@ -798,7 +798,7 @@ export default function SettingsPage({
                 {isHscRelevant && (
                   <>
                     <label className="block">
-                      <span className="mb-2 block font-extrabold">
+                      <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                         {tr(language, 'HSC Board', 'এইচএসসি বোর্ড')}
                       </span>
                       <select
@@ -817,7 +817,7 @@ export default function SettingsPage({
                       </select>
                     </label>
                     <label className="block">
-                      <span className="mb-2 block font-extrabold">
+                      <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                         {tr(language, 'HSC Roll Number (Optional)', 'এইচএসসি রোল নম্বর (যদি থাকে)')}
                       </span>
                       <input
@@ -839,8 +839,8 @@ export default function SettingsPage({
         )}
 
         {/* Sticky save bar (Android bottomBar) */}
-        <div className="surface fixed right-0 bottom-0 left-0 z-30 border-t shadow-[0_-8px_30px_rgba(2,132,199,0.12)]">
-          <div className="mx-auto w-full max-w-3xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="surface fixed inset-x-3 bottom-[calc(5.625rem+env(safe-area-inset-bottom))] z-30 rounded-[1.375rem] border shadow-[0_20px_50px_rgb(2_44_74/0.24)] lg:inset-x-0 lg:bottom-0 lg:rounded-none lg:border-x-0 lg:border-b-0 lg:shadow-[0_-8px_30px_rgba(2,132,199,0.12)]">
+          <div className="mx-auto w-full max-w-3xl p-3 sm:p-4 lg:pb-[max(1rem,env(safe-area-inset-bottom))]">
             <button
               className="primary-btn flex w-full items-center justify-center gap-2 disabled:opacity-50"
               disabled={saveMutation.isPending || profileQuery.isLoading}
@@ -865,7 +865,7 @@ export default function SettingsPage({
             onClick={() => setShowSchoolDialog(false)}
           >
             <div
-              className="surface flex max-h-[80dvh] w-full max-w-lg flex-col rounded-[1.5rem] p-5 shadow-2xl"
+              className="surface flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col rounded-[1.5rem] p-5 shadow-2xl sm:p-6"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">
@@ -911,7 +911,7 @@ export default function SettingsPage({
                   <div className="space-y-2">
                     {schoolResults.map((school) => (
                       <button
-                        className="surface-2 flex w-full items-center gap-3 rounded-xl p-3.5 text-left font-bold transition hover:bg-sky-500/10"
+                        className="surface-2 flex w-full min-w-0 items-center gap-3 break-words rounded-xl p-3.5 text-left font-bold leading-snug shadow-sm transition duration-200 hover:-translate-y-px hover:bg-sky-500/10 hover:shadow active:scale-[0.99]"
                         key={school.id ?? school.name}
                         onClick={() => {
                           updateForm('selectedSchoolId', school.id ?? '')
@@ -940,7 +940,7 @@ export default function SettingsPage({
             onClick={() => setShowAvatarSheet(false)}
           >
             <div
-              className="surface w-full max-w-lg rounded-t-[1.5rem] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[1.5rem]"
+              className="surface max-h-[calc(100dvh-1rem)] w-full max-w-lg overflow-y-auto rounded-t-[1.5rem] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-[1.5rem] sm:p-6"
               onClick={(event) => event.stopPropagation()}
             >
               <h3 className="font-display text-lg font-extrabold">
@@ -953,7 +953,7 @@ export default function SettingsPage({
                 {PRESET_AVATARS.map((url) => (
                   <button
                     aria-label={tr(language, 'Choose avatar', 'অবতার বেছে নিন')}
-                    className={`mx-auto h-16 w-16 overflow-hidden rounded-full border-2 transition hover:-translate-y-0.5 ${
+                    className={`mx-auto h-16 w-16 overflow-hidden rounded-full border-2 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-95 ${
                       form.avatarUrl === url ? 'border-[#0284C7]' : 'border-transparent'
                     }`}
                     key={url}
@@ -968,7 +968,7 @@ export default function SettingsPage({
                 ))}
               </div>
               <label className="mt-4 block">
-                <span className="mb-2 block font-extrabold">
+                <span className="mb-2 block break-words text-sm font-extrabold leading-snug sm:text-[15px]">
                   {tr(language, 'Avatar image URL', 'প্রোফাইল ছবির লিংক')}
                 </span>
                 <input
@@ -1007,7 +1007,7 @@ export default function SettingsPage({
         {showDiscardDialog && (
           <ModalPortal>
           <div className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-4">
-            <div className="surface w-full max-w-sm rounded-[1.5rem] p-6 shadow-2xl">
+            <div className="surface max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-[1.5rem] p-5 shadow-2xl sm:p-6">
               <AlertTriangle className="text-amber-600" size={28} />
               <h3 className="font-display mt-3 text-lg font-extrabold">
                 {tr(language, 'Discard Changes?', 'পরিবর্তন বাতিল করবে?')}
@@ -1064,13 +1064,13 @@ export default function SettingsPage({
   }
   const savedBlock = (
     <div>
-      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 py-1" role="tablist">
+      <div className="-mx-2 flex snap-x gap-2 overflow-x-auto scroll-px-2 px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
         {SAVED_FILTERS.map((filter) => {
           const selected = savedFilter === filter.id
           return (
             <button
               aria-selected={selected}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] transition ${
+              className={`inline-flex max-w-[14rem] shrink-0 snap-start items-center gap-1.5 truncate whitespace-nowrap rounded-full border px-3.5 py-2 text-[13px] leading-tight shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] sm:px-4 ${
                 selected
                   ? 'border-transparent bg-sky-600 font-bold text-white shadow-sm dark:bg-sky-500/25 dark:text-sky-200'
                   : 'border-slate-500/25 font-semibold hover:border-sky-500/50'
@@ -1089,7 +1089,7 @@ export default function SettingsPage({
       {savedQuery.isLoading ? (
         <p className="muted mt-6 font-bold">{tr(language, 'Loading saved items\u2026', 'সংরক্ষিত আইটেম লোড হচ্ছে\u2026')}</p>
       ) : filteredSaved.length ? (
-        <div className="mt-4 grid items-start gap-3.5 md:grid-cols-2">
+        <div className="mt-3 grid items-start gap-3.5 sm:mt-4 sm:gap-4 md:grid-cols-2">
           {filteredSaved.map((item) => {
             const actions = savedItemActions(item)
             const question = parseQuestionContent(item.contentJson)
@@ -1105,13 +1105,13 @@ export default function SettingsPage({
                     : { label: item.type, cls: 'bg-violet-500/15 text-violet-700 dark:text-violet-300' }
             return (
               <article
-                className="surface min-w-0 rounded-2xl border border-slate-500/15 p-4 shadow-sm sm:p-5"
+                className="surface min-w-0 rounded-[1.25rem] border border-slate-500/15 p-4 shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:border-sky-500/30 hover:shadow-[0_16px_38px_rgb(15_23_42/0.10)] sm:p-5"
                 data-testid={`saved_item_card_${item.id}`}
                 key={item.id}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <span className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold ${badge.cls}`}>
+                    <span className={`max-w-[45%] shrink-0 truncate whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-bold leading-tight ${badge.cls}`}>
                       {badge.label}
                     </span>
                     {displaySubtitle?.trim() && (
@@ -1138,7 +1138,7 @@ export default function SettingsPage({
                       const given = isAnswerCorrect(question.userGivenAns, option.no)
                       return (
                         <div
-                          className={`flex items-center gap-2.5 rounded-[10px] border px-3 py-2 text-[13px] ${
+                          className={`flex min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-[13px] leading-snug ${
                             correct
                               ? 'border-emerald-500 bg-emerald-500/10 font-bold'
                               : given
@@ -1171,7 +1171,7 @@ export default function SettingsPage({
                   <>
                     <button
                       aria-expanded={expanded}
-                      className="mt-3 flex w-full items-center justify-between rounded-[10px] bg-slate-500/10 px-3 py-2.5 text-left"
+                      className="mt-3 flex w-full min-w-0 items-center justify-between gap-2 rounded-xl bg-slate-500/10 px-3 py-2.5 text-left transition duration-200 hover:bg-slate-500/15 active:scale-[0.99]"
                       onClick={() =>
                         setExpandedSavedIds((current) => {
                           const next = new Set(current)
@@ -1191,7 +1191,7 @@ export default function SettingsPage({
                       {expanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
                     </button>
                     {expanded && (
-                      <p className="mt-2 whitespace-pre-wrap break-words rounded-[10px] bg-amber-500/10 p-3 text-[13px] leading-5">
+                      <p className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-amber-500/10 p-3 text-[13px] leading-relaxed">
                         {question.explanation}
                       </p>
                     )}
@@ -1199,7 +1199,7 @@ export default function SettingsPage({
                 )}
                 {actions.showOpenNote && (
                   <button
-                    className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#2563EB] text-[13px] font-bold text-white transition hover:brightness-110"
+                    className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 break-words rounded-xl px-3 py-2.5 leading-tight shadow-md transition duration-200 hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.98] bg-[#2563EB] text-[13px] font-bold text-white transition hover:brightness-110"
                     onClick={() => openSavedItem(item, 'open-note')}
                     type="button"
                   >
@@ -1209,7 +1209,7 @@ export default function SettingsPage({
                 )}
                 {actions.showWatchClass && (
                   <button
-                    className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#0072EC] text-[13px] font-bold text-white transition hover:brightness-110"
+                    className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 break-words rounded-xl px-3 py-2.5 leading-tight shadow-md transition duration-200 hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.98] bg-[#0072EC] text-[13px] font-bold text-white transition hover:brightness-110"
                     onClick={() => openSavedItem(item, 'watch-class')}
                     type="button"
                   >
@@ -1226,7 +1226,7 @@ export default function SettingsPage({
           })}
         </div>
       ) : (
-        <div className="flex flex-col items-center px-8 py-16 text-center">
+        <div className="flex flex-col items-center px-5 py-12 text-center sm:px-8 sm:py-16">
           <span className="grid h-[90px] w-[90px] place-items-center rounded-full bg-sky-500/10 text-sky-600 dark:text-sky-400">
             <Bookmark size={44} />
           </span>
@@ -1250,7 +1250,7 @@ export default function SettingsPage({
       )}
       {savedMessage && (
         <div
-          className="fixed inset-x-4 bottom-24 z-50 mx-auto w-fit max-w-md rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-2xl dark:bg-slate-100 dark:text-slate-900"
+          className="fixed inset-x-4 bottom-[calc(5.875rem+env(safe-area-inset-bottom))] z-50 mx-auto w-fit max-w-[min(28rem,calc(100vw-2rem))] break-words rounded-xl bg-slate-900 px-4 py-3 text-center text-sm font-semibold leading-snug text-white shadow-2xl lg:bottom-6 dark:bg-slate-100 dark:text-slate-900"
           role="status"
         >
           {savedMessage}
@@ -1262,7 +1262,7 @@ export default function SettingsPage({
   const logoutDialog = showLogoutDialog ? (
     <ModalPortal>
     <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-4" role="dialog" aria-modal="true">
-      <div className="surface w-full max-w-md rounded-[1.75rem] p-6 shadow-2xl">
+      <div className="surface max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-[1.5rem] p-5 shadow-2xl sm:p-6">
         <h3 className="font-display text-lg font-extrabold">
           {tr(language, 'Log Out?', 'লগআউট করবেন?')}
         </h3>
@@ -1307,8 +1307,8 @@ export default function SettingsPage({
         <ArrowLeft size={20} />
       </button>
       <div className="min-w-0 flex-1">
-        <h2 className="font-display truncate text-2xl font-extrabold">{title}</h2>
-        {subtitle && <p className="muted truncate text-sm font-semibold">{subtitle}</p>}
+        <h2 className="font-display truncate text-xl font-extrabold leading-tight sm:text-2xl">{title}</h2>
+        {subtitle && <p className="muted truncate text-[13px] font-semibold leading-snug sm:text-sm">{subtitle}</p>}
       </div>
       {actions}
     </div>
@@ -1319,7 +1319,7 @@ export default function SettingsPage({
       [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
       tr(language, 'Student', 'শিক্ষার্থী')
     return (
-      <section className="mx-auto w-full max-w-3xl space-y-5">
+      <section className="mx-auto w-full max-w-3xl space-y-4 sm:space-y-5">
         {subHeader(
           tr(language, 'Profile', 'প্রোফাইল'),
           undefined,
@@ -1343,19 +1343,19 @@ export default function SettingsPage({
           </>,
         )}
         {/* Android ProfileScreen gamified hero; EXP/gamification lives ONLY here. */}
-        <div className="overflow-hidden rounded-[1.75rem] border border-violet-500/40 bg-gradient-to-br from-[#0F172A] via-[#1E1B4B] to-[#311068] p-6 text-center text-white shadow-xl">
+        <div className="overflow-hidden rounded-[1.75rem] border border-violet-500/40 bg-gradient-to-br from-[#0F172A] via-[#1E1B4B] to-[#311068] p-5 text-center text-white shadow-[0_20px_50px_rgb(30_27_75/0.32)] sm:p-6">
           {profile?.avatar ? (
             <img
               alt={tr(language, 'Profile Photo', 'প্রোফাইল ছবি')}
-              className="mx-auto h-24 w-24 rounded-full border-[3px] border-amber-400 object-cover"
+              className="mx-auto h-20 w-20 rounded-full border-[3px] border-amber-400 object-cover shadow-lg sm:h-24 sm:w-24"
               src={formatAvatarUrl(profile.avatar, profile.first_name)}
             />
           ) : (
-            <span className="mx-auto grid h-24 w-24 place-items-center rounded-full border-[3px] border-amber-400 bg-white/10 font-display text-3xl font-extrabold">
+            <span className="mx-auto grid h-20 w-20 place-items-center rounded-full border-[3px] border-amber-400 bg-white/10 font-display text-2xl font-extrabold shadow-lg sm:h-24 sm:w-24 sm:text-3xl">
               {(profile?.first_name?.trim()?.[0] ?? 'S').toUpperCase()}
             </span>
           )}
-          <h3 className="font-display mt-4 truncate text-2xl font-extrabold">{fullName}</h3>
+          <h3 className="font-display mt-4 break-words text-xl font-extrabold leading-tight sm:text-2xl">{fullName}</h3>
           {profile?.user?.phone && <p className="mt-1 text-sm font-semibold text-slate-300">{profile.user.phone}</p>}
           <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/60 bg-emerald-400/20 px-3 py-1 text-xs font-extrabold text-emerald-100">
             <CheckCircle2 size={14} />
@@ -1365,24 +1365,24 @@ export default function SettingsPage({
 
         <GamificationCard />
 
-        <div className="surface rounded-[1.5rem] p-5 shadow-sm sm:p-6">
+        <div className="surface rounded-[1.5rem] p-4 shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-6">
           {[
             [tr(language, 'Class', 'শ্রেণি'), profile?.class?.display || profile?.class?.code || tr(language, 'Not Set', 'নির্ধারিত নয়')],
             [tr(language, 'Group', 'বিভাগ'), localizedGroupName(profile?.study_group, language) || tr(language, 'Not Set', 'নির্ধারিত নয়')],
             [tr(language, 'Institution', 'শিক্ষাপ্রতিষ্ঠান'), profile?.school?.name || tr(language, 'Add Institution', 'শিক্ষাপ্রতিষ্ঠান যুক্ত করুন')],
           ].map(([label, value], index) => (
             <div
-              className={`flex items-center justify-between gap-4 py-3 ${index ? 'border-t border-slate-500/15' : ''}`}
+              className={`flex min-w-0 items-center justify-between gap-4 py-3 ${index ? 'border-t border-slate-500/15' : ''}`}
               key={label}
             >
               <span className="muted font-bold">{label}</span>
-              <span className="min-w-0 truncate text-right font-extrabold">{value}</span>
+              <span className="min-w-0 break-words text-right font-extrabold leading-snug">{value}</span>
             </div>
           ))}
         </div>
 
         <button
-          className="surface flex w-full items-center gap-4 rounded-[1.5rem] p-5 text-left shadow-sm transition hover:border-amber-500/50"
+          className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.5rem] p-4 text-left shadow-[0_10px_30px_rgb(15_23_42/0.06)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_38px_rgb(15_23_42/0.11)] active:translate-y-0 active:scale-[0.99] hover:border-amber-500/50 sm:gap-4 sm:p-5"
           onClick={() => setView('saved')}
           type="button"
         >
@@ -1397,7 +1397,7 @@ export default function SettingsPage({
                 `সংরক্ষিত (${bnDigits(savedQuery.data?.length ?? 0, language)})`,
               )}
             </span>
-            <span className="muted block truncate text-sm font-semibold">
+            <span className="muted block truncate text-[13px] font-semibold leading-snug sm:text-sm">
               {tr(language, 'Bookmarked questions, notes & classes', 'বুকমার্ক করা প্রশ্ন, নোট ও ক্লাস')}
             </span>
           </span>
@@ -1410,7 +1410,7 @@ export default function SettingsPage({
 
   if (view === 'wallpaper') {
     return (
-      <section className="mx-auto w-full max-w-4xl space-y-5">
+      <section className="mx-auto w-full max-w-4xl space-y-4 sm:space-y-5">
         {subHeader(
           tr(language, 'Banner Themes', 'ব্যানার থিম'),
           tr(
@@ -1426,7 +1426,7 @@ export default function SettingsPage({
 
   if (view === 'notifications') {
     return (
-      <section className="mx-auto w-full max-w-4xl space-y-5">
+      <section className="mx-auto w-full max-w-4xl space-y-4 sm:space-y-5">
         {subHeader(
           tr(language, 'Notifications', 'নোটিফিকেশন'),
           tr(language, 'Class reminders & study alarms', 'ক্লাস রিমাইন্ডার ও স্টাডি অ্যালার্ম'),
@@ -1445,7 +1445,7 @@ export default function SettingsPage({
 
   if (view === 'saved') {
     return (
-      <section className="mx-auto w-full max-w-4xl space-y-5">
+      <section className="mx-auto w-full max-w-4xl space-y-4 sm:space-y-5">
         {subHeader(
           tr(language, 'Saved', 'সংরক্ষিত'),
           tr(
@@ -1488,8 +1488,8 @@ export default function SettingsPage({
     tr(language, 'Student', 'শিক্ষার্থী')
 
   const sectionGroup = (title: string, icon: React.ReactNode, children: React.ReactNode) => (
-    <div className="surface overflow-hidden rounded-[1.5rem] shadow-sm">
-      <h3 className="font-display flex items-center gap-2 px-5 pb-1 pt-5 text-base font-extrabold sm:px-6">
+    <div className="surface overflow-hidden rounded-[1.5rem] shadow-[0_10px_30px_rgb(15_23_42/0.06)]">
+      <h3 className="font-display flex items-center gap-2 px-4 pb-1 pt-4 text-[15px] font-extrabold leading-tight sm:px-6 sm:pt-5 sm:text-base">
         {icon} {title}
       </h3>
       <div className="divide-y divide-slate-500/10">{children}</div>
@@ -1505,24 +1505,24 @@ export default function SettingsPage({
     onClick: () => void
   }) => (
     <button
-      className="flex w-full items-center gap-3 px-5 py-4 text-left transition hover:bg-sky-500/5 sm:px-6"
+      className="flex w-full min-w-0 items-center gap-3 px-4 py-3.5 text-left transition duration-200 hover:bg-sky-500/5 active:bg-sky-500/10 sm:px-6 sm:py-4"
       onClick={input.onClick}
       type="button"
     >
       <span
-        className="grid h-10 w-10 shrink-0 place-items-center rounded-xl"
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-[0.875rem] shadow-sm"
         style={{ backgroundColor: `${input.tint}24`, color: input.tint }}
       >
         {input.icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className={`block truncate font-extrabold ${input.destructive ? 'text-rose-500' : ''}`}>
+        <span className={`block truncate font-extrabold leading-snug ${input.destructive ? 'text-rose-500' : ''}`}>
           {input.title}
         </span>
-        <span className="muted block truncate text-sm font-semibold">{input.subtitle}</span>
+        <span className="muted block truncate text-[13px] font-semibold leading-snug sm:text-sm">{input.subtitle}</span>
       </span>
       {input.badge && (
-        <span className="surface-2 shrink-0 rounded-full px-2.5 py-1 text-xs font-extrabold">
+        <span className="surface-2 max-w-[32%] shrink-0 truncate whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-extrabold leading-tight shadow-sm">
           {input.badge}
         </span>
       )}
@@ -1531,13 +1531,13 @@ export default function SettingsPage({
   )
 
   return (
-    <section className="mx-auto w-full max-w-4xl space-y-5">
+    <section className="mx-auto w-full max-w-4xl space-y-4 sm:space-y-5">
       <div className="flex items-center gap-3">
         <span className="grid h-10 w-10 place-items-center rounded-xl bg-sky-500/15 text-[#0284C7]">
           <Settings size={20} />
         </span>
         <div>
-          <h2 className="font-display text-2xl font-extrabold">{tr(language, 'Settings', 'সেটিংস')}</h2>
+          <h2 className="font-display min-w-0 break-words text-xl font-extrabold leading-tight sm:text-2xl">{tr(language, 'Settings', 'সেটিংস')}</h2>
           <p className="muted text-sm font-semibold">
             {tr(language, 'Account & preferences', 'অ্যাকাউন্ট ও পছন্দ')}
           </p>
@@ -1546,7 +1546,7 @@ export default function SettingsPage({
 
       {/* Student profile hero (Android SettingsScreen): tap = Profile, pencil = Edit */}
       <div
-        className="relative cursor-pointer overflow-hidden rounded-[1.5rem] bg-gradient-to-br from-[#0B1528] via-[#1A367A] to-[#0284C7] p-5 text-white shadow-lg transition hover:-translate-y-0.5 sm:p-6"
+        className="relative cursor-pointer overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#0B1528] via-[#1A367A] to-[#0284C7] p-4 text-white shadow-[0_20px_50px_rgb(8_47_73/0.30)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_24px_56px_rgb(8_47_73/0.36)] active:scale-[0.995] sm:p-6"
         onClick={() => setView('profile')}
         role="button"
         tabIndex={0}
@@ -1559,20 +1559,20 @@ export default function SettingsPage({
       >
         <LiveHeaderBackground config={headerWallpaper} />
         <div className="relative">
-          <div className="flex items-center gap-4">
+          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
             {profile?.avatar ? (
               <img
                 alt={tr(language, 'Profile Photo', 'প্রোফাইল ছবি')}
-                className="h-16 w-16 shrink-0 rounded-full border-2 border-sky-400 object-cover"
+                className="h-14 w-14 shrink-0 rounded-full border-2 border-sky-400 object-cover shadow-lg sm:h-16 sm:w-16"
                 src={formatAvatarUrl(profile.avatar, profile.first_name)}
               />
             ) : (
-              <span className="grid h-16 w-16 shrink-0 place-items-center rounded-full border-2 border-sky-400 bg-white/15">
+              <span className="grid h-14 w-14 shrink-0 place-items-center rounded-full border-2 border-sky-400 bg-white/15 shadow-lg sm:h-16 sm:w-16">
                 <UserRound size={30} />
               </span>
             )}
             <div className="min-w-0 flex-1">
-              <p className="font-display flex items-center gap-1.5 truncate text-lg font-extrabold">
+              <p className="font-display flex min-w-0 items-center gap-1.5 text-base font-extrabold leading-tight sm:text-lg">
                 <span className="truncate">{fullName}</span>
                 <BadgeCheck aria-label={tr(language, 'Verified', 'যাচাইকৃত')} className="shrink-0 text-sky-400" size={17} />
               </p>
@@ -1581,12 +1581,12 @@ export default function SettingsPage({
               )}
               <p className="mt-2 flex flex-wrap gap-1.5">
                 {(profile?.class?.display || profile?.class?.code) && (
-                  <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-extrabold text-sky-200">
+                  <span className="max-w-full truncate whitespace-nowrap rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-extrabold leading-tight text-sky-200">
                     {profile?.class?.display || profile?.class?.code}
                   </span>
                 )}
                 {profile?.study_group && (
-                  <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-extrabold text-amber-200">
+                  <span className="max-w-full truncate whitespace-nowrap rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-extrabold leading-tight text-amber-200">
                     {localizedGroupName(profile.study_group, language) || profile.study_group}
                   </span>
                 )}
@@ -1604,7 +1604,7 @@ export default function SettingsPage({
               <Pencil size={18} />
             </button>
           </div>
-          <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-black/25 px-3 py-2.5 text-sm font-bold">
+          <div className="mt-4 flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-white/15 bg-black/25 px-3 py-2.5 text-sm font-bold shadow-inner">
             <span className="flex min-w-0 flex-1 items-center gap-2">
               <GraduationCap className="shrink-0 text-sky-400" size={17} />
               <span className="truncate">{tr(language, 'Academic Program', 'একাডেমিক প্রোগ্রাম')}</span>
@@ -1709,7 +1709,7 @@ export default function SettingsPage({
       {showLanguageDialog && (
         <ModalPortal>
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-4" role="dialog" aria-modal="true">
-          <div className="surface w-full max-w-md rounded-[1.75rem] p-6 shadow-2xl">
+          <div className="surface max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-[1.5rem] p-5 shadow-2xl sm:p-6">
             <div className="flex items-center gap-3">
               <span className="grid h-10 w-10 place-items-center rounded-xl bg-sky-500/15 text-sky-500">
                 <Languages size={20} />
@@ -1730,7 +1730,7 @@ export default function SettingsPage({
               ).map((option) => (
                 <button
                   aria-pressed={language === option.code}
-                  className={`flex w-full items-center gap-3 rounded-2xl border-2 p-4 text-left transition ${
+                  className={`flex w-full min-w-0 items-center gap-3 rounded-2xl border-2 p-4 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.99] ${
                     language === option.code ? '' : 'surface-2 border-transparent'
                   }`}
                   key={option.code}
@@ -1778,7 +1778,7 @@ export default function SettingsPage({
       {showThemeDialog && (
         <ModalPortal>
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-4" role="dialog" aria-modal="true">
-          <div className="surface w-full max-w-md rounded-[1.75rem] p-6 shadow-2xl">
+          <div className="surface max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-[1.5rem] p-5 shadow-2xl sm:p-6">
             <div className="flex items-center gap-3">
               <span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-500/15 text-indigo-500">
                 <Palette size={20} />
@@ -1800,7 +1800,7 @@ export default function SettingsPage({
               ).map((option) => (
                 <button
                   aria-pressed={themeMode === option.mode}
-                  className={`flex w-full items-center gap-3 rounded-2xl border-2 p-4 text-left transition ${
+                  className={`flex w-full min-w-0 items-center gap-3 rounded-2xl border-2 p-4 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.99] ${
                     themeMode === option.mode ? '' : 'surface-2 border-transparent'
                   }`}
                   key={option.mode}
@@ -1816,7 +1816,7 @@ export default function SettingsPage({
                   type="button"
                 >
                   <span
-                    className="grid h-10 w-10 shrink-0 place-items-center rounded-xl"
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-[0.875rem] shadow-sm"
                     style={{ backgroundColor: `${option.tint}29`, color: option.tint }}
                   >
                     {option.icon}

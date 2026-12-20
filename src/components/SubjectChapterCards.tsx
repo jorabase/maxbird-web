@@ -103,7 +103,7 @@ export function SubjectIconBadge({
   return (
     <span
       aria-hidden
-      className="grid h-11 w-11 shrink-0 place-items-center rounded-[13px] border"
+      className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border shadow-sm sm:h-12 sm:w-12"
       style={{
         background: colorWithAlpha(color, 0.12),
         borderColor: colorWithAlpha(color, 0.22),
@@ -113,7 +113,7 @@ export function SubjectIconBadge({
       {showImage ? (
         <img
           alt=""
-          className="h-6 w-6 object-contain"
+          className="h-6 w-6 object-contain sm:h-7 sm:w-7"
           loading="lazy"
           onError={() => setImageFailed(true)}
           src={iconUrl ?? undefined}
@@ -153,7 +153,7 @@ export function SubjectGridCard({
   return (
     <button
       aria-pressed={selected}
-      className="surface group min-w-0 overflow-hidden rounded-[20px] text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.99]"
+      className="surface group h-full min-w-0 overflow-hidden rounded-[20px] text-left shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.985] motion-reduce:transform-none motion-reduce:transition-none"
       onClick={onClick}
       style={{
         borderColor: colorWithAlpha(color, selected ? 0.75 : 0.32),
@@ -167,7 +167,7 @@ export function SubjectGridCard({
       type="button"
     >
       <span
-        className="block h-full p-3.5 sm:p-4"
+        className="block h-full p-3.5 sm:p-4 lg:p-[18px]"
         style={{
           background: `linear-gradient(180deg, ${colorWithAlpha(color, 0.08)}, ${colorWithAlpha(color, 0.02)})`,
         }}
@@ -181,22 +181,22 @@ export function SubjectGridCard({
           />
           <span
             aria-hidden
-            className="grid h-7 w-7 shrink-0 place-items-center rounded-full transition group-hover:translate-x-0.5"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-full shadow-sm transition duration-200 group-hover:translate-x-0.5 group-active:translate-x-0"
             style={{ background: colorWithAlpha(color, 0.14), color }}
           >
             <ArrowRight size={13} strokeWidth={2.6} />
           </span>
         </span>
 
-        <span className="mt-2.5 block min-h-[38px] text-[15px] font-bold leading-[19px] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
+        <span className="mt-3 block min-h-[40px] text-[15px] font-extrabold leading-snug [overflow-wrap:anywhere] sm:min-h-[44px] sm:text-base [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
           {title}
         </span>
 
         {values.totalChapters > 0 ? (
-          <span className="mt-2 block">
+          <span className="mt-2.5 block">
             <span className="flex items-center justify-between gap-2">
               <span
-                className="min-w-0 truncate rounded-[10px] px-1.5 py-0.5 text-[10px] font-bold"
+                className="inline-flex min-w-0 max-w-full items-center rounded-full px-2 py-1 text-center text-[10px] font-extrabold leading-tight ring-1 ring-inset ring-current/15 [overflow-wrap:anywhere] sm:text-[11px]"
                 style={{ background: colorWithAlpha(color, 0.12), color }}
               >
                 {tr(
@@ -205,13 +205,13 @@ export function SubjectGridCard({
                   `${toLocalizedDigits(values.completedChapters, language)}/${toLocalizedDigits(values.totalChapters, language)} অধ্যায়`,
                 )}
               </span>
-              <span className="shrink-0 text-[11px] font-extrabold" style={{ color }}>
+              <span className="shrink-0 text-[11px] font-extrabold tabular-nums sm:text-xs" style={{ color }}>
                 {toLocalizedDigits(values.percentage, language)}%
               </span>
             </span>
             <span
               aria-hidden
-              className="mt-1.5 block h-1.5 overflow-hidden rounded-full"
+              className="mt-2 block h-[7px] overflow-hidden rounded-full"
               style={{ background: colorWithAlpha(color, 0.15) }}
             >
               {values.fillFraction > 0 && (
@@ -224,11 +224,11 @@ export function SubjectGridCard({
           </span>
         ) : (
           <span
-            className="mt-2 inline-flex max-w-full items-center gap-1 rounded-[10px] px-2 py-[3px] text-[10px] font-bold"
+            className="mt-2.5 inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-center text-[10px] font-extrabold leading-tight ring-1 ring-inset ring-current/15 sm:text-[11px]"
             style={{ background: colorWithAlpha(color, 0.12), color }}
           >
             <Compass aria-hidden className="shrink-0" size={11} />
-            <span className="truncate">{tr(language, 'View Chapters', 'অধ্যায় দেখুন')}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{tr(language, 'View Chapters', 'অধ্যায় দেখুন')}</span>
           </span>
         )}
       </span>
@@ -302,7 +302,7 @@ export function ChapterCard({
   return (
     <button
       aria-pressed={selected}
-      className="surface group flex w-full min-w-0 items-center gap-3 rounded-[18px] p-3.5 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.995] sm:gap-3.5"
+      className="surface group flex h-full w-full min-w-0 items-center gap-3 rounded-[20px] p-3.5 text-left shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.99] motion-reduce:transform-none motion-reduce:transition-none sm:gap-3.5 sm:p-4"
       onClick={onClick}
       style={{
         borderColor: selected ? colorWithAlpha(color, 0.75) : undefined,
@@ -320,7 +320,7 @@ export function ChapterCard({
         <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
           {status === 'completed' ? (
             <span
-              className="inline-flex items-center gap-1 rounded-md px-[7px] py-0.5 text-[11px] font-bold text-[#059669]"
+              className="inline-flex max-w-full items-center gap-1 rounded-full px-2 py-1 text-center text-[11px] font-extrabold leading-none text-[#059669] ring-1 ring-inset ring-emerald-500/25"
               style={{ background: colorWithAlpha('#10B981', 0.14) }}
             >
               <CircleCheck aria-hidden size={11} />
@@ -328,30 +328,30 @@ export function ChapterCard({
             </span>
           ) : status === 'ongoing' ? (
             <span
-              className="inline-flex items-center gap-1 rounded-md px-[7px] py-0.5 text-[11px] font-bold"
+              className="inline-flex max-w-full items-center gap-1 rounded-full px-2 py-1 text-center text-[11px] font-extrabold leading-none ring-1 ring-inset ring-current/20"
               style={{ background: colorWithAlpha(color, 0.14), color }}
             >
               <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
               {tr(language, 'Ongoing', 'চলমান')}
             </span>
           ) : (
-            <span className="inline-flex items-center rounded-md bg-slate-500/10 px-[7px] py-0.5 text-[11px] font-semibold text-[var(--muted)]">
+            <span className="inline-flex max-w-full items-center rounded-full bg-slate-500/10 px-2 py-1 text-center text-[11px] font-bold leading-none text-[var(--muted)] ring-1 ring-inset ring-slate-500/15">
               {tr(language, 'Upcoming', 'আসন্ন')}
             </span>
           )}
           {effectiveNo != null && (
-            <span className="text-[11px] font-medium text-[var(--muted)]">
+            <span className="text-[11px] font-semibold leading-tight text-[var(--muted)]">
               • {tr(language, 'Chapter ', 'অধ্যায় ')}
               {toLocalizedDigits(String(effectiveNo), language)}
             </span>
           )}
         </span>
 
-        <span className="mt-1 block text-sm font-bold leading-snug [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
+        <span className="mt-1.5 block text-[15px] font-bold leading-snug [overflow-wrap:anywhere] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
           {academicChapterEffectiveName(chapter, language)}
         </span>
 
-        <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--muted)]">
+        <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium leading-tight text-[var(--muted)] sm:text-xs">
           {(classCount > 0 || examCount === 0) && (
             <span className="inline-flex items-center gap-[3px]">
               <PlayCircle aria-hidden className="opacity-70" size={13} />
@@ -377,7 +377,7 @@ export function ChapterCard({
 
       <span
         aria-hidden
-        className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full transition group-hover:translate-x-0.5"
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-full shadow-sm transition duration-200 group-hover:translate-x-0.5 group-active:translate-x-0"
         style={{ background: colorWithAlpha(color, 0.12), color }}
       >
         <ChevronRight size={14} strokeWidth={2.6} />
@@ -434,7 +434,7 @@ export function CourseFeatureShortcuts({
     },
   ]
   return (
-    <div className="grid grid-cols-3 gap-2 sm:gap-2.5" role="group">
+    <div className="grid grid-cols-3 gap-2 sm:gap-3" role="group">
       {shortcuts.map((shortcut) => {
         const Icon = shortcut.icon
         const isSelected = selected === shortcut.key
@@ -444,7 +444,7 @@ export function CourseFeatureShortcuts({
             aria-label={
               withSubtitles ? `${shortcut.title} — ${shortcut.subtitle}` : shortcut.title
             }
-            className="surface min-w-0 rounded-[14px] px-1.5 py-3 text-center shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.99]"
+            className="surface group min-w-0 rounded-2xl px-1.5 py-3 text-center shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.97] motion-reduce:transform-none motion-reduce:transition-none sm:px-2.5 sm:py-3.5"
             key={shortcut.key}
             onClick={() => onSelect(shortcut.key)}
             style={{
@@ -460,7 +460,7 @@ export function CourseFeatureShortcuts({
           >
             <span
               aria-hidden
-              className="mx-auto grid h-9 w-9 place-items-center rounded-full"
+              className="mx-auto grid h-10 w-10 place-items-center rounded-full shadow-sm transition duration-200 group-hover:scale-105 sm:h-11 sm:w-11"
               style={{
                 background: colorWithAlpha(shortcut.color, isSelected ? 0.25 : 0.12),
                 color: shortcut.color,
@@ -469,7 +469,7 @@ export function CourseFeatureShortcuts({
               <Icon size={18} strokeWidth={2.2} />
             </span>
             <span
-              className={`mt-1.5 block truncate text-[11px] leading-tight sm:text-xs ${
+              className={`mt-2 block min-h-[28px] text-[11px] leading-tight [overflow-wrap:anywhere] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden sm:min-h-0 sm:text-[13px] ${
                 isSelected ? 'font-bold' : 'font-semibold'
               }`}
               style={isSelected ? { color: shortcut.color } : undefined}
@@ -477,7 +477,7 @@ export function CourseFeatureShortcuts({
               {shortcut.title}
             </span>
             {withSubtitles && (
-              <span className="muted mt-0.5 block truncate text-[10px] font-medium sm:text-[11px]">
+              <span className="muted mt-0.5 block truncate text-[10px] font-semibold leading-tight sm:text-[11px]">
                 {shortcut.subtitle}
               </span>
             )}

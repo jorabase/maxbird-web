@@ -534,13 +534,13 @@ export default function HomePage({
     : ''
 
   return (
-    <section className="home5 space-y-5">
+    <section className="home5 space-y-5 sm:space-y-6 lg:space-y-7">
       {/* HomeHeaderComponent: live wallpaper, avatar, Dhaka greeting,
           verified subtitle, notification bell, course-switcher pill. */}
-      <header className="home5-header relative overflow-hidden rounded-[2rem] text-white shadow-2xl shadow-sky-950/25">
+      <header className="home5-header relative overflow-hidden rounded-3xl text-white shadow-xl shadow-sky-950/20 ring-1 ring-white/10 sm:rounded-[1.75rem]">
         <LiveHeaderBackground config={headerWallpaper} />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/30" />
-        <div className="relative p-5 pb-7 sm:p-7 sm:pb-8">
+        <div className="relative p-4 pb-6 sm:p-6 sm:pb-7 lg:p-7 lg:pb-8">
           <div className="flex items-center gap-3 sm:gap-4">
             <button
               aria-label={tr(language, 'Profile photo', 'প্রোফাইল ছবি')}
@@ -558,11 +558,11 @@ export default function HomePage({
               <span className={`home5-avatar-dot ${isPremium ? 'bg-amber-400' : 'bg-emerald-500'}`} />
             </button>
             <div className="min-w-0 flex-1">
-              <h2 className="home5-greeting font-display flex items-center gap-2 text-xl font-extrabold sm:text-3xl">
+              <h2 className="home5-greeting font-display flex min-w-0 items-center gap-2 text-lg font-extrabold leading-tight tracking-[-0.01em] sm:text-2xl lg:text-[28px]">
                 <span className="truncate">{dhakaGreeting(language)} {displayName}</span>
                 <span aria-hidden className="home5-wave shrink-0">👋</span>
               </h2>
-              <p className="mt-1 flex items-center gap-1.5 text-sm font-medium text-white/90">
+              <p className="mt-1 flex min-w-0 items-center gap-1.5 text-[13px] font-medium leading-snug text-white/90 sm:text-sm">
                 <BadgeCheck className="shrink-0 text-sky-400" size={15} />
                 <span className="truncate">{subtitle}</span>
               </p>
@@ -581,7 +581,7 @@ export default function HomePage({
           </div>
           <button className="home5-switcher" onClick={() => setShowCourseSwitcher(true)} type="button">
             <span className="home5-switcher-icon"><GraduationCap size={17} /></span>
-            <span className="min-w-0 flex-1 truncate text-left font-bold">
+            <span className="min-w-0 flex-1 truncate text-left text-sm font-bold leading-snug sm:text-[15px]">
               {selectedProgram ? programTitle(selectedProgram) : tr(language, 'Select Course', 'কোর্স নির্বাচন করুন')}
             </span>
             <span className="home5-switcher-chip">
@@ -594,12 +594,12 @@ export default function HomePage({
 
       {/* AccountCompletionBanner (exact Android condition + strings). */}
       {(displayName === 'শিক্ষার্থী' || displayName === 'Student' || !profile?.first_name?.trim()) && (
-        <div className="home5-banner surface relative overflow-hidden rounded-[1.75rem] p-5">
+        <div className="home5-banner surface relative overflow-hidden rounded-3xl p-4 shadow-sm sm:p-5">
           <div className="relative flex flex-col items-start gap-4 sm:flex-row sm:items-center">
             <span className="home5-banner-icon"><UserRound size={24} /></span>
             <div className="min-w-0 flex-1">
-              <h3 className="font-display text-lg font-extrabold">{tr(language, 'Complete Profile', 'প্রোফাইল সম্পূর্ণ করুন')}</h3>
-              <p className="muted text-sm">
+              <h3 className="font-display text-base font-extrabold leading-snug sm:text-lg">{tr(language, 'Complete Profile', 'প্রোফাইল সম্পূর্ণ করুন')}</h3>
+              <p className="muted mt-0.5 text-sm leading-relaxed">
                 {tr(language, 'Add your name and institution for personalized routine & alerts.', 'সঠিক সিলেবাস ও রুটিন পেতে নাম ও প্রতিষ্ঠানের তথ্য যোগ করুন।')}
               </p>
             </div>
@@ -612,16 +612,16 @@ export default function HomePage({
 
       {homeLoading ? (
         <div aria-hidden className="space-y-4">
-          <div className="shimmer-box h-44 rounded-[1.75rem]" />
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="shimmer-box h-36 rounded-[1.75rem]" />
-            <div className="shimmer-box h-36 rounded-[1.75rem]" />
+          <div className="shimmer-box h-40 rounded-3xl sm:h-44" />
+          <div className="grid gap-3.5 sm:grid-cols-2 sm:gap-4">
+            <div className="shimmer-box h-32 rounded-3xl sm:h-36" />
+            <div className="shimmer-box h-32 rounded-3xl sm:h-36" />
           </div>
         </div>
       ) : homeError ? (
-        <div className="surface rounded-[1.75rem] p-8 text-center">
-          <h3 className="font-display text-xl font-extrabold">{tr(language, 'Unable to Load Courses', 'কোর্স লোড করা যায়নি')}</h3>
-          <p className="muted mx-auto mt-2 max-w-md text-sm">
+        <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
+          <h3 className="font-display text-lg font-extrabold leading-snug sm:text-xl">{tr(language, 'Unable to Load Courses', 'কোর্স লোড করা যায়নি')}</h3>
+          <p className="muted mx-auto mt-2 max-w-md text-sm leading-relaxed">
             {tr(language, 'Check your internet connection and try again', 'ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন')}
           </p>
           <button
@@ -641,10 +641,10 @@ export default function HomePage({
           )}
 
           {activePrograms.length === 0 && (
-            <div className="surface rounded-[1.75rem] p-7 text-center">
+            <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-7">
               <LockOpen className="mx-auto text-[#0284C7]" size={34} />
               <h3 className="font-display mt-3 text-xl font-extrabold">{tr(language, 'No Active Courses', 'কোনো সক্রিয় কোর্স নেই')}</h3>
-              <p className="muted mx-auto mt-2 max-w-lg text-sm">
+              <p className="muted mx-auto mt-2 max-w-lg text-sm leading-relaxed">
                 {tr(language, 'Open the Courses tab to request access, start a free trial, or enroll in a course.', 'কোর্স ট্যাবে গিয়ে ফ্রি ট্রায়াল নিতে বা কোর্সে ভর্তি হয়ে ক্লাস শুরু করুন।')}
               </p>
               <button className="primary-btn mx-auto mt-5 inline-flex !w-auto items-center gap-2 px-6" onClick={onOpenCourses} type="button">
@@ -655,21 +655,21 @@ export default function HomePage({
 
           {/* ContinueLearningCard: single latest resumable lesson. */}
           {continueItem && (
-            <article className="home5-continue" data-testid="home_continue_learning_card">
+            <article className="home5-continue transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-lg active:translate-y-0 active:scale-[0.995] motion-reduce:transform-none motion-reduce:transition-none" data-testid="home_continue_learning_card">
               <button className="home5-continue-main" onClick={resumeContinue} type="button">
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="home5-live-dot" />
-                  <span className="text-xs font-extrabold uppercase tracking-wide text-[#0284C7] dark:text-sky-400">
+                  <span className="text-[11px] font-extrabold uppercase leading-tight tracking-wide text-[#0284C7] dark:text-sky-400 sm:text-xs">
                     {tr(language, 'Continue Learning', 'পড়া চালিয়ে যান')}
                   </span>
                   {continueItem.subjectName?.trim() && (
                     <span className="home5-subject-pill">{continueItem.subjectName}</span>
                   )}
                 </span>
-                <span className="mt-3 flex items-center gap-4">
+                <span className="mt-3 flex items-center gap-3 sm:gap-4">
                   <span className="min-w-0 flex-1">
-                    <span className="line-clamp-2 font-display text-lg font-extrabold leading-snug sm:text-xl">{continueItem.title}</span>
-                    <span className="muted mt-2 flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                    <span className="line-clamp-2 font-display text-base font-extrabold leading-snug sm:text-lg lg:text-xl">{continueItem.title}</span>
+                    <span className="muted mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] font-semibold leading-snug sm:text-sm">
                       <Clock3 size={14} /> {continueRemaining}
                       <span aria-hidden>•</span>
                       <span className="font-extrabold text-[#0284C7] dark:text-sky-400">{digits(continuePercent, 'bn')}%</span>
@@ -698,23 +698,23 @@ export default function HomePage({
       )}
 
       <div>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-display inline-flex items-center gap-2 text-2xl font-extrabold">
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 sm:mb-4">
+          <h3 className="font-display inline-flex min-w-0 items-center gap-2 text-lg font-extrabold leading-tight tracking-[-0.01em] sm:text-xl lg:text-2xl">
             <CalendarClock className="text-[#0284C7]" />
             {tr(language, 'Routine and upcoming classes', 'রুটিন ও আসন্ন ক্লাস')}
           </h3>
           <span className="flex flex-wrap items-center gap-2">
             {lockedCount > 0 && (
-              <span className="rounded-full bg-amber-500/12 px-4 py-2 text-sm font-extrabold text-amber-700 dark:text-amber-300">
+              <span className="inline-flex max-w-full items-center rounded-full bg-amber-500/12 px-3 py-1.5 text-center text-xs font-extrabold leading-tight text-amber-700 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300 sm:px-3.5 sm:text-[13px]">
                 {lockedCount} {tr(language, 'locked courses', 'লকড কোর্স')}
               </span>
             )}
             {selectedProgram && (
               <>
-                <button className="ghost-btn inline-flex items-center gap-2" onClick={() => setShowSubjectFilter(true)} type="button">
+                <button className="ghost-btn inline-flex min-h-10 items-center gap-2 rounded-full px-3.5 text-sm font-bold leading-none transition duration-200 hover:-translate-y-px hover:shadow-sm active:translate-y-0 active:scale-[0.97] motion-reduce:transform-none" onClick={() => setShowSubjectFilter(true)} type="button">
                   <SlidersHorizontal size={17} /> {tr(language, 'Filter', 'ফিল্টার')}
                 </button>
-                <button className="primary-btn !w-auto" onClick={() => onShowRoutineChange(!showRoutine)} type="button">
+                <button className="primary-btn min-h-10 !w-auto rounded-full px-4 text-sm font-extrabold leading-none transition duration-200 hover:-translate-y-px hover:shadow-md active:translate-y-0 active:scale-[0.97] motion-reduce:transform-none" onClick={() => onShowRoutineChange(!showRoutine)} type="button">
                   {showRoutine ? tr(language, 'Hide full routine', 'পুরো রুটিন লুকান') : tr(language, 'Full routine', 'পুরো রুটিন')}
                 </button>
               </>
@@ -735,7 +735,7 @@ export default function HomePage({
           </div>
         )}
         {!selectedProgram ? (
-          <div className="surface rounded-[2rem] p-8 text-center">
+          <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8">
             <BookOpen className="mx-auto text-[#0284C7]" size={36} />
             <p className="mx-auto mt-4 max-w-xl font-bold">
               {programsQuery.isLoading || commerceQuery.isLoading
@@ -751,25 +751,25 @@ export default function HomePage({
             </button>
           </div>
         ) : routineQuery.isLoading ? (
-          <div className="surface rounded-[2rem] p-8 text-center font-bold">
+          <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
             {tr(language, 'Loading routine…', 'রুটিন লোড হচ্ছে…')}
           </div>
         ) : routineLessons.length ? (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-3.5 sm:gap-4 md:grid-cols-2 xl:grid-cols-3 xl:gap-5">
             {routineLessons.map((lesson) => {
               const live = isLessonLiveNow(lesson) && !isLessonExamExact(lesson)
               return (
                 <button
-                  className="surface group rounded-[1.75rem] p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
+                  className="surface group min-w-0 rounded-[20px] p-4 text-left shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.99] motion-reduce:transform-none motion-reduce:transition-none sm:p-5"
                   key={lesson.id}
                   onClick={() => openExactLesson(lesson)}
                   type="button"
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
                     {live ? (
-                      <span className="rounded-full bg-rose-500 px-3 py-1 text-xs font-extrabold text-white">LIVE</span>
+                      <span className="inline-flex shrink-0 items-center rounded-full bg-rose-500 px-2.5 py-1 text-[11px] font-extrabold leading-none tracking-wide text-white shadow-sm">LIVE</span>
                     ) : (
-                      <span className="rounded-full bg-sky-500/12 px-3 py-1 text-xs font-extrabold text-[#0284C7]">
+                      <span className="inline-flex max-w-full items-center rounded-full bg-sky-500/12 px-2.5 py-1 text-center text-[11px] font-extrabold leading-tight text-[#0284C7] ring-1 ring-inset ring-sky-500/20 dark:text-sky-300">
                         {isModelTestLesson(lesson)
                           ? tr(language, 'Model Test', 'মডেল টেস্ট')
                           : isLessonExam(lesson)
@@ -779,15 +779,15 @@ export default function HomePage({
                             : tr(language, 'Lesson', 'লেসন')}
                       </span>
                     )}
-                    <span className="muted inline-flex items-center gap-1 text-xs font-bold">
+                    <span className="muted inline-flex min-w-0 items-center gap-1 text-[11px] font-bold leading-tight sm:text-xs">
                       <Clock3 size={14} />
                       {formatLessonTime(lesson.start_time, language)}
                     </span>
                   </span>
-                  <span className="mt-4 line-clamp-2 block font-display text-lg font-extrabold leading-snug">
+                  <span className="mt-3.5 line-clamp-2 block font-display text-base font-extrabold leading-snug sm:text-[17px]">
                     {lesson.title || tr(language, 'Untitled lesson', 'শিরোনামহীন লেসন')}
                   </span>
-                  <span className="muted mt-2 block text-sm">
+                  <span className="muted mt-1.5 block line-clamp-2 text-[13px] leading-relaxed sm:text-sm">
                     {[lesson.subject_name, lesson.chapter_name].filter(Boolean).join(' • ')}
                   </span>
                 </button>
@@ -795,7 +795,7 @@ export default function HomePage({
             })}
           </div>
         ) : (
-          <div className="surface rounded-[2rem] p-8 text-center font-bold">
+          <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
             {tr(language, 'No upcoming class was returned for this course.', 'এই কোর্সের জন্য কোনো আসন্ন ক্লাস পাওয়া যায়নি।')}
           </div>
         )}
@@ -805,12 +805,12 @@ export default function HomePage({
           after WeeklyRoutineSection). */}
       {!homeLoading && !homeError && phases.length > 0 && (
         <section aria-label={tr(language, 'Course Progress', 'কোর্স প্রগ্রেস')}>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 sm:mb-4">
+            <div className="flex min-w-0 items-center gap-3">
               <span className="home5-section-icon home5-section-icon-green"><CheckCircle2 size={19} /></span>
               <div>
-                <h3 className="font-display text-xl font-extrabold">{tr(language, 'Course Progress', 'কোর্স প্রগ্রেস')}</h3>
-                <p className="muted text-xs font-semibold">{tr(language, 'Step-by-step syllabus progress', 'ধাপে ধাপে সিলেবাস অগ্রগতি')}</p>
+                <h3 className="font-display text-lg font-extrabold leading-snug sm:text-xl">{tr(language, 'Course Progress', 'কোর্স প্রগ্রেস')}</h3>
+                <p className="muted mt-0.5 text-xs font-semibold leading-snug">{tr(language, 'Step-by-step syllabus progress', 'ধাপে ধাপে সিলেবাস অগ্রগতি')}</p>
               </div>
             </div>
             <span className="home5-done-pill">
@@ -849,13 +849,13 @@ export default function HomePage({
                     {index < phases.length - 1 && <span className={`home5-phase-line ${isCompleted ? 'is-completed' : ''}`} />}
                   </span>
                   <button
-                    className={`home5-phase-card ${isUpcoming ? 'is-upcoming' : isActive ? 'is-active' : 'is-completed'}`}
+                    className={`home5-phase-card transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.995] motion-reduce:transform-none motion-reduce:transition-none ${isUpcoming ? 'is-upcoming' : isActive ? 'is-active' : 'is-completed'}`}
                     onClick={onOpenCourses}
                     type="button"
                   >
                     <span className="min-w-0 flex-1 text-left">
                       <span className="flex flex-wrap items-center gap-2">
-                        <span className="line-clamp-2 font-display text-base font-extrabold sm:text-lg">
+                        <span className="line-clamp-2 min-w-0 font-display text-[15px] font-extrabold leading-snug sm:text-base lg:text-lg">
                           {phase.title || tr(language, 'Quarter', 'কোয়ার্টার')}
                         </span>
                         <span className="home5-phase-badge">
@@ -870,7 +870,7 @@ export default function HomePage({
                       {!isUpcoming && (
                         <span className="mt-3 flex items-center gap-3">
                           <span className="home5-phase-progress"><span style={{ width: `${pct}%` }} /></span>
-                          <span className="font-display text-base font-extrabold">{digits(pct, language)}%</span>
+                          <span className="shrink-0 font-display text-[15px] font-extrabold tabular-nums sm:text-base">{digits(pct, language)}%</span>
                         </span>
                       )}
                     </span>
@@ -889,35 +889,35 @@ export default function HomePage({
             <span aria-hidden />
             {tr(language, 'Features', 'ফিচারস')}
           </h3>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <button className="home5-feature home5-feature-report" onClick={() => { window.location.hash = '#/report' }} type="button">
-              <span className="flex items-center gap-2">
+          <div className="mt-3.5 grid gap-3.5 sm:mt-4 sm:grid-cols-2 sm:gap-4">
+            <button className="home5-feature home5-feature-report text-left transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.99] motion-reduce:transform-none motion-reduce:transition-none" onClick={() => { window.location.hash = '#/report' }} type="button">
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
                 <span className="home5-feature-medal"><Trophy size={15} /></span>
                 <span className="font-extrabold">{tr(language, 'Total Score', 'মোট স্কোর')}</span>
               </span>
-              <span className="font-display mt-5 block text-4xl font-extrabold">{digits(avgProgressPct, language)}%</span>
+              <span className="font-display mt-4 block text-[32px] font-extrabold leading-none tabular-nums sm:mt-5 sm:text-4xl">{digits(avgProgressPct, language)}%</span>
               <span className="home5-score-bar"><span style={{ width: `${Math.max(avgProgressPct, avgProgressPct > 1 ? 6 : 0)}%` }} /></span>
               <span className="mt-5 flex items-center justify-between font-bold">
                 {tr(language, 'Report Card', 'রিপোর্ট কার্ড')} <ChevronRight size={19} />
               </span>
             </button>
-            <button className="home5-feature home5-feature-quiz" onClick={() => setFeaturePickerMode('practice_quiz')} type="button">
-              <span className="flex items-center gap-3">
+            <button className="home5-feature home5-feature-quiz text-left transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.99] motion-reduce:transform-none motion-reduce:transition-none" onClick={() => setFeaturePickerMode('practice_quiz')} type="button">
+              <span className="flex min-w-0 items-center gap-3">
                 <span className="home5-feature-icon"><CircleHelp size={25} /></span>
                 <span className="home5-feature-bolt"><Zap fill="currentColor" size={18} /></span>
               </span>
-              <span className="font-display mt-6 block text-xl font-extrabold">{tr(language, 'Practice Quiz', 'প্র্যাকটিস কুইজ')}</span>
-              <span className="mt-1 block text-sm font-medium text-white/90">
+              <span className="font-display mt-5 block text-lg font-extrabold leading-snug sm:mt-6 sm:text-xl">{tr(language, 'Practice Quiz', 'প্র্যাকটিস কুইজ')}</span>
+              <span className="mt-1 block text-[13px] font-medium leading-relaxed text-white/90 sm:text-sm">
                 {tr(language, 'Chapter-wise MCQ practice', 'অধ্যায়ভিত্তিক কুইজ প্র্যাকটিস')}
               </span>
             </button>
           </div>
-          <button className="home5-feature home5-feature-animated mt-4 w-full" onClick={() => setFeaturePickerMode('animated_lessons')} type="button">
-            <span className="flex items-center gap-4">
+          <button className="home5-feature home5-feature-animated mt-3.5 w-full transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 focus-visible:ring-offset-2 active:translate-y-0 active:scale-[0.995] motion-reduce:transform-none motion-reduce:transition-none sm:mt-4" onClick={() => setFeaturePickerMode('animated_lessons')} type="button">
+            <span className="flex items-center gap-3 sm:gap-4">
               <span className="home5-formula">E=mc²</span>
               <span className="min-w-0 flex-1 text-left">
-                <span className="font-display block text-xl font-extrabold">{tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসনস')}</span>
-                <span className="mt-1 block text-sm font-medium text-white/90">
+                <span className="font-display block text-lg font-extrabold leading-snug sm:text-xl">{tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসনস')}</span>
+                <span className="mt-1 block text-[13px] font-medium leading-relaxed text-white/90 sm:text-sm">
                   {tr(language, 'Visual concept videos for every subject', 'সব বিষয়ের অ্যানিমেটেড ভিডিও')}
                 </span>
               </span>
@@ -943,7 +943,7 @@ export default function HomePage({
             <div className="home5-sheet-handle" />
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="font-display text-xl font-extrabold">
+                <h3 className="font-display text-lg font-extrabold leading-snug sm:text-xl">
                   {tr(language, 'Switch Course', 'কোর্স সুইচ করো')}
                 </h3>
                 <p className="muted mt-1 text-sm font-semibold">
@@ -981,14 +981,14 @@ export default function HomePage({
                 </button>
               </div>
             ) : (
-              <div className="mt-4 max-h-[60dvh] space-y-2 overflow-y-auto pr-1">
+              <div className="mt-4 max-h-[60dvh] space-y-2 overflow-y-auto overscroll-contain px-0.5 py-0.5 pr-1 [scrollbar-width:thin]">
                 {activePrograms.map((program) => {
                   const selected = program.id === selectedProgram?.id
                   const badge = programBadge(program, language)
                   return (
                     <button
                       aria-pressed={selected}
-                      className={`home5-sheet-row ${selected ? 'is-active' : ''}`}
+                      className={`home5-sheet-row transition duration-200 hover:-translate-y-px hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 active:translate-y-0 active:scale-[0.99] motion-reduce:transform-none ${selected ? 'is-active' : ''}`}
                       key={program.id}
                       onClick={() => {
                         // HomeViewModel.switchActiveCourse: save active
@@ -1012,10 +1012,10 @@ export default function HomePage({
                       </span>
                       <GraduationCap className="shrink-0" size={19} />
                       <span className="min-w-0 flex-1 text-left">
-                        <span className="block truncate font-bold">{programTitle(program)}</span>
+                        <span className="block truncate text-[15px] font-bold leading-snug">{programTitle(program)}</span>
                         {badge && (
                           <span
-                            className="mt-1 inline-block rounded-full px-2.5 py-0.5 text-[11px] font-extrabold"
+                            className="mt-1.5 inline-flex max-w-full items-center rounded-full px-2.5 py-1 text-center text-[11px] font-extrabold leading-tight ring-1 ring-inset ring-current/20"
                             style={{ background: `${badge.color}1F`, color: badge.color }}
                           >
                             {badge.label}
@@ -1047,12 +1047,12 @@ export default function HomePage({
             role="dialog"
           >
             <div className="home5-sheet-handle" />
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <span className={`home5-picker-icon ${featurePickerMode === 'practice_quiz' ? 'is-quiz' : ''}`}>
                 {featurePickerMode === 'practice_quiz' ? <CircleHelp size={24} /> : <PlayCircle size={24} />}
               </span>
               <div className="min-w-0">
-                <h3 className="font-display truncate text-xl font-extrabold">
+                <h3 className="font-display truncate text-lg font-extrabold leading-tight sm:text-xl">
                   {featurePickerMode === 'practice_quiz' ? tr(language, 'Practice Quiz', 'প্র্যাকটিস কুইজ') : tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসনস')}
                 </h3>
                 <p className="muted truncate text-sm font-semibold">
@@ -1060,7 +1060,7 @@ export default function HomePage({
                 </p>
               </div>
             </div>
-            <div className="mt-5 max-h-[55dvh] space-y-2 overflow-y-auto pr-1">
+            <div className="mt-5 max-h-[55dvh] space-y-2 overflow-y-auto overscroll-contain px-0.5 py-0.5 pr-1 [scrollbar-width:thin]">
               {(prioritySubjectsQuery.isLoading && courseSubjects.length === 0) ? (
                 <p className="muted py-8 text-center text-sm font-bold">{tr(language, 'Loading subjects...', 'বিষয়সমূহ লোড হচ্ছে...')}</p>
               ) : courseSubjects.length === 0 ? (
@@ -1081,7 +1081,7 @@ export default function HomePage({
                   const color = subject.color_code || '#4F46E5'
                   return (
                     <button
-                      className="home5-subject-row"
+                      className="home5-subject-row transition duration-200 hover:-translate-y-px hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/60 active:translate-y-0 active:scale-[0.99] motion-reduce:transform-none"
                       key={`${code}_${index}`}
                       onClick={() => {
                         setFeaturePickerMode(null)
@@ -1096,8 +1096,8 @@ export default function HomePage({
                         {subject.icon ? <img decoding="async" alt="" className="h-6 w-6 object-contain" src={subject.icon} /> : <BookOpen size={21} />}
                       </span>
                       <span className="min-w-0 flex-1 text-left">
-                        <span className="block truncate font-extrabold">{title}</span>
-                        <span className="muted block text-xs font-semibold">
+                        <span className="block truncate text-[15px] font-extrabold leading-snug">{title}</span>
+                        <span className="muted mt-0.5 block truncate text-xs font-semibold leading-snug">
                           {featurePickerMode === 'practice_quiz'
                             ? tr(language, 'Chapter quizzes & tests', 'অধ্যায়ভিত্তিক কুইজ')
                             : tr(language, 'Animated concept videos', 'অ্যানিমেটেড ভিডিও')}
