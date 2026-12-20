@@ -482,18 +482,75 @@ img,video,canvas,iframe{max-width:100%}
   .home5-greeting{font-size:17px}
 }
 
-/* Sleek Sapphire/Porcelain scrollbars & reduced-motion accessibility */
+/* === MaxBird Design System v2 — Whole-Site Polish === */
+
+/* Clean typography rhythm & crisp numeric alignment (timers, scores, ranks) */
+h1, h2, h3, .font-display {
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.tabular-nums, time, [data-numeric] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Elevated layered surfaces with subtle top-edge light catch */
+.surface {
+  box-shadow: 0 1px 2px rgb(15 23 42 / .04), 0 8px 24px rgb(15 23 42 / .04);
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1), border-color .18s ease, box-shadow .22s ease, background-color .18s ease;
+}
+.dark .surface {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .045), 0 10px 30px rgb(0 0 0 / .28);
+}
+
+/* Interactive card hover glow across Home, Courses, Library & Report */
+button.surface:hover:not(:disabled),
+a.surface:hover {
+  border-color: rgb(56 189 248 / .45);
+  box-shadow: 0 10px 28px rgb(2 132 199 / .12);
+}
+.dark button.surface:hover:not(:disabled),
+.dark a.surface:hover {
+  border-color: rgb(56 189 248 / .42);
+  box-shadow: inset 0 1px 0 rgb(56 189 248 / .18), 0 14px 36px rgb(2 132 199 / .2);
+}
+button.surface:active:not(:disabled),
+a.surface:active {
+  transform: scale(.992);
+}
+
+/* Refined frosted glass headers & sidebars */
+.glass {
+  box-shadow: 0 8px 28px rgb(15 23 42 / .06);
+}
+.dark .glass {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .05), 0 12px 34px rgb(0 0 0 / .3);
+}
+
+/* Refined primary button tactile sheen */
+.primary-btn {
+  position: relative;
+  overflow: hidden;
+}
+.primary-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 25%, rgb(255 255 255 / .22) 50%, transparent 75%);
+  transform: translateX(-120%);
+  transition: transform .6s ease;
+  pointer-events: none;
+}
+.primary-btn:hover:not(:disabled)::after {
+  transform: translateX(120%);
+}
+
+/* Sleek single scrollbar definition */
 * {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--muted) 38%, transparent) transparent;
 }
-*::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
+*::-webkit-scrollbar { width: 7px; height: 7px; }
+*::-webkit-scrollbar-track { background: transparent; }
 *::-webkit-scrollbar-thumb {
   background-color: color-mix(in srgb, var(--muted) 35%, transparent);
   border-radius: 999px;
@@ -504,34 +561,17 @@ img,video,canvas,iframe{max-width:100%}
   background-color: color-mix(in srgb, #38BDF8 65%, transparent);
 }
 
-.surface {
-  transition: border-color .2s ease, box-shadow .22s ease, background-color .2s ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
-/* Mobile + Desktop Responsive Polish */
+/* Mobile + Desktop layout & touch ergonomics */
 html, body {
   overflow-x: clip;
   overscroll-behavior-y: none;
 }
-
-/* Safe minimum touch target on touch devices */
 @media (pointer: coarse) {
   .ghost-btn,
   .primary-btn {
     min-height: 44px;
   }
 }
-
-/* Better mobile spacing and crisp dock readability on narrow phones (< 390px) */
 @media (max-width: 390px) {
   .nav-dock {
     padding: 4px;
@@ -543,13 +583,21 @@ html, body {
     padding-right: 2px;
   }
 }
-
-/* Desktop widescreen balance and subtle glass depth */
 @media (min-width: 1024px) {
   .glass {
     box-shadow: 0 10px 30px rgb(2 132 199 / .06);
   }
   .dark .glass {
-    box-shadow: 0 12px 36px rgb(0 0 0 / .28);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / .055), 0 14px 40px rgb(0 0 0 / .32);
+  }
+}
+
+/* Accessibility: respect reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
