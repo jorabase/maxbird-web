@@ -85,9 +85,10 @@ export default function HomeNoticeCarousel({
     const showImage = notice.imageUrl !== '' && !failedIds.has(notice.id)
     const content = showImage ? (
       <>
+        <img aria-hidden="true" alt="" className="absolute inset-0 h-full w-full scale-110 object-cover object-center opacity-60 blur-xl" draggable={false} src={notice.imageUrl} />
         <img
           alt={notice.title}
-          className="absolute inset-0 h-full w-full object-cover object-center transition duration-500 ease-out group-hover:scale-[1.015] motion-reduce:transform-none"
+          className="absolute inset-0 h-full w-full object-contain object-center transition duration-500 ease-out motion-reduce:transform-none"
           draggable={false}
           onError={() => setFailedIds((ids) => new Set(ids).add(notice.id))}
           onLoad={() => setLoadedIds((ids) => new Set(ids).add(notice.id))}
