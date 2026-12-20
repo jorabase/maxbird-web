@@ -1128,6 +1128,17 @@ export default function CoursesPage({
             <h2 className="font-display max-w-2xl text-[22px] font-extrabold leading-snug sm:text-[28px] lg:text-[32px]">
               {programTitle(selectedProgram)}
             </h2>
+            <div className="mt-3 flex flex-wrap gap-1.5 text-xs font-bold">
+              {(Array.isArray(selectedProgram.classes) ? selectedProgram.classes : selectedProgram.classes ? [selectedProgram.classes] : []).map((cls) => (
+                <span className="rounded-full bg-white/20 px-2.5 py-1 backdrop-blur" key={cls}>{cls}</span>
+              ))}
+              {selectedProgram.enrollment_details?.type && (
+                <span className="rounded-full bg-white/20 px-2.5 py-1 backdrop-blur">{selectedProgram.enrollment_details.type}</span>
+              )}
+              {(selectedProgram.subjects?.length ?? 0) > 0 && (
+                <span className="rounded-full bg-white/20 px-2.5 py-1 backdrop-blur">{tr(language, `${selectedProgram.subjects!.length} subjects`, `${toLocalizedDigits(selectedProgram.subjects!.length, language)}টি বিষয়`)}</span>
+              )}
+            </div>
             <div className="mt-5 flex flex-wrap gap-2">
               <button
                 className="inline-flex items-center gap-2 rounded-2xl bg-white/15 px-5 py-2.5 font-extrabold text-white backdrop-blur transition hover:bg-white/25"
