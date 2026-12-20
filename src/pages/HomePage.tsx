@@ -34,7 +34,7 @@ import {
   formatSyllabusBatchId,
   isCourseActivelyUnlocked,
   type EnrolledProgram,
-  resolveCurrentPhase,
+  resolveHomePhase,
 } from '../lib/courses'
 import { db } from '../lib/db'
 import {
@@ -322,8 +322,8 @@ export default function HomePage({
     if (selectedProgram) {
       // Android re-saves the resolved active program (phase cleared only
       // when the program actually changed).
-      if (getActiveProgramId() !== selectedProgram.id) {
-        saveActiveProgramFromHome(selectedProgram)
+      saveActiveProgramFromHome(selectedProgram)
+      if (savedProgramTitleBn !== (selectedProgram.title_bn ?? null)) {
         setSavedProgramTitleBn(selectedProgram.title_bn ?? null)
       }
     } else if (lockedCount > 0) {
@@ -339,12 +339,7 @@ export default function HomePage({
     queryFn: () => fetchProgramPhases(selectedProgram!.id),
   })
   const phasesSettled = phasesQuery.isSuccess || phasesQuery.isError
-  const effectivePhaseId = phasesQuery.data?.length
-    ? (resolveCurrentPhase(
-        phasesQuery.data,
-        selectedProgram ? getSavedPhaseIdForProgram(selectedProgram.id) : null,
-      )?.id ?? '')
-    : ''
+  const effectivePhaseId = resolveHomePhase(phasesQuery.data ?? [])?.id ?? ''
   // HomeViewModel.fetchWeeklyRoutine saves the resolved phase for the
   // active program once phases load.
   useEffect(() => {

@@ -133,6 +133,17 @@ export function resolveCurrentPhase(
   )
 }
 
+/** HomeViewModel.fetchWeeklyRoutine/fetchMonthlyRoutine exact tiers:
+ * is_current -> ACTIVE -> first. (CourseViewModel uses the wider
+ * resolveCurrentPhase tiers above; Home does not.) */
+export function resolveHomePhase(phases: PhaseItem[]): PhaseItem | undefined {
+  return (
+    phases.find((phase) => phase.is_current === true) ??
+    phases.find((phase) => phase.status?.toLowerCase() === 'active') ??
+    phases[0]
+  )
+}
+
 export interface AcademicSubject {
   code: string | null
   color_code?: string | null
