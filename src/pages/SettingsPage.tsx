@@ -859,7 +859,7 @@ export default function SettingsPage({
         {/* School search dialog */}
         {showSchoolDialog && (
           <div
-            className="fixed inset-0 z-40 grid place-items-center bg-black/50 p-4"
+            className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-4"
             onClick={() => setShowSchoolDialog(false)}
           >
             <div
@@ -932,7 +932,7 @@ export default function SettingsPage({
         {/* Avatar sheet */}
         {showAvatarSheet && (
           <div
-            className="fixed inset-0 z-40 grid place-items-end bg-black/50 sm:place-items-center sm:p-4"
+            className="fixed inset-0 z-[60] grid place-items-end bg-black/50 sm:place-items-center sm:p-4"
             onClick={() => setShowAvatarSheet(false)}
           >
             <div
@@ -1000,7 +1000,7 @@ export default function SettingsPage({
 
         {/* Discard changes dialog */}
         {showDiscardDialog && (
-          <div className="fixed inset-0 z-40 grid place-items-center bg-black/50 p-4">
+          <div className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-4">
             <div className="surface w-full max-w-sm rounded-[1.5rem] p-6 shadow-2xl">
               <AlertTriangle className="text-amber-600" size={28} />
               <h3 className="font-display mt-3 text-lg font-extrabold">

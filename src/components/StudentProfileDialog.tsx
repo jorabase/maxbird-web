@@ -172,7 +172,7 @@ export default function StudentProfileDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-3 sm:p-4"
+      className="fixed inset-0 z-[100] grid place-items-center overflow-y-auto bg-slate-950/60 p-3 sm:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -340,7 +340,7 @@ export default function StudentProfileDialog({
 
       {showImage && avatar && (
         <div
-          className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/90 p-4"
+          className="fixed inset-0 z-[110] grid place-items-center bg-slate-950/90 p-4"
           onClick={(event) => {
             event.stopPropagation()
             setShowImage(false)
