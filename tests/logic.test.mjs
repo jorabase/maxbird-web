@@ -108,3 +108,15 @@ test('Model Test back returns to same course subjects, not chapters', () => {
   assert.match(courses, /setSelectedPhaseId\(modelTestDashboard\.phaseId\)[\s\S]*?backToSubjects\(\)/)
   assert.match(courses, /setSubjectShortcut\(kind === 'smart-notes' \? 'notes' : kind\)/)
 })
+
+test('Chapter slides bulk panel is gated and uses exact lesson resolution', () => {
+  const panel = read('src/components/ChapterSlidesPanel.tsx')
+  assert.match(panel, /useCanViewProfiles\(\)/)
+  assert.match(panel, /if \(!canViewProfiles\) return null/)
+  assert.match(panel, /resolveLesson\(lesson, chapterId, language\)/)
+  assert.match(panel, /loadChapterSmartNotes/)
+  assert.match(panel, /<ModalPortal>/)
+  assert.match(panel, /downloadAllAsZip/)
+  const courses = read('src/pages/CoursesPage.tsx')
+  assert.match(courses, /<ChapterSlidesPanel/)
+})

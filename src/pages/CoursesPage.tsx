@@ -47,6 +47,7 @@ const CourseEnrollmentDetailsPanel = lazy(
   () => import('../components/CourseEnrollmentDetailsPanel'),
 )
 const SmartNotesPanel = lazy(() => import('../components/SmartNotesPanel'))
+const ChapterSlidesPanel = lazy(() => import('../components/ChapterSlidesPanel'))
 const ChapterExamPanel = lazy(() => import('../components/ChapterExamPanel'))
 const AnimatedLessonsPanel = lazy(() => import('../components/AnimatedLessonsPanel'))
 const LiveClassPanel = lazy(() => import('../components/LiveClassPanel'))
@@ -1890,6 +1891,21 @@ export default function CoursesPage({
                 selected={openShortcut}
                 withSubtitles
               />
+            )}
+
+            {showChapterTools && !selectedLesson && (
+              <Suspense fallback={null}>
+                <ChapterSlidesPanel
+                  altChapterId={academicChapterAltId(effectiveChapter!)}
+                  chapterId={academicChapterPrimaryId(effectiveChapter!)}
+                  chapterName={academicChapterEffectiveName(effectiveChapter!, language)}
+                  lessons={allLessons}
+                  phaseId={effectivePhaseId || null}
+                  programId={selectedProgram.id}
+                  subjectCode={selectedSubjectCode}
+                  subjectTitle={selectedSubject?.display_bn || selectedSubjectCode}
+                />
+              </Suspense>
             )}
 
             {showChapterTools && openShortcut === 'quiz' && (

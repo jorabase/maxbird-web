@@ -70,6 +70,7 @@ function crc32(data: Uint8Array): number {
 export async function downloadAllAsZip(
   files: Array<{ url: string; fileName: string }>,
   zipName: string,
+  onProgress?: (done: number, total: number) => void,
 ): Promise<{ included: number; failed: number }> {
   const encoder = new TextEncoder()
   const chunks: Uint8Array[] = []
@@ -116,6 +117,7 @@ export async function downloadAllAsZip(
     } catch {
       failed++
     }
+    onProgress?.(included + failed, files.length)
   }
   if (!included) return { included, failed }
   const centralSize = central.reduce((sum, part) => sum + part.length, 0)
