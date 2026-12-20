@@ -57,7 +57,7 @@ import {
   SAVED_OPEN_EVENT,
   type SavedOpenIntent,
 } from '../lib/savedItems'
-import SlideViewerDialog from '../components/SlideViewerDialog'
+import SlideViewerDialog, { InlinePdfViewer } from '../components/SlideViewerDialog'
 
 function isPdf(file: LibraryHtmlFile): boolean {
   return file.fileUrl.toLowerCase().split(/[?#]/)[0].endsWith('.pdf')
@@ -835,10 +835,10 @@ function Reader({
         }}
       >
         {pdf ? (
-          <iframe
-            className="h-[78vh] w-full bg-white"
-            src={libraryFileProxyUrl(file.fileUrl)}
+          <InlinePdfViewer
+            className="h-[78vh]"
             title={file.title}
+            url={libraryFileProxyUrl(file.fileUrl)}
           />
         ) : htmlQuery.isLoading ? (
           <div className="grid min-h-[50vh] place-items-center p-10">

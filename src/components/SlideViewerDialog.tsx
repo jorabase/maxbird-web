@@ -496,6 +496,69 @@ function PdfCanvasViewer({
   )
 }
 
+/** Inline pdf.js viewer for embedded PDFs (Library book, Model Test
+ * solution): same canvas renderer as the slide dialog, vertical scroll,
+ * fit-width. Replaces <iframe>, which Android Chrome cannot render. */
+export function InlinePdfViewer({
+  url,
+  title,
+  className = '',
+}: {
+  url: string
+  title?: string
+  className?: string
+}) {
+  const { language } = usePreferences()
+  const [page, setPage] = useState(1)
+  const [numPages, setNumPages] = useState(0)
+  const [loaded, setLoaded] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [retryNonce, setRetryNonce] = useState(0)
+  return (
+    <div className={`relative w-full overflow-hidden bg-slate-100 dark:bg-slate-900 ${className}`} role="document" aria-label={title}>
+      <PdfCanvasViewer
+        filter="none"
+        key={`${url}|${retryNonce}`}
+        onError={() => setFailed(true)}
+        onFirstRender={() => setLoaded(true)}
+        onNumPages={setNumPages}
+        onVisiblePage={setPage}
+        page={page}
+        url={url}
+        viewMode={0}
+        zoom={null}
+      />
+      {!loaded && !failed && (
+        <div className="absolute inset-0 grid place-items-center p-6 text-center text-sm font-bold text-slate-500">
+          {tr(language, 'Opening PDF...', 'পিডিএফ খোলা হচ্ছে...')}
+        </div>
+      )}
+      {failed && (
+        <div className="absolute inset-0 grid place-items-center p-6">
+          <div className="flex flex-col items-center gap-3 text-center">
+            <p className="text-sm font-bold text-slate-600 dark:text-slate-300">
+              {tr(language, 'Unable to open PDF', 'পিডিএফ ভিউ করতে সমস্যা হয়েছে')}
+            </p>
+            <div className="flex gap-2">
+              <button className="rounded-xl bg-emerald-500 px-5 py-2.5 font-extrabold text-white" onClick={() => { setFailed(false); setLoaded(false); setRetryNonce((n) => n + 1) }} type="button">
+                {tr(language, 'Try Again', 'আবার চেষ্টা করুন')}
+              </button>
+              <a className="ghost-btn px-4 py-2.5" href={url} rel="noreferrer" target="_blank">
+                {tr(language, 'Open in new tab', 'নতুন ট্যাবে খুলুন')}
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+      {loaded && numPages > 0 && (
+        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-slate-950/70 px-3 py-1 text-xs font-extrabold text-white">
+          {toLocalizedDigits(page, language)} / {toLocalizedDigits(numPages, language)}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function SlideViewerDialog({
   items,
   initialIndex = 0,

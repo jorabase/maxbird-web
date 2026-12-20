@@ -22,6 +22,7 @@ import {
   type ModelTestPreResult, type PracticeAttempt,
 } from '../lib/modelTest'
 import { tr, usePreferences } from '../lib/preferences'
+import { InlinePdfViewer } from './SlideViewerDialog'
 
 export interface ModelTestDashboardContext {
   programId: string
@@ -657,7 +658,7 @@ export default function ModelTestPanel({
             <button aria-label="Close" className="ghost-btn !rounded-full !p-2.5" onClick={() => setPdf(null)} type="button"><X size={18} /></button>
           </div>
         </div>
-        <iframe className="min-h-[70vh] w-full flex-1 rounded-2xl bg-white" src={pdf.url} title={pdf.title} />
+        <InlinePdfViewer className="min-h-[70vh] flex-1 rounded-2xl" title={pdf.title} url={pdf.url} />
       </div>
     </div>
   )
