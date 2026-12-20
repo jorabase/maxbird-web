@@ -1342,11 +1342,17 @@ export default function CoursesPage({
                 // grid, so back pops to that same course's subjects — it
                 // must not fall through to the subject chapters view
                 // (selectedSubjectCode still set) of another phase/context.
-                if (modelTestDashboard) backToSubjects()
+                if (modelTestDashboard) {
+                  // Restore the exact phase the subject was opened from,
+                  // so subjects/chapters never mix phases of the course.
+                  if (modelTestDashboard.phaseId) setSelectedPhaseId(modelTestDashboard.phaseId)
+                  backToSubjects()
+                }
                 else setModelTestDetail(null)
               }}
               onOpenClassLesson={(lesson) => { setSelectedLesson(null); setDashboardClassLesson(lesson) }}
               onShortcut={(kind) => {
+                if (modelTestDashboard?.phaseId) setSelectedPhaseId(modelTestDashboard.phaseId)
                 setModelTestDashboard(null)
                 setModelTestDetail(null)
                 setSubjectShortcut(kind === 'smart-notes' ? 'notes' : kind)
