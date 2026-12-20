@@ -637,7 +637,7 @@ export default function ModelTestPanel({
         {back && <button aria-label={tr(language, 'Back', 'পেছনে')} className="ghost-btn shrink-0 !rounded-full !p-2.5" onClick={back} type="button"><ArrowLeft size={19} /></button>}
         <h2 className="font-display min-w-0 truncate text-2xl font-extrabold sm:text-3xl" title={title}>{title}</h2>
       </div>
-      <button className="ghost-btn shrink-0" onClick={onClose} type="button">{tr(language, 'Back to Home', 'হোমে ফিরে যান')}</button>
+      <button className="ghost-btn shrink-0 px-3 sm:px-4" onClick={onClose} type="button">{tr(language, 'Back to Home', 'হোমে ফিরে যান')}</button>
     </div>
   )
   const notices = (
@@ -651,9 +651,9 @@ export default function ModelTestPanel({
     <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-3 backdrop-blur-sm">
       <div className="surface flex max-h-[94vh] w-full max-w-5xl flex-col rounded-[1.75rem] p-4 shadow-2xl">
         <div className="mb-3 flex items-center justify-between gap-3">
-          <h3 className="font-display truncate text-lg font-extrabold">{pdf.title}</h3>
-          <div className="flex gap-2">
-            <a className="ghost-btn" href={pdf.url} rel="noreferrer" target="_blank">{tr(language, 'Open in new tab', 'নতুন ট্যাবে খুলুন')}</a>
+          <h3 className="font-display min-w-0 flex-1 truncate text-lg font-extrabold">{pdf.title}</h3>
+          <div className="flex shrink-0 gap-2">
+            <a className="ghost-btn whitespace-nowrap px-3 sm:px-4" href={pdf.url} rel="noreferrer" target="_blank">{tr(language, 'Open in new tab', 'নতুন ট্যাবে খুলুন')}</a>
             <button aria-label="Close" className="ghost-btn !rounded-full !p-2.5" onClick={() => setPdf(null)} type="button"><X size={18} /></button>
           </div>
         </div>
@@ -677,13 +677,13 @@ export default function ModelTestPanel({
       <section>
         {header(dashboard.subjectTitle?.trim() ? dashboard.subjectTitle : tr(language, 'Model Tests', 'মডেল টেস্ট'), onClose)}
         {notices}
-        <div className="mb-5 grid grid-cols-3 gap-3">
+        <div className="mb-5 grid grid-cols-3 gap-2 sm:gap-3">
           {([
             ['animated', tr(language, 'Animated', 'অ্যানিমেটেড')],
             ['quiz', tr(language, 'Quiz', 'কুইজ')],
             ['smart-notes', tr(language, 'Smart Notes', 'ই-বুক')],
           ] as const).map(([kind, label]) => (
-            <button className="surface rounded-2xl p-4 font-extrabold shadow-sm transition hover:-translate-y-0.5" key={kind}
+            <button className="surface min-w-0 rounded-2xl p-3 text-sm font-extrabold shadow-sm transition hover:-translate-y-0.5 sm:p-4 sm:text-base" key={kind}
               onClick={() => onShortcut ? onShortcut(kind) : setMessage(tr(language, 'Open a chapter from Courses to use this.', 'এটি ব্যবহার করতে কোর্স থেকে একটি অধ্যায় খুলুন।'))} type="button">
               <Sparkles className="mx-auto mb-2" style={{ color: accent }} />{label}
             </button>
@@ -1331,8 +1331,13 @@ export default function ModelTestPanel({
   }
 
   if (stage === 'result' && context) {
-    // Pass/fail only from the server's stage result; no invented threshold.
-    const passed = preResult?.stages.find((item) => item.type?.toUpperCase() === 'MCQ')?.isPassed ?? null
+    // LiveExamResultScreen exact: isPassed = mcqCorrect >= mcqTotal * 0.33
+    // (locally computed, not the server stage flag).
+    const mcqStage = preResult?.stages.find((item) => item.type?.toUpperCase() === 'MCQ')
+    const mcqCorrect = score?.correct ?? mcqStage?.correct ?? preResult?.mcqScore ?? null
+    const mcqTotal = score?.total ?? mcqStage?.totalQuestion ?? preResult?.mcqTotal ?? null
+    const passed =
+      mcqCorrect != null && mcqTotal != null ? mcqCorrect >= mcqTotal * 0.33 : null
     return (
       <section>
         {header(tr(language, 'Overall Result', 'সার্বিক ফলাফল'), onClose)}

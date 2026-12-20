@@ -17,7 +17,7 @@ import {
   fetchStudentFullProfile,
   type LeaderboardUserItem,
 } from '../lib/report'
-import { formatSyllabusBatchId } from '../lib/courses'
+import { effectiveAcademicBatchId } from '../lib/syllabus'
 import { formatAvatarUrl } from '../lib/avatar'
 import { tr, usePreferences } from '../lib/preferences'
 
@@ -153,9 +153,9 @@ export default function StudentProfileDialog({
       <h5 className="font-display mb-2 font-extrabold">{title}</h5>
       <dl className="divide-y divide-slate-500/10">
         {rows.map(([label, value, href]) => (
-          <div className="flex items-center justify-between gap-4 py-2.5" key={label}>
+          <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4" key={label}>
             <dt className="muted shrink-0 text-sm font-bold">{label}</dt>
-            <dd className={`break-all text-right ${value ? 'font-extrabold' : 'muted font-semibold'}`}>
+            <dd className={`break-all sm:text-right ${value ? 'font-extrabold' : 'muted font-semibold'}`}>
               {value && href ? (
                 <a className="text-[#0284C7] hover:underline" href={href}>
                   {value}
@@ -256,7 +256,7 @@ export default function StudentProfileDialog({
             </p>
             <div className="grid grid-cols-3 gap-2">
               <a
-                className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-2 py-2.5 text-center font-extrabold text-emerald-600 transition hover:-translate-y-0.5"
+                className="truncate rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-1 py-2.5 text-center text-[13px] font-extrabold sm:px-2 sm:text-base text-emerald-600 transition hover:-translate-y-0.5"
                 href={`https://api.whatsapp.com/send?phone=${formattedPhone}`}
                 rel="noreferrer"
                 target="_blank"
@@ -313,7 +313,7 @@ export default function StudentProfileDialog({
               ? [
                   [
                     tr(language, 'Batch', 'শিক্ষাবর্ষ / ব্যাচ'),
-                    formatSyllabusBatchId(className, passingYear, null) ?? passingYear,
+                    effectiveAcademicBatchId(className, passingYear) ?? passingYear,
                   ] as [string, string],
                 ]
               : []),

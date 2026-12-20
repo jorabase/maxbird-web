@@ -77,7 +77,7 @@ export default function AppUpdateBanner() {
           <p className="font-display text-lg font-extrabold leading-snug">
             {info.title}
             {info.versionName && (
-              <span className="ml-2 inline-block whitespace-nowrap rounded-full bg-sky-500/12 px-2 py-1 align-middle text-xs font-extrabold text-[#0284C7]">
+              <span className="ml-2 inline-block max-w-full truncate whitespace-nowrap rounded-full bg-sky-500/12 px-2 py-1 align-middle text-xs font-extrabold text-[#0284C7]">
                 v{info.versionName.replace(/^v/i, '')}
                 {info.versionCode ? ` (${info.versionCode})` : ''}{info.fileSizeMb ? ` • ${Number(info.fileSizeMb.toFixed(1))} MB` : ''}
               </span>

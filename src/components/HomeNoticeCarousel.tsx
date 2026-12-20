@@ -50,11 +50,11 @@ export default function HomeNoticeCarousel({
 
   const pill = (notice: AppNotice, fallback: boolean) => (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded-md border border-white/35 px-1.5 py-[2.5px] text-[10px] font-medium text-white/90 sm:text-xs ${
+      className={`inline-flex max-w-[38%] shrink-0 items-center gap-1 rounded-md border border-white/35 px-1.5 py-[2.5px] text-[10px] font-medium text-white/90 sm:text-xs ${
         fallback ? 'bg-white/[0.18]' : 'bg-black/35'
       }`}
     >
-      {notice.actionButtonText || tr(language, 'View', 'দেখুন')}
+      <span className="truncate">{notice.actionButtonText || tr(language, 'View', 'দেখুন')}</span>
       <ArrowRight size={11} />
     </span>
   )

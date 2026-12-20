@@ -1913,7 +1913,7 @@ function PreviousPollsDialog({
               const voted = hasUserVoted(poll)
               return (
                 <button
-                  className="flex w-full items-center gap-4 rounded-3xl bg-white/[.06] p-5 text-left transition hover:bg-white/[.1]"
+                  className="flex w-full items-center gap-3 rounded-3xl bg-white/[.06] p-4 text-left sm:gap-4 sm:p-5 transition hover:bg-white/[.1]"
                   key={poll.pollId}
                   onClick={() => onSelect(poll.pollId)}
                   type="button"

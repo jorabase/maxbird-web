@@ -546,14 +546,14 @@ export default function DeviceAccessGate({
       />
       <div className="pointer-events-none absolute -bottom-40 -right-24 h-[28rem] w-[28rem] rounded-full bg-[#38BDF8]/20 blur-3xl" />
       <div className="relative mx-auto flex min-h-[calc(100vh-3rem)] max-w-6xl flex-col">
-        <header className="flex items-center justify-between gap-4">
+        <header className="flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-3">
             <div className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-[#0284C7] via-[#00B4D8] to-[#8B5CF6] text-white shadow-lg shadow-sky-500/25">
               <GraduationCap size={24} />
             </div>
             <div>
               <div className="font-display text-xl font-extrabold tracking-tight">MaxBird</div>
-              <div className="muted text-xs">Learn • Practice • Grow</div>
+              <div className="muted hidden text-xs sm:block">Learn • Practice • Grow</div>
             </div>
           </div>
           <div className="flex items-center gap-2">

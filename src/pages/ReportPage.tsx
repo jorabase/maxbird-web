@@ -1,4 +1,5 @@
 import { getActiveProgramId } from '../lib/activeProgram'
+import { effectiveAcademicBatchId, effectiveAcademicVendor } from '../lib/syllabus'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -22,7 +23,6 @@ import {
 import {
   fetchAcademicPrograms,
   fetchCourseCommerceStatus,
-  formatSyllabusBatchId,
   isCourseActivelyUnlocked,
   type EnrolledProgram,
 } from '../lib/courses'
@@ -93,7 +93,7 @@ export default function ReportPage({
   const [selectedStudent, setSelectedStudent] = useState<LeaderboardUserItem | null>(null)
   const [expandedSubjects, setExpandedSubjects] = useState<Set<string>>(new Set())
   const className = profile?.class?.code?.trim() ?? ''
-  const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
+  const batchId = effectiveAcademicBatchId(className, profile?.passing_year)
 
   // Android Number.toBn(): Bengali digits in Bengali UI.
   const num = (value: number | string): string =>
@@ -107,7 +107,7 @@ export default function ReportPage({
     queryKey: ['academic-programs', batchId, className, profile?.study_group],
     enabled: Boolean(className),
     queryFn: () =>
-      fetchAcademicPrograms({ batchId, className, group: profile?.study_group, vendor: 'BD' }),
+      fetchAcademicPrograms({ batchId, className, group: profile?.study_group, vendor: effectiveAcademicVendor() }),
   })
   const commerceQuery = useQuery({
     queryKey: ['course-commerce', profile?.user?.phone, userId],
@@ -462,9 +462,9 @@ export default function ReportPage({
       <>
         {winner && <Crown className="mx-auto mb-1 text-amber-500" size={26} />}
         {avatar ? (
-          <img alt="" className={`mx-auto rounded-full object-cover ${winner ? 'h-20 w-20 ring-4 ring-amber-400/50' : 'h-16 w-16'}`} loading="lazy" src={formatAvatarUrl(avatar, item.name)} />
+          <img alt="" className={`mx-auto rounded-full object-cover ${winner ? 'h-16 w-16 shrink-0 sm:h-20 sm:w-20 ring-4 ring-amber-400/50' : 'h-16 w-16'}`} loading="lazy" src={formatAvatarUrl(avatar, item.name)} />
         ) : (
-          <span className={`mx-auto grid place-items-center rounded-full bg-sky-500/12 text-[#0284C7] ${winner ? 'h-20 w-20' : 'h-16 w-16'}`}>
+          <span className={`mx-auto grid place-items-center rounded-full bg-sky-500/12 text-[#0284C7] ${winner ? 'h-16 w-16 shrink-0 sm:h-20 sm:w-20' : 'h-16 w-16'}`}>
             <UserRound size={winner ? 34 : 28} />
           </span>
         )}

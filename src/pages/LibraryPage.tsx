@@ -999,7 +999,7 @@ function Reader({
           />
         )}
         {watermark && (
-          <div className="pointer-events-none absolute right-4 top-4 z-10 rounded-full bg-black/35 px-3 py-1 text-xs font-bold text-white/80 backdrop-blur">
+          <div className="pointer-events-none absolute right-4 top-4 z-10 max-w-[45%] truncate rounded-full bg-black/35 px-3 py-1 text-xs font-bold text-white/80 backdrop-blur">
             {watermark}
           </div>
         )}

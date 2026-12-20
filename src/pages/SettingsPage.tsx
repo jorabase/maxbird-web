@@ -1596,11 +1596,11 @@ export default function SettingsPage({
             </button>
           </div>
           <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-black/25 px-3 py-2.5 text-sm font-bold">
-            <span className="flex min-w-0 items-center gap-2">
+            <span className="flex min-w-0 flex-1 items-center gap-2">
               <GraduationCap className="shrink-0 text-sky-400" size={17} />
               <span className="truncate">{tr(language, 'Academic Program', 'একাডেমিক প্রোগ্রাম')}</span>
             </span>
-            <span className="max-w-40 shrink-0 truncate text-sky-300">
+            <span className="max-w-[45%] shrink-0 truncate text-sky-300">
               {profile?.school?.name || tr(language, 'Active', 'সক্রিয়')}
             </span>
           </div>

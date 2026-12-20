@@ -31,7 +31,6 @@ import {
   fetchAcademicPrograms,
   fetchCourseCommerceStatus,
   fetchProgramPhases,
-  formatSyllabusBatchId,
   isCourseActivelyUnlocked,
   type EnrolledProgram,
   resolveHomePhase,
@@ -66,6 +65,7 @@ import {
   saveActiveProgramFromHome,
   saveActiveProgramPhaseId,
 } from '../lib/activeProgram'
+import { effectiveAcademicBatchId, effectiveAcademicVendor } from '../lib/syllabus'
 import type { LessonOpenContext } from '../lib/deepLinks'
 import { tr, usePreferences } from '../lib/preferences'
 import LiveHeaderBackground from '../components/LiveHeaderBackground'
@@ -220,7 +220,7 @@ export default function HomePage({
   })
   const noticePopupCheckedRef = useRef(false)
   const className = profile?.class?.code?.trim() ?? ''
-  const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
+  const batchId = effectiveAcademicBatchId(className, profile?.passing_year)
   // HomeScreen displayName: first name, else full name, else Student;
   // literal Student/শিক্ষার্থী values are treated as missing.
   const fullName = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim()
@@ -245,7 +245,7 @@ export default function HomePage({
         batchId,
         className,
         group: profile?.study_group,
-        vendor: 'BD',
+        vendor: effectiveAcademicVendor(),
       }),
   })
   const commerceQuery = useQuery({
@@ -532,7 +532,7 @@ export default function HomePage({
       {/* AccountCompletionBanner (exact Android condition + strings). */}
       {(displayName === 'শিক্ষার্থী' || displayName === 'Student' || !profile?.first_name?.trim()) && (
         <div className="home5-banner surface relative overflow-hidden rounded-[1.75rem] p-5">
-          <div className="relative flex flex-wrap items-center gap-4">
+          <div className="relative flex flex-col items-start gap-4 sm:flex-row sm:items-center">
             <span className="home5-banner-icon"><UserRound size={24} /></span>
             <div className="min-w-0 flex-1">
               <h3 className="font-display text-lg font-extrabold">{tr(language, 'Complete Profile', 'প্রোফাইল সম্পূর্ণ করুন')}</h3>
@@ -540,7 +540,7 @@ export default function HomePage({
                 {tr(language, 'Add your name and institution for personalized routine & alerts.', 'সঠিক সিলেবাস ও রুটিন পেতে নাম ও প্রতিষ্ঠানের তথ্য যোগ করুন।')}
               </p>
             </div>
-            <button className="primary-btn !w-auto inline-flex items-center gap-2 px-5" onClick={() => { window.location.hash = '#/settings' }} type="button">
+            <button className="primary-btn inline-flex w-full items-center justify-center gap-2 px-5 sm:!w-auto" onClick={() => { window.location.hash = '#/settings' }} type="button">
               {tr(language, 'Complete Now', 'এখনই করুন')} <ArrowRight size={16} />
             </button>
           </div>

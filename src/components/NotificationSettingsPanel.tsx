@@ -27,13 +27,13 @@ import {
   fetchAcademicPrograms,
   fetchCourseCommerceStatus,
   fetchProgramPhases,
-  formatSyllabusBatchId,
   isCourseActivelyUnlocked,
   type EnrolledProgram,
   resolveHomePhase,
 } from '../lib/courses'
 import { fetchWeeklyRoutine } from '../lib/routine'
 import { getActiveProgramId, getActiveProgramTitleBn } from '../lib/activeProgram'
+import { effectiveAcademicBatchId, effectiveAcademicVendor } from '../lib/syllabus'
 import {
   LEAD_TIME_OPTIONS,
   cleanupLegacyCustomAlarms,
@@ -121,11 +121,11 @@ export default function NotificationSettingsPanel({
 
   // Upcoming class reminders from the same routine data Home uses.
   const className = classCode?.trim() ?? ''
-  const batchId = formatSyllabusBatchId(className, passingYear, null)
+  const batchId = effectiveAcademicBatchId(className, passingYear)
   const programsQuery = useQuery({
     queryKey: ['academic-programs', batchId, className, studyGroup],
     enabled: Boolean(className),
-    queryFn: () => fetchAcademicPrograms({ batchId, className, group: studyGroup, vendor: 'BD' }),
+    queryFn: () => fetchAcademicPrograms({ batchId, className, group: studyGroup, vendor: effectiveAcademicVendor() }),
   })
   const commerceQuery = useQuery({
     queryKey: ['course-commerce', phone, userId],
@@ -486,7 +486,7 @@ export default function NotificationSettingsPanel({
             </p>
           </div>
         </div>
-        <div className="mt-4 grid grid-cols-4 gap-2">
+        <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4">
           {LEAD_TIME_OPTIONS.map((minutes) => {
             const label = LEAD_LABELS[minutes]
             const selected = leadTime === minutes

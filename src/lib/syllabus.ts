@@ -400,3 +400,21 @@ export function convertToBengaliDigits(input?: string | null): string {
   const digits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯']
   return input.replace(/[0-9]/g, (digit) => digits[Number(digit)])
 }
+
+/** Android Home/Course/Report batch resolution: profile passing year,
+ * else stored academic_passing_year, else stored academic_batch_id label.
+ * Vendor likewise from stored academic_vendor, default BD. */
+export function effectiveAcademicBatchId(
+  classCode?: string | null,
+  passingYear?: string | null,
+): string | null {
+  const stored = storedAcademicInfo()
+  return formatSyllabusBatchId(
+    classCode,
+    extractPassingYear(passingYear) ?? extractPassingYear(stored?.passingYear),
+    stored?.batchId,
+  )
+}
+export function effectiveAcademicVendor(): string {
+  return storedAcademicInfo()?.vendor?.trim() || 'BD'
+}

@@ -12,7 +12,6 @@ import {
   fetchPhaseWiseChapters,
   fetchProgramChapters,
   fetchProgramPhases,
-  formatSyllabusBatchId,
   formatTakaBn,
   isCourseActivelyUnlocked,
   remainingTrialTimeText,
@@ -23,6 +22,7 @@ import {
   type OtherProgram,
   resolveCurrentPhase,
 } from '../lib/courses'
+import { effectiveAcademicBatchId, effectiveAcademicVendor } from '../lib/syllabus'
 import {
   examSessionId,
   fetchChapterLessons,
@@ -392,7 +392,7 @@ export default function CoursesPage({
   }, [selectedChapter?.id])
 
   const className = profile?.class?.code?.trim() ?? ''
-  const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
+  const batchId = effectiveAcademicBatchId(className, profile?.passing_year)
 
   const programsQuery = useQuery({
     queryKey: ['academic-programs', batchId, className, profile?.study_group],
@@ -402,7 +402,7 @@ export default function CoursesPage({
         batchId,
         className,
         group: profile?.study_group,
-        vendor: 'BD',
+        vendor: effectiveAcademicVendor(),
       }),
   })
 
@@ -2208,8 +2208,8 @@ export default function CoursesPage({
                   </>
                 ) : detail.dueAmount > 0 ? (
                   <>
-                    <div className="flex items-center justify-between gap-2 text-sm font-extrabold">
-                      <span className="truncate text-emerald-600 dark:text-emerald-300">
+                    <div className="flex flex-col gap-1 text-sm font-extrabold sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                      <span className="min-w-0 break-words text-emerald-600 dark:text-emerald-300">
                         {tr(
                           language,
                           `Paid: ${formatTakaBn(detail.paidAmount, language)} / ${formatTakaBn(detail.totalPrice, language)}`,
@@ -2320,7 +2320,7 @@ export default function CoursesPage({
             batchId={batchId}
             className={className}
             group={profile?.study_group}
-            vendor="BD"
+            vendor={effectiveAcademicVendor()}
             onChanged={() => {
               void commerceQuery.refetch()
               void programsQuery.refetch()
