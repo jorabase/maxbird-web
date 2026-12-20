@@ -19,14 +19,18 @@ export function SplashOverlay({ onDone }: { onDone: () => void }) {
   }, [onDone])
 
   useEffect(() => {
+    let second: number | undefined
     const start = Date.now()
     const reachable = navigator.onLine
     const remaining = Math.max(0, 850 - (Date.now() - start))
     const first = window.setTimeout(() => {
       setStatus(reachable ? 1 : 2)
-      window.setTimeout(() => doneRef.current(), reachable ? 150 : 300)
+      second = window.setTimeout(() => doneRef.current(), reachable ? 150 : 300)
     }, remaining)
-    return () => window.clearTimeout(first)
+    return () => {
+      window.clearTimeout(first)
+      if (second !== undefined) window.clearTimeout(second)
+    }
   }, [])
 
   const statusText =
