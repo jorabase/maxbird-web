@@ -81,6 +81,7 @@ import {
   shouldShowNoticePopup,
   type AppNotice,
 } from '../lib/notices'
+import { PanelLoadingSkeleton } from '../components/ShellFoundation'
 import type { CourseProfile } from './CoursesPage'
 
 function programTitle(program?: EnrolledProgram | null): string {
@@ -751,9 +752,7 @@ export default function HomePage({
             </button>
           </div>
         ) : routineQuery.isLoading ? (
-          <div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">
-            {tr(language, 'Loading routine…', 'রুটিন লোড হচ্ছে…')}
-          </div>
+<PanelLoadingSkeleton />
         ) : routineLessons.length ? (
           <div className="grid gap-3.5 sm:gap-4 md:grid-cols-2 xl:grid-cols-3 xl:gap-5">
             {routineLessons.map((lesson) => {

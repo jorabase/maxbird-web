@@ -731,3 +731,5 @@ button.mb3-card:active:not(:disabled){transform:scale(.992)}
   .mb3-btn:hover,.mb3-card:hover,.mb3-option:hover,.mb3-chip-btn:hover,
   .mb3-icon-btn:hover,.mb3-player-btn:hover,.mb3-player-chip:hover{transform:none}
 }
+
+.skeleton-fade { animation: page-enter-forward .28s cubic-bezier(.2,.7,.2,1) backwards; }

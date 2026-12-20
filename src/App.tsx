@@ -45,7 +45,9 @@ import DeviceAccessGate from './components/DeviceAccessGate'
 import { AuthSuccessBadge, DigitBoxes, SessionExpiredDialog, toBengaliDigits } from './components/AuthFoundation'
 import AppUpdateBanner from './components/AppUpdateBanner'
 import {
-  GridLoadingSkeleton,
+  CoursesLoadingSkeleton,
+  HomeLoadingSkeleton,
+  LibraryLoadingSkeleton,
   ListLoadingSkeleton,
   NetworkStatusBanner,
   ProfileLoadingSkeleton,
@@ -1242,7 +1244,7 @@ function MainApp({
         <div className={tabDirection === 'forward' ? 'page-enter-forward' : 'page-enter-back'} key={tab}>
         {tab === 'home' && (
           <ErrorBoundary compact onGoHome={() => goTab('home')} scopeLabel={tr(language, 'Home', 'হোম')}>
-            <Suspense fallback={<ListLoadingSkeleton itemCount={4} showHeaderBanner />}>
+            <Suspense fallback={<HomeLoadingSkeleton />}>
               <HomePage
             canViewProfiles={canViewProfiles}
             onActiveProgramSwitch={() => setRouteContext(null)}
@@ -1263,7 +1265,7 @@ function MainApp({
 
         {tab === 'courses' && (
           <ErrorBoundary compact onGoHome={() => goTab('home')} scopeLabel={tr(language, 'Courses', 'পাঠক্রম')}>
-            <Suspense fallback={<GridLoadingSkeleton />}>
+            <Suspense fallback={<CoursesLoadingSkeleton />}>
               <CoursesPage
             canViewProfiles={canViewProfiles}
             onRouteChange={navigateHash}
@@ -1277,7 +1279,7 @@ function MainApp({
 
         {tab === 'library' && (
           <ErrorBoundary compact onGoHome={() => goTab('home')} scopeLabel={tr(language, 'Library', 'লাইব্রেরি')}>
-            <Suspense fallback={<GridLoadingSkeleton />}>
+            <Suspense fallback={<LibraryLoadingSkeleton />}>
               <LibraryPage />
             </Suspense>
           </ErrorBoundary>

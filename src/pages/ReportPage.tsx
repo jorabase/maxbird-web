@@ -43,6 +43,7 @@ import {
   type LeaderboardUserItem,
 } from '../lib/report'
 import StudentProfileDialog from '../components/StudentProfileDialog'
+import { ChartLoadingSkeleton, ReportLoadingSkeleton } from '../components/ShellFoundation'
 import { tr, usePreferences } from '../lib/preferences'
 import { formatAvatarUrl } from '../lib/avatar'
 import type { CourseProfile } from './CoursesPage'
@@ -500,11 +501,11 @@ export default function ReportPage({
             </h2>
             <p className="mt-1 line-clamp-2 break-words text-sm font-semibold leading-snug text-white/70 sm:text-[15px]">{programTitle(selectedProgram)}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
             {activePrograms.length > 1 && (
               <select
                 aria-label={tr(language, 'Course', 'কোর্স')}
-                className="input !w-auto max-w-[11rem] truncate !border-white/20 !bg-white/95 !px-3 !py-2.5 text-sm text-slate-900 sm:max-w-[14rem]"
+                className="input min-w-0 flex-1 truncate !border-white/20 !bg-white/95 !px-3 !py-2.5 !pr-9 text-sm text-slate-900 sm:w-[14rem] sm:flex-none"
                 onChange={(event) => {
                   setSelectedProgramId(event.target.value)
                   setSelectedPhaseId('')
@@ -607,9 +608,7 @@ export default function ReportPage({
       {tab === 'overview' ? (
         <>
           {reportQuery.isLoading ? (
-            <div className="surface rounded-[1.75rem] p-6 text-center font-bold shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-8">
-              {tr(language, 'Loading report…', 'রিপোর্ট লোড হচ্ছে…')}
-            </div>
+<ReportLoadingSkeleton />
           ) : (
             <>
               {!report && (
@@ -744,48 +743,37 @@ export default function ReportPage({
                   </div>
                 </div>
                 {trendQuery.isLoading ? (
-                  <p className="muted mt-8 text-center font-bold">
-                    {tr(language, 'Loading trend…', 'ধারা লোড হচ্ছে…')}
-                  </p>
+<ChartLoadingSkeleton />
                 ) : trendPoints.length ? (
-                  <>
-                    <svg className="mt-6 h-44 w-full" preserveAspectRatio="none" viewBox="0 0 600 180">
-                      {[0, 0.5, 1].map((ratio) => (
-                        <line key={ratio} stroke="currentColor" strokeDasharray="6 6" strokeOpacity="0.15" x1="0" x2="600" y1={170 - ratio * 160} y2={170 - ratio * 160} />
-                      ))}
-                      <polyline
-                        fill="none"
-                        points={trendPoints
-                          .map((point, index) => {
-                            const x = trendPoints.length === 1 ? 300 : (index / (trendPoints.length - 1)) * 580 + 10
-                            const y = 170 - (Math.min(100, Math.max(0, point)) / 100) * 160
-                            return `${x},${y}`
-                          })
-                          .join(' ')}
-                        stroke="#0284C7"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="3"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      {trendPoints.map((point, index) => {
-                        const x = trendPoints.length === 1 ? 300 : (index / (trendPoints.length - 1)) * 580 + 10
-                        const y = 170 - (Math.min(100, Math.max(0, point)) / 100) * 160
-                        return <circle cx={x} cy={y} fill="#2563EB" key={index} r="4" stroke="#fff" strokeWidth="2" />
-                      })}
-                    </svg>
-                    <div className="muted flex justify-between gap-1 text-[11px] font-bold sm:gap-2 sm:text-xs">
-                      {(trendLabels.length > 8
-                        ? trendLabels.filter((_, index) => index % 2 === 0 || index === trendLabels.length - 1)
-                        : trendLabels
-                      ).map((label, index) => (
-                        <span className="min-w-0 flex-1 truncate text-center" key={`${label}-${index}`}>{label}</span>
-                      ))}
-                    </div>
-                    <p className="muted mt-3 break-words text-sm font-semibold leading-relaxed">
-                      {trendPoints.map((point) => `${num(Math.round(point))}%`).join(' • ')}
-                    </p>
-                  </>
+                  (() => {
+                    // Android draws line+points+labels only (no % list). Downsample
+                    // long series so dots/labels stay readable on mobile.
+                    const maxPoints = 14
+                    const step = Math.max(1, Math.ceil(trendPoints.length / maxPoints))
+                    const shown = trendPoints.filter((_, i) => i % step === 0 || i === trendPoints.length - 1)
+                    const labelStep = Math.max(1, Math.ceil(trendLabels.length / 7))
+                    const shownLabels = trendLabels.filter((_, i) => i % labelStep === 0 || i === trendLabels.length - 1)
+                    const xy = (point: number, index: number) => ({
+                      x: shown.length === 1 ? 300 : (index / (shown.length - 1)) * 580 + 10,
+                      y: 170 - (Math.min(100, Math.max(0, point)) / 100) * 160,
+                    })
+                    return (
+                      <>
+                        <svg className="mt-6 h-44 w-full" preserveAspectRatio="none" viewBox="0 0 600 180">
+                          {[0, 0.5, 1].map((ratio) => (
+                            <line key={ratio} stroke="currentColor" strokeDasharray="6 6" strokeOpacity="0.15" x1="0" x2="600" y1={170 - ratio * 160} y2={170 - ratio * 160} />
+                          ))}
+                          <polyline fill="none" points={shown.map((point, i) => { const c = xy(point, i); return `${c.x},${c.y}` }).join(' ')} stroke="#0284C7" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+                          {shown.map((point, i) => { const c = xy(point, i); return <circle cx={c.x} cy={c.y} fill="#2563EB" key={i} r="4" stroke="#fff" strokeWidth="2" /> })}
+                        </svg>
+                        {shownLabels.length > 0 && (
+                          <div className="muted flex justify-between gap-2 text-[11px] font-bold sm:text-xs">
+                            {shownLabels.map((label, i) => <span className="min-w-0 flex-1 truncate text-center" key={`${label}-${i}`}>{label}</span>)}
+                          </div>
+                        )}
+                      </>
+                    )
+                  })()
                 ) : (
                   <p className="muted mt-8 text-center font-bold">
                     {tr(language, 'No trend data was returned for this metric.', 'এই মাপকাঠির জন্য কোনো ধারার তথ্য পাওয়া যায়নি।')}

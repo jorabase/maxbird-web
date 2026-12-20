@@ -78,6 +78,7 @@ import {
 } from '../lib/subjectChapter'
 import { isModelTestLesson, modelTestContextFromLesson, type ModelTestContext } from '../lib/modelTest'
 import { tr, usePreferences } from '../lib/preferences'
+import { PanelLoadingSkeleton } from '../components/ShellFoundation'
 import SubjectFilterDialog from '../components/SubjectFilterDialog'
 import {
   effectiveSelectedSubjectCodes,
@@ -1354,17 +1355,17 @@ export default function CoursesPage({
           </button>
         )}
         {dashboardClassLesson && dashboardRoute === 'model' && (
-          <Suspense fallback={<div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">{tr(language, 'Loading model test…', 'মডেল টেস্ট লোড হচ্ছে…')}</div>}>
+          <Suspense fallback={<PanelLoadingSkeleton />}>
             <ModelTestPanel detail={modelTestContextFromLesson(dashboardClassLesson, { programId: selectedProgram.id, phaseId: effectivePhaseId, subjectCode: selectedSubjectCode, subjectTitle: selectedSubjectTitle || selectedSubject?.display_bn || '', subjectColor: selectedSubject?.color_code ?? selectedSubjectColorCode ?? '#0072EC' })} onClose={() => setDashboardClassLesson(null)} />
           </Suspense>
         )}
         {dashboardClassLesson && dashboardRoute === 'exam' && (
-          <Suspense fallback={<div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">{tr(language, 'Loading chapter exam…', 'অধ্যায় পরীক্ষা লোড হচ্ছে…')}</div>}>
+          <Suspense fallback={<PanelLoadingSkeleton />}>
             <ChapterExamPanel context={{ sessionId: examSessionId(dashboardClassLesson), lessonId: dashboardClassLesson.id, chapterId: dashboardClassLesson.chapter_id || dashboardClassLesson.live_class?.chapter_id || '', altChapterId: dashboardClassLesson.live_class?.chapter_id || dashboardClassLesson.chapter_id || '', chapterName: dashboardClassLesson.chapter_name || dashboardClassLesson.live_class?.chapter_name || '', subjectCode: dashboardClassLesson.subject_id || dashboardClassLesson.live_class?.subject_id || selectedSubjectCode, subjectTitle: dashboardClassLesson.subject_name || dashboardClassLesson.live_class?.subject_name || selectedSubject?.display_bn || selectedSubjectCode, examTitle: formatLessonTitle(dashboardClassLesson.title ?? tr(language, 'Chapter Exam', 'অধ্যায় পরীক্ষা'), language), classCode: profile?.class?.code, group: profile?.study_group, lesson: dashboardClassLesson, siblingLessons: lessonsQuery.data ?? [] }} programId={selectedProgram.id} />
           </Suspense>
         )}
         {dashboardClassLesson && dashboardRoute === 'live' && (
-          <Suspense fallback={<div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">{tr(language, 'Loading live class...', 'লাইভ ক্লাসের তথ্য লোড হচ্ছে...')}</div>}>
+          <Suspense fallback={<PanelLoadingSkeleton />}>
             <LiveClassPanel
               canViewProfiles={canViewProfiles}
               lesson={dashboardClassLesson}
@@ -1383,7 +1384,7 @@ export default function CoursesPage({
           </div>
         )}
         {dashboardClassLesson && dashboardRoute === 'player' && dashboardClassQuery.data && (
-          <Suspense fallback={<div className="surface rounded-3xl p-6 text-center shadow-sm sm:p-8 font-bold">{tr(language, 'Loading player…', 'প্লেয়ার লোড হচ্ছে…')}</div>}>
+          <Suspense fallback={<PanelLoadingSkeleton />}>
             <LessonPlayer
               attachments={dashboardClassQuery.data.attachments}
               lesson={dashboardClassQuery.data.lesson}

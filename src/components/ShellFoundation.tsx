@@ -240,3 +240,50 @@ export function ProfileLoadingSkeleton() {
     </div>
   )
 }
+
+/** Page-matched skeletons: layout-shaped shimmer so tab switches never flash blank. */
+export function HomeLoadingSkeleton() {
+  return (
+    <div className="skeleton-fade space-y-4 px-1 py-3" role="status" aria-label="Loading">
+      <ShimmerBox className="h-[150px] rounded-[24px] sm:h-[170px]" />
+      <ShimmerBox className="h-[120px] rounded-[24px]" />
+      <div className="grid grid-cols-2 gap-3"><ShimmerBox className="h-[104px] rounded-[20px]" /><ShimmerBox className="h-[104px] rounded-[20px]" /></div>
+      <ShimmerBox className="h-[180px] rounded-[24px]" />
+    </div>
+  )
+}
+export function CoursesLoadingSkeleton() {
+  return (
+    <div className="skeleton-fade space-y-4 px-1 py-3" role="status" aria-label="Loading">
+      <ShimmerBox className="h-[140px] rounded-[24px]" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[0,1,2,3].map(i=><div className="surface space-y-2.5 rounded-[20px] p-4" key={i}><ShimmerBox className="h-12 w-12 rounded-2xl" /><ShimmerBox className="h-4 w-4/5 rounded-md" /><ShimmerBox className="h-3 w-1/2 rounded-md" /></div>)}</div>
+      <ShimmerBox className="h-[92px] rounded-[20px]" /><ShimmerBox className="h-[92px] rounded-[20px]" />
+    </div>
+  )
+}
+export function LibraryLoadingSkeleton() {
+  return (
+    <div className="skeleton-fade space-y-4 px-1 py-3" role="status" aria-label="Loading">
+      <ShimmerBox className="h-[110px] rounded-[24px]" />
+      <ShimmerBox className="h-12 rounded-2xl" />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{[0,1,2,3,4,5].map(i=><div className="surface space-y-2.5 rounded-[20px] p-3.5" key={i}><ShimmerBox className="h-[110px] rounded-2xl" /><ShimmerBox className="h-4 w-4/5 rounded-md" /><ShimmerBox className="h-3 w-1/2 rounded-md" /></div>)}</div>
+    </div>
+  )
+}
+export function PanelLoadingSkeleton({ label = 'Loading' }: { label?: string }) {
+  return (
+    <div className="skeleton-fade space-y-4 px-1 py-3" role="status" aria-label={label}>
+      <ShimmerBox className="h-[120px] rounded-[24px]" />
+      <ShimmerBox className="h-6 w-2/3 rounded-lg" />
+      {[0,1,2].map(i=><div className="surface flex items-center gap-3 rounded-[20px] p-4" key={i}><ShimmerBox className="h-12 w-12 shrink-0 rounded-2xl" /><div className="flex-1 space-y-2"><ShimmerBox className="h-4 w-[72%] rounded-md" /><ShimmerBox className="h-3 w-[46%] rounded-md" /></div></div>)}
+    </div>
+  )
+}
+export function ChartLoadingSkeleton() {
+  return (
+    <div className="skeleton-fade mt-6" role="status" aria-label="Loading">
+      <ShimmerBox className="h-44 w-full rounded-[20px]" />
+      <div className="mt-3 flex justify-between gap-3">{[0,1,2,3,4].map(i=><ShimmerBox className="h-3 flex-1 rounded-md" key={i} />)}</div>
+    </div>
+  )
+}

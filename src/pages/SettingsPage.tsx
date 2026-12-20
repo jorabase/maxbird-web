@@ -78,6 +78,7 @@ import {
 
 const SyllabusChangePanel = lazy(() => import('../components/SyllabusChangePanel'))
 import GamificationCard from '../components/GamificationCard'
+import { PanelLoadingSkeleton, ProfileLoadingSkeleton } from '../components/ShellFoundation'
 
 const SAVED_FILTERS = [
   { id: 'ALL', en: 'All', bn: 'সবগুলো' },
@@ -418,9 +419,7 @@ export default function SettingsPage({
         </div>
 
         {profileQuery.isLoading ? (
-          <p className="muted py-16 text-center font-bold">
-            {tr(language, 'Loading…', 'লোড হচ্ছে…')}
-          </p>
+<ProfileLoadingSkeleton />
         ) : profileQuery.isError ? (
           <p className="break-words rounded-2xl bg-rose-500/10 p-4 font-bold leading-relaxed text-rose-600 dark:text-rose-300">
             {profileQuery.error instanceof Error
@@ -1087,7 +1086,7 @@ export default function SettingsPage({
         })}
       </div>
       {savedQuery.isLoading ? (
-        <p className="muted mt-6 font-bold">{tr(language, 'Loading saved items\u2026', 'সংরক্ষিত আইটেম লোড হচ্ছে\u2026')}</p>
+<PanelLoadingSkeleton />
       ) : filteredSaved.length ? (
         <div className="mt-3 grid items-start gap-3.5 sm:mt-4 sm:gap-4 md:grid-cols-2">
           {filteredSaved.map((item) => {

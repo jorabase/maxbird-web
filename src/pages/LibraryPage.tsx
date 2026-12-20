@@ -59,6 +59,7 @@ import {
   type SavedOpenIntent,
 } from '../lib/savedItems'
 import SlideViewerDialog, { InlinePdfViewer } from '../components/SlideViewerDialog'
+import { LibraryLoadingSkeleton } from '../components/ShellFoundation'
 
 function isPdf(file: LibraryHtmlFile): boolean {
   return file.fileUrl.toLowerCase().split(/[?#]/)[0].endsWith('.pdf')
@@ -1616,12 +1617,7 @@ export default function LibraryPage() {
         )}
 
         {libraryQuery.isLoading && !libraryQuery.data ? (
-          <div className="surface rounded-[1.75rem] p-8 text-center shadow-[0_10px_30px_rgb(15_23_42/0.06)] sm:p-10">
-            <div className="mx-auto h-9 w-9 animate-spin rounded-full border-[3px] border-emerald-500/25 border-t-emerald-500" />
-            <p className="muted mt-4 text-sm font-semibold">
-              {tr(language, 'Loading library...', 'লাইব্রেরি লোড হচ্ছে...')}
-            </p>
-          </div>
+<LibraryLoadingSkeleton />
         ) : query ? (
           searchResults.length === 0 ? (
             <LibraryEmptyState
