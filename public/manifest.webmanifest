@@ -1,1 +1,25 @@
-{"background_color": "#FFFFFF", "categories": ["education"], "description": "Shikho Learning Platform with Core Courses, Recorded Lectures, and Practice Quizzes.", "dir": "ltr", "display": "standalone", "icons": [{"sizes": "any", "src": "/favicon.svg", "type": "image/svg+xml", "purpose": "any"}], "id": "/", "lang": "bn", "name": "MaxBird", "scope": "/", "short_name": "MaxBird", "start_url": "/", "theme_color": "#F6F9FC"}
+{
+  "id": "/",
+  "name": "MaxBird",
+  "short_name": "MaxBird",
+  "description": "MaxBird Smart Digital Classroom \u2014 Courses, Recorded Lectures, Live Classes, Model Tests, Smart Notes & Library.",
+  "lang": "bn",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#070D19",
+  "theme_color": "#070D19",
+  "categories": [
+    "education"
+  ],
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

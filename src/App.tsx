@@ -35,11 +35,12 @@ import { tr, usePreferences } from './lib/preferences'
 import { initOneSignal, logoutOneSignal } from './lib/onesignal'
 import { formatAvatarUrl } from './lib/avatar'
 import { clearAccountDatabase } from './lib/db'
-import CoursesPage from './pages/CoursesPage'
+const HomePage = lazy(() => import('./pages/HomePage'))
+const CoursesPage = lazy(() => import('./pages/CoursesPage'))
 const LibraryPage = lazy(() => import('./pages/LibraryPage'))
 const ReportPage = lazy(() => import('./pages/ReportPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
-import HomePage from './pages/HomePage'
+import ErrorBoundary from './components/ErrorBoundary'
 import DeviceAccessGate from './components/DeviceAccessGate'
 import { AuthSuccessBadge, DigitBoxes, SessionExpiredDialog, toBengaliDigits } from './components/AuthFoundation'
 import AppUpdateBanner from './components/AppUpdateBanner'
@@ -491,7 +492,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
           </button>
         </header>
 
-        <section className="grid flex-1 items-center gap-10 py-12 lg:grid-cols-[1.1fr_.9fr]">
+        <section className="grid flex-1 items-center gap-8 py-6 sm:py-10 lg:gap-12 lg:py-12 lg:grid-cols-[1.1fr_.9fr]">
           <div className="auth-enter-down">
             <div className="auth-logo-float mb-6 grid h-[82px] w-[82px] place-items-center rounded-3xl bg-gradient-to-br from-[#1E293B] to-[#0F172A] text-white shadow-2xl dark:from-[#1E293B] dark:to-[#0F172A]">
               <GraduationCap size={48} />
@@ -506,7 +507,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
             <p className="muted type-title-sm mt-2">
               {tr(language, 'Your Digital Learning Academy', 'সহজ ও আনন্দদায়ক ডিজিটাল একাডেমি')}
             </p>
-            <div className="mt-8 grid max-w-xl grid-cols-3 gap-3">
+            <div className="mt-6 grid max-w-xl grid-cols-3 gap-2.5 sm:mt-8 sm:gap-3">
               {[
                 [BookOpen, tr(language, 'Courses', 'কোর্স')],
                 [PlayCircle, tr(language, 'Lessons', 'লেসন')],
@@ -514,7 +515,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: () => void }) {
               ].map(([Icon, label]) => {
                 const ItemIcon = Icon as typeof BookOpen
                 return (
-                  <div className="surface rounded-3xl p-4 shadow-sm transition hover:-translate-y-1 hover:shadow-xl" key={label as string}>
+                  <div className="surface rounded-2xl p-3 text-center sm:rounded-3xl sm:p-4 sm:text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl" key={label as string}>
                     <ItemIcon className="text-[#0284C7] dark:text-[#38BDF8]" />
                     <div className="mt-3 font-bold">{label as string}</div>
                   </div>
@@ -1185,7 +1186,7 @@ function MainApp({
         <div className="mt-auto space-y-2">
           <button className="ghost-btn flex w-full items-center gap-3" onClick={toggleTheme} type="button">
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+            {theme === 'dark' ? tr(language, 'Light mode', 'লাইট মোড') : tr(language, 'Dark mode', 'ডার্ক মোড')}
           </button>
           <button className="ghost-btn flex w-full items-center gap-3" onClick={onLogout} type="button">
             <LogOut size={18} />
@@ -1195,7 +1196,7 @@ function MainApp({
       </aside>
 
       <main className="mx-auto w-full max-w-7xl px-4 pb-[calc(7.5rem+env(safe-area-inset-bottom))] pt-6 sm:px-8 lg:pb-10">
-        <header className="glass sticky top-3 z-10 mb-8 flex items-center justify-between gap-4 rounded-[1.75rem] px-4 py-3 shadow-sm sm:px-5">
+        <header className="glass sticky top-2 z-10 mb-5 flex items-center justify-between gap-3 rounded-[1.5rem] px-3.5 py-2.5 shadow-sm sm:top-3 sm:mb-8 sm:gap-4 sm:rounded-[1.75rem] sm:px-5 sm:py-3">
           <div className="lg:hidden">
             <BrandMark />
           </div>
@@ -1224,7 +1225,9 @@ function MainApp({
 
         <div className={tabDirection === 'forward' ? 'page-enter-forward' : 'page-enter-back'} key={tab}>
         {tab === 'home' && (
-          <HomePage
+          <ErrorBoundary compact onGoHome={() => goTab('home')} scopeLabel={tr(language, 'Home', 'হোম')}>
+            <Suspense fallback={<ListLoadingSkeleton itemCount={4} showHeaderBanner />}>
+              <HomePage
             canViewProfiles={canViewProfiles}
             onActiveProgramSwitch={() => setRouteContext(null)}
             onOpenCourses={() => goTab('courses')}
@@ -1235,37 +1238,49 @@ function MainApp({
               navigateHash(show ? routineHash() : tabHash('home'))
             }}
             profile={profile}
-            showRoutine={showRoutine}
-            userId={userId}
-          />
+                showRoutine={showRoutine}
+                userId={userId}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {tab === 'courses' && (
-          <CoursesPage
+          <ErrorBoundary compact onGoHome={() => goTab('home')} scopeLabel={tr(language, 'Courses', 'পাঠক্রম')}>
+            <Suspense fallback={<GridLoadingSkeleton />}>
+              <CoursesPage
             canViewProfiles={canViewProfiles}
             onRouteChange={navigateHash}
             profile={profile}
-            routeContext={routeContext}
-            userId={userId}
-          />
+                routeContext={routeContext}
+                userId={userId}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {tab === 'library' && (
-          <Suspense fallback={<GridLoadingSkeleton />}>
-            <LibraryPage />
-          </Suspense>
+          <ErrorBoundary compact onGoHome={() => goTab('home')} scopeLabel={tr(language, 'Library', 'লাইব্রেরি')}>
+            <Suspense fallback={<GridLoadingSkeleton />}>
+              <LibraryPage />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {tab === 'report' && (
-          <Suspense fallback={<ReportLoadingSkeleton />}>
-            <ReportPage canViewProfiles={canViewProfiles} profile={profile} userId={userId} />
-          </Suspense>
+          <ErrorBoundary compact onGoHome={() => goTab('home')} scopeLabel={tr(language, 'Report', 'রিপোর্ট')}>
+            <Suspense fallback={<ReportLoadingSkeleton />}>
+              <ReportPage canViewProfiles={canViewProfiles} profile={profile} userId={userId} />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {tab === 'settings' && (
-          <Suspense fallback={<ProfileLoadingSkeleton />}>
-            <SettingsPage canViewProfiles={canViewProfiles} onLogout={onLogout} userId={userId} />
-          </Suspense>
+          <ErrorBoundary compact onGoHome={() => goTab('home')} scopeLabel={tr(language, 'Settings', 'সেটিংস')}>
+            <Suspense fallback={<ProfileLoadingSkeleton />}>
+              <SettingsPage canViewProfiles={canViewProfiles} onLogout={onLogout} userId={userId} />
+            </Suspense>
+          </ErrorBoundary>
         )}
         </div>
       </main>
@@ -1422,9 +1437,11 @@ export default function App() {
       <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-8">
         <AppUpdateBanner />
       </div>
-      <DeviceAccessGate>
-        {(canViewProfiles) => <AuthenticatedApp canViewProfiles={canViewProfiles} />}
-      </DeviceAccessGate>
+      <ErrorBoundary scopeLabel="MaxBird">
+        <DeviceAccessGate>
+          {(canViewProfiles) => <AuthenticatedApp canViewProfiles={canViewProfiles} />}
+        </DeviceAccessGate>
+      </ErrorBoundary>
       {!splashDone && <SplashOverlay onDone={() => setSplashDone(true)} />}
     </>
   )

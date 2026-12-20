@@ -61,4 +61,6 @@ npm run build
 - Server variables: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `LIBRARY_R2_BASE_URL`
 - Real student login, course, video, quiz, exam, library, payment and report data
 - Device activation web compatibility; no live Supabase SQL has been changed
-- Live Class, Model Test, downloads/offline and OneSignal are deferred extras
+- Live Class (`LiveClassPanel.tsx`), Model Test (`ModelTestPanel.tsx`), and OneSignal (`src/lib/onesignal.ts`) are implemented and ready for live verification
+- Offline Downloads and QR session login are intentionally excluded
+- Recent upgrades: bilingual React `ErrorBoundary`, lazy-loaded `HomePage`/`CoursesPage`, vendor chunk splitting in `vite.config.ts`, HSTS + report-only CSP headers, custom scrollbars, reduced-motion support, and GitHub Actions CI (`.github/workflows/ci.yml`)

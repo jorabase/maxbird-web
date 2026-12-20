@@ -481,3 +481,75 @@ img,video,canvas,iframe{max-width:100%}
   .home5-switcher-chip{padding-inline:8px}
   .home5-greeting{font-size:17px}
 }
+
+/* Sleek Sapphire/Porcelain scrollbars & reduced-motion accessibility */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 38%, transparent) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--muted) 35%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, #38BDF8 65%, transparent);
+}
+
+.surface {
+  transition: border-color .2s ease, box-shadow .22s ease, background-color .2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Mobile + Desktop Responsive Polish */
+html, body {
+  overflow-x: clip;
+  overscroll-behavior-y: none;
+}
+
+/* Safe minimum touch target on touch devices */
+@media (pointer: coarse) {
+  .ghost-btn,
+  .primary-btn {
+    min-height: 44px;
+  }
+}
+
+/* Better mobile spacing and crisp dock readability on narrow phones (< 390px) */
+@media (max-width: 390px) {
+  .nav-dock {
+    padding: 4px;
+    border-radius: 26px;
+  }
+  .nav-pill {
+    font-size: 10px;
+    padding-left: 2px;
+    padding-right: 2px;
+  }
+}
+
+/* Desktop widescreen balance and subtle glass depth */
+@media (min-width: 1024px) {
+  .glass {
+    box-shadow: 0 10px 30px rgb(2 132 199 / .06);
+  }
+  .dark .glass {
+    box-shadow: 0 12px 36px rgb(0 0 0 / .28);
+  }
+}
