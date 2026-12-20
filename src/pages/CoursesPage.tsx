@@ -431,6 +431,9 @@ export default function CoursesPage({
 }) {
   const { language } = usePreferences()
   const [selectedProgram, setSelectedProgram] = useState<EnrolledProgram | null>(null)
+  // Fahim: course set in Home switch opens directly everywhere. Back to
+  // list sets this so auto-open does not immediately reopen it.
+  const [browsingCourseList, setBrowsingCourseList] = useState(false)
   const [selectedPhaseId, setSelectedPhaseId] = useState<string>('')
   const [selectedSubjectCode, setSelectedSubjectCode] = useState<string>('')
   // CourseViewModel.selectedSubjectTitle/Color: kept from the tap so a
@@ -854,6 +857,19 @@ export default function CoursesPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProgram, activePrograms, programsQuery.isSuccess, commerceQuery.isSuccess])
 
+  // Saved active program (Home course switch, SessionManager
+  // active_program_id) opens directly in Courses tab subjects view.
+  // Explicit route/deep-link and user browsing the list take precedence.
+  useEffect(() => {
+    if (selectedProgram || browsingCourseList) return
+    if (routeContext?.programId) return
+    if (!programsQuery.isSuccess || !commerceQuery.isSuccess) return
+    const savedId = getActiveProgramId()
+    if (!savedId) return
+    const saved = activePrograms.find((program) => program.id === savedId)
+    if (saved) setSelectedProgram(saved)
+  }, [selectedProgram, browsingCourseList, routeContext, programsQuery.isSuccess, commerceQuery.isSuccess, activePrograms])
+
   // CourseViewModel.fetchEnrolledPrograms: once programs + commerce are
   // loaded, admin-unlocked courses not yet joined on the Shikho server are
   // joined sequentially in the background (raw enrolled ids count as
@@ -1102,6 +1118,7 @@ export default function CoursesPage({
         <button
           className="ghost-btn inline-flex min-h-10 items-center gap-2 rounded-full px-3.5 text-sm font-bold leading-none transition duration-200 hover:-translate-y-px hover:shadow-sm active:translate-y-0 active:scale-[0.97] motion-reduce:transform-none"
           onClick={() => {
+            setBrowsingCourseList(true)
             setSelectedProgram(null)
             resetDownstream()
             onRouteChange?.('#/courses')
@@ -1222,6 +1239,7 @@ export default function CoursesPage({
           <button
             className="ghost-btn inline-flex min-h-9 shrink-0 items-center justify-center rounded-full px-3.5 text-xs font-bold leading-none transition active:scale-[0.97]"
             onClick={() => {
+              setBrowsingCourseList(true)
               setSelectedProgram(null)
               resetDownstream()
               onRouteChange?.('#/courses')
