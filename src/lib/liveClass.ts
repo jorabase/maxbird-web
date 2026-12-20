@@ -121,6 +121,14 @@ export function isPollLive(poll: LivePollItem): boolean {
   return poll.state.toLowerCase() === 'started'
 }
 
+export function isPollQuiz(poll: LivePollItem): boolean {
+  return poll.type.toLowerCase() === 'quiz'
+}
+
+export function isMultipleChoiceQuestion(question: LivePollQuestion): boolean {
+  return question.type.toLowerCase().includes('multiple')
+}
+
 export function hasUserVoted(poll: LivePollItem): boolean {
   return Boolean(
     poll.userResponse &&

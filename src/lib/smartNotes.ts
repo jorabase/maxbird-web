@@ -1,13 +1,17 @@
 // Ported from MaxBirdN SmartNotesRepository.kt and SmartNotesViewModel.kt.
 // GraphQL operations, variables, fallback order and PDF filtering match Android.
 import { shikhoApi } from './api'
+import type { AcademicChapter } from './courses'
 import {
   attachmentDisplayTitle,
   attachmentUrl,
   fetchAllLessonsForProgram,
+  fetchChaptersBySubjectCode,
   lessonAllAttachments,
   lessonResolvedSlideUrl,
 } from './lessons'
+
+export type SmartNoteChapter = AcademicChapter
 
 export type SmartNotesLanguage = 'bn' | 'en'
 const trText = (language: SmartNotesLanguage, en: string, bn: string) =>
@@ -217,7 +221,9 @@ export async function filterResourcesWithPdf(input: {
   // Android mapNotNull is sequential.
   const checked: TaggableResourceItem[] = []
   for (const resource of input.resources) {
-    if (!resource.id) continue
+    // Android: val tagId = res.id ?: return@mapNotNull null (null only;
+    // an empty-string id is still queried).
+    if (resource.id == null) continue
     try {
       const attachments = await getResourceAttachmentsOfChapter({
         subjectId: input.subjectCode,
@@ -293,6 +299,184 @@ async function getChapterLessonAttachments(input: {
   }
 }
 
+/**
+ * SmartNotesRepository.getSubjectChapters, exact fallback order:
+ * PhaseWiseChapters (phase + program) -> AcademicProgramChapters
+ * (program) -> GetChapters (subject code) -> subject hierarchy.
+ * Android wraps the whole chain in one try/catch: a transport failure
+ * aborts the remaining fallbacks and yields an empty list, while a
+ * GraphQL errors payload (data == null) just yields empty and the next
+ * fallback runs. That is why these two queries are issued raw here
+ * instead of via courses.ts helpers, which throw on GraphQL errors.
+ */
+export async function getSmartNoteSubjectChapters(input: {
+  programId: string
+  phaseId?: string | null
+  subjectCode: string
+  subjectTitle?: string
+}): Promise<SmartNoteChapter[]> {
+  try {
+    if (input.phaseId?.trim() && input.programId.trim()) {
+      const response = await shikhoApi.graphql<{
+        listAcademicProgramChapters?: { data?: SmartNoteChapter[] }
+      }>(
+        'PhaseWiseChapters',
+        `query PhaseWiseChapters($program_id: String!, $phase_id: String!, $subject_id: String!) {
+          listAcademicProgramChapters(program_id: $program_id, phase_id: $phase_id, subject_id: $subject_id, show_chapter_progress_bar: true) {
+            data {
+              id
+              batch_id
+              chapter_id
+              chapter_name
+              chapter_no
+              program_id
+              status
+              subject_icon
+              class_counter
+              exam_counter
+              chapters_progress_percentage
+            }
+          }
+        }`,
+        {
+          program_id: input.programId,
+          phase_id: input.phaseId,
+          subject_id: input.subjectCode,
+        },
+      )
+      const list = response.data?.listAcademicProgramChapters?.data ?? []
+      if (list.length) return list
+    }
+    if (input.programId.trim()) {
+      const response = await shikhoApi.graphql<{
+        listAcademicProgramChapters?: { data?: SmartNoteChapter[] }
+      }>(
+        'AcademicProgramChapters',
+        `query AcademicProgramChapters($program_id: String!, $subject_id: String!) {
+          listAcademicProgramChapters(program_id: $program_id, subject_id: $subject_id, show_chapter_progress_bar: true) {
+            data {
+              id
+              chapter_id
+              chapter_name
+              chapter_no
+              status
+              class_counter
+              exam_counter
+              chapters_progress_percentage
+            }
+          }
+        }`,
+        { program_id: input.programId, subject_id: input.subjectCode },
+      )
+      const list = response.data?.listAcademicProgramChapters?.data ?? []
+      if (list.length) return list
+    }
+    const byCode = await fetchChaptersBySubjectCode(input.subjectCode)
+    if (byCode.length) return byCode
+    return fetchFallbackHierarchyChapters(input.subjectCode, input.subjectTitle ?? '')
+  } catch {
+    return []
+  }
+}
+
+interface HierarchySubject {
+  chapters?: Array<{
+    id: string
+    name?: string | null
+    no?: string | number | null
+    should_render?: boolean | null
+    total_active_questions?: number | null
+  }> | null
+  should_render?: boolean | null
+  display_bn?: string | null
+  display?: string | null
+  code?: string | null
+  icon?: string | null
+  color_code?: string | null
+  total_active_questions?: number | null
+}
+
+/**
+ * CourseRepository.fetchFallbackHierarchyChapters as SmartNotes calls it:
+ * no user class/group is passed, so class defaults to HSC and group to
+ * None; attempts are (HSC, None), Science, Humanities, BusinessStudies,
+ * then (HSC, None) again, de-duplicated. Subject match: code
+ * (ignore-case), then display_bn equals the subject title, then
+ * display_bn contains / is contained by the title (ignore-case).
+ */
+async function fetchFallbackHierarchyChapters(
+  subjectCode: string,
+  subjectTitle: string,
+): Promise<SmartNoteChapter[]> {
+  const attempts = [
+    { class: 'HSC', group: 'None' },
+    { class: 'HSC', group: 'Science' },
+    { class: 'HSC', group: 'Humanities' },
+    { class: 'HSC', group: 'BusinessStudies' },
+  ]
+  const query = `query GetSubjectHierarchyWithQuestionCounts($class: ClassEnum, $group: StudyGroupTypeEnum) {
+    subjectHierarchyWithQuestionCounts(class: $class, group: $group) {
+      data {
+        chapters {
+          id
+          name
+          no
+          should_render
+          total_active_questions
+        }
+        should_render
+        display_bn
+        display
+        code
+        icon
+        color_code
+        total_active_questions
+      }
+    }
+  }`
+  for (const variables of attempts) {
+    try {
+      const response = await shikhoApi.graphql<{
+        subjectHierarchyWithQuestionCounts?: { data?: HierarchySubject[] }
+      }>('GetSubjectHierarchyWithQuestionCounts', query, variables)
+      const subjects = response.data?.subjectHierarchyWithQuestionCounts?.data ?? []
+      const title = subjectTitle.trim()
+      const matched =
+        subjects.find(
+          (subject) => subject.code?.toLowerCase() === subjectCode.toLowerCase(),
+        ) ??
+        subjects.find(
+          (subject) =>
+            Boolean(title) &&
+            subject.display_bn?.trim().toLowerCase() === title.toLowerCase(),
+        ) ??
+        subjects.find(
+          (subject) =>
+            Boolean(title) &&
+            (subject.display_bn?.toLowerCase().includes(title.toLowerCase()) === true ||
+              title
+                .toLowerCase()
+                .includes(subject.display_bn?.trim().toLowerCase() || '___')),
+        )
+      const chapters = (matched?.chapters ?? [])
+        .filter((chapter) => chapter.should_render !== false && chapter.id.trim())
+        .map((chapter) => ({
+          id: chapter.id,
+          chapter_id: chapter.id,
+          name: chapter.name,
+          no: chapter.no,
+          chapter_name: chapter.name,
+          chapter_no: chapter.no,
+          status: 'IN_PROGRESS',
+        }))
+      if (chapters.length) return chapters
+    } catch {
+      // Android tries the next class/group attempt.
+    }
+  }
+  return []
+}
+
 export async function loadSubjectSmartNotes(input: {
   subjectCode: string
   phaseId?: string | null
@@ -312,20 +496,55 @@ export async function loadSubjectSmartNotes(input: {
 export async function loadChapterSmartNotes(input: {
   chapterId: string
   altChapterId?: string | null
+  chapterName?: string | null
+  subjectTitle?: string
   phaseId?: string | null
   subjectCode: string
   programId: string
   language?: SmartNotesLanguage
 }): Promise<SmartNoteResource[]> {
   const language = input.language ?? 'bn'
-  const candidateIds = [input.chapterId, input.altChapterId].filter(
+  // SmartNotesViewModel.loadChapterResources: when no alt id is supplied,
+  // discover it from the subject chapter list, matching by id, chapter_id
+  // or chapter name (ignore-case); the alt is whichever of id/chapter_id
+  // was not the requested chapterId.
+  let altChapterId = input.altChapterId?.trim() ? input.altChapterId : null
+  if (!altChapterId && input.chapterId.trim() && input.subjectCode.trim()) {
+    const chapters = await getSmartNoteSubjectChapters({
+      programId: input.programId,
+      phaseId: input.phaseId,
+      subjectCode: input.subjectCode,
+      subjectTitle: input.subjectTitle ?? '',
+    })
+    const matched = chapters.find(
+      (chapter) =>
+        chapter.id === input.chapterId ||
+        chapter.chapter_id === input.chapterId ||
+        (Boolean(input.chapterName?.trim()) &&
+          ((chapter.chapter_name ??
+            chapter.name ??
+            trText(language, 'Chapter', 'অধ্যায়')).toLowerCase() ===
+            input.chapterName?.trim().toLowerCase() ||
+            chapter.chapter_name?.toLowerCase() ===
+              input.chapterName?.trim().toLowerCase() ||
+            chapter.name?.toLowerCase() ===
+              input.chapterName?.trim().toLowerCase())),
+    )
+    altChapterId = matched
+      ? matched.id === input.chapterId
+        ? (matched.chapter_id ?? null)
+        : matched.id
+      : null
+  }
+  // Android candidateIds keeps the alt even when it equals chapterId.
+  const candidateIds = [input.chapterId, altChapterId].filter(
     (id): id is string => Boolean(id?.trim()),
   )
   const rawResources = await listChapterTaggableResources({
     chapterId: input.chapterId,
     phaseId: input.phaseId,
     subjectId: input.subjectCode,
-    altChapterId: input.altChapterId,
+    altChapterId,
   })
   const validTagResources = rawResources.length
     ? await filterResourcesWithPdf({
@@ -351,7 +570,7 @@ export async function loadChapterSmartNotes(input: {
   ).filter((attachment) => attachment.url?.trim())
   if (directAttachments.length) {
     return directAttachments.map((attachment) => {
-      const id = attachment.id || crypto.randomUUID()
+      const id = attachment.id ?? crypto.randomUUID()
       return {
         id,
         title: attachment.title ?? trText(language, 'Chapter e-Book / Notes', 'অধ্যায় ই-বুক / নোট'),
@@ -369,12 +588,12 @@ export async function loadChapterSmartNotes(input: {
       programId: input.programId,
       phaseId: input.phaseId,
       chapterId: input.chapterId,
-      altChapterId: input.altChapterId,
+      altChapterId,
       language,
     })
   ).filter((attachment) => attachment.url?.trim())
   return lessonAttachments.map((attachment) => {
-    const id = attachment.id || crypto.randomUUID()
+    const id = attachment.id ?? crypto.randomUUID()
     return {
       id,
       title: attachment.title ?? trText(language, 'Lecture Sheet & Slides', 'লেকচার শিট ও স্লাইড'),
@@ -396,13 +615,16 @@ export async function openSmartNoteAttachments(input: {
   isSubjectSpecific: boolean
 }): Promise<SmartNoteAttachment[]> {
   if (input.resource.directAttachment?.url != null) return [input.resource.directAttachment]
-  if (!input.resource.id) return []
+  if (input.resource.id == null) return []
   const chapterIds =
     input.isSubjectSpecific || !input.chapterId?.trim()
       ? []
-      : [input.chapterId, input.altChapterId].filter(
-          (id): id is string => Boolean(id?.trim()),
-        )
+      : [
+          input.chapterId,
+          input.altChapterId?.trim() && input.altChapterId !== input.chapterId
+            ? input.altChapterId
+            : null,
+        ].filter((id): id is string => Boolean(id?.trim()))
   return (
     await getResourceAttachmentsOfChapter({
       subjectId: input.subjectCode,

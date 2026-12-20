@@ -74,10 +74,47 @@ export function classDisplayName(item: ClassItem, language: 'bn' | 'en'): string
     case 'C12':
       return language === 'bn' ? 'দ্বাদশ শ্রেণি' : 'Class 12'
     default:
-      // SyllabusUtils.bengaliClassName fallback order (no title_en).
-      return language === 'bn'
-        ? item.name_bn || item.title_bn || item.name_en || item.code || ''
-        : item.name_en || item.name_bn || item.title_bn || item.code || ''
+      // SyllabusUtils.bengaliClassName fallback order exactly (no title_en):
+      // bn skips blank name_bn/title_bn but then takes name_en as-is;
+      // en skips blank name_en/name_bn/title_bn.
+      if (language === 'bn') {
+        if (item.name_bn?.trim()) return item.name_bn
+        if (item.title_bn?.trim()) return item.title_bn
+        return item.name_en ?? item.code ?? ''
+      }
+      if (item.name_en?.trim()) return item.name_en
+      if (item.name_bn?.trim()) return item.name_bn
+      if (item.title_bn?.trim()) return item.title_bn
+      return item.code ?? ''
+  }
+}
+
+// ApiModels.ClassItem.displaySubtitle (no trim on code, as in Android).
+export function classDisplaySubtitle(item: ClassItem): string {
+  switch ((item.code ?? '').toUpperCase()) {
+    case 'C5':
+    case 'C05':
+      return 'Class 5'
+    case 'C6':
+    case 'C06':
+      return 'Class 6'
+    case 'C7':
+    case 'C07':
+      return 'Class 7'
+    case 'C8':
+    case 'C08':
+      return 'Class 8'
+    case 'C9':
+    case 'C09':
+      return 'Class 9'
+    case 'C10':
+      return 'Class 10'
+    case 'C11':
+      return 'HSC'
+    case 'C12':
+      return 'Admission'
+    default:
+      return item.name_en ?? item.title_en ?? ''
   }
 }
 
@@ -92,12 +129,15 @@ export function groupDisplayName(group: StudyGroupItem, language: 'bn' | 'en'): 
     case 'business':
     case 'business studies':
     case 'commerce':
-    case 'businessstudies':
       return language === 'bn' ? 'ব্যবসায় শিক্ষা' : 'Business Studies'
     default:
+      // ApiModels.StudyGroupItem.displayNameBn: "businessstudies" is NOT in
+      // Android's map, so it falls through to the API names (the standard
+      // group's name_bn/name_en give the same visible text). Null-coalesce
+      // only, as in Kotlin `?:` — a blank name stays blank.
       return language === 'bn'
-        ? group.name_bn || group.title_bn || group.name_en || group.title_en || group.code || ''
-        : group.name_en || group.title_en || group.name_bn || group.title_bn || group.code || ''
+        ? group.name_bn ?? group.title_bn ?? group.name_en ?? group.title_en ?? group.code ?? ''
+        : group.name_en ?? group.title_en ?? group.name_bn ?? group.title_bn ?? group.code ?? ''
   }
 }
 
@@ -140,8 +180,9 @@ export function pickDefaultBatch(
     if (byYear) return byYear
   }
   if (storedBatchLabel?.trim()) {
+    // Android compares the option label untrimmed against the trimmed stored label.
     const byLabel = options.find(
-      (option) => option.label?.trim().toLowerCase() === storedBatchLabel.trim().toLowerCase(),
+      (option) => option.label?.toLowerCase() === storedBatchLabel.trim().toLowerCase(),
     )
     if (byLabel) return byLabel
   }
@@ -244,13 +285,16 @@ async function changeSyllabusOnce(
   studyGroup?: string | null,
 ): Promise<void> {
   const variables: Record<string, unknown> = { userclass: classCode }
-  if (studyGroup) variables.study_group = studyGroup
-  const response = await shikhoApi.graphql<{
+  // Android adds study_group whenever the candidate is non-null (even "").
+  if (studyGroup !== null && studyGroup !== undefined) variables.study_group = studyGroup
+  // Android parity: Retrofit only throws on HTTP errors. A 200 body carrying
+  // GraphQL errors / a null changeSyllabus payload does not throw in
+  // ChangeSyllabusViewModel — it proceeds (token update is skipped when no
+  // access_token came back; the proxy likewise stores fresh tokens in
+  // HttpOnly cookies only when the upstream response actually carries them).
+  await shikhoApi.graphql<{
     changeSyllabus?: { authenticated?: boolean } | null
   }>('ChangeSyllabus', CHANGE_SYLLABUS_MUTATION, variables)
-  if (response.errors?.length) {
-    throw new Error(response.errors[0]?.message || 'Change syllabus failed')
-  }
 }
 
 export interface SyllabusChangeResult {
@@ -266,9 +310,17 @@ export async function applySyllabusChange(input: {
   selectedGroup?: StudyGroupItem | null
   selectedBatch?: BatchOptionItem | null
 }): Promise<SyllabusChangeResult> {
-  const candidates =
+  // Android: listOfNotNull(normalized, selectedGroup.code).distinct() —
+  // only null is dropped, an empty-string code stays a candidate.
+  const candidates: Array<string | null> =
     isGroupRequired(input.selectedClass) && input.selectedGroup
-      ? [...new Set([normalizeStudyGroup(input.selectedGroup.code), input.selectedGroup.code ?? ''].filter((value): value is string => Boolean(value)))]
+      ? [
+          ...new Set(
+            [normalizeStudyGroup(input.selectedGroup.code), input.selectedGroup.code ?? ''].filter(
+              (value): value is string => value !== null,
+            ),
+          ),
+        ]
       : [null]
 
   let successfulEnum: string | null = null
@@ -282,11 +334,11 @@ export async function applySyllabusChange(input: {
       break
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
-      // Android retries the next enum candidate only for HTTP 400. The web
-      // proxy does not expose upstream status separately, so a GraphQL enum
-      // validation message is the only safe retry signal here.
-      const isHttp400 = error instanceof ApiError && error.status === 400
-      if (!isHttp400 && !/400|enum|study_group|invalid/i.test(lastError.message)) throw lastError
+      // Android retries the next enum candidate only for HTTP 400 (bad enum);
+      // every other HTTP/network error fails immediately. The proxy forwards
+      // the upstream status, so ApiError.status is that signal — no message
+      // heuristics, which could re-run the mutation on a non-400 failure.
+      if (!(error instanceof ApiError && error.status === 400)) throw lastError
     }
   }
   if (!succeeded && lastError) throw lastError
@@ -323,9 +375,9 @@ export async function applySyllabusChange(input: {
     ),
     classCode: input.selectedClass.code ?? '',
     group: isGroupRequired(input.selectedClass)
-      ? successfulEnum || input.selectedGroup?.code || null
+      ? successfulEnum ?? input.selectedGroup?.code ?? null
       : null,
-    vendor: input.selectedClass.vendor || 'BD',
+    vendor: input.selectedClass.vendor ?? 'BD',
     passingYear: passingYear || null,
   }
   localStorage.setItem('maxbird_academic_info', JSON.stringify(result))

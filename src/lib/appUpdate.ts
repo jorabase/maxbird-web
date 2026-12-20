@@ -28,8 +28,8 @@ interface AppUpdateRow {
   changelog?: string | null
   download_url?: string | null
   button_text?: string | null
-  is_kill_switch?: boolean | null
-  is_maintenance?: boolean | null
+  is_kill_switch?: boolean | string | null
+  is_maintenance?: boolean | string | null
   kill_switch_title?: string | null
   kill_switch_message?: string | null
   estimated_back_time?: string | null
@@ -72,8 +72,22 @@ export async function fetchLatestAppUpdate(
       'app_updates',
       '?select=*&is_active=eq.true&order=updated_at.desc,created_at.desc&limit=1',
     )
-  } catch {
-    return null
+  } catch (error) {
+    // Android keeps cached state on error; still honour the kill-switch RPC,
+    // otherwise throw so React Query retains the previous banner data.
+    try {
+      const active = await shikhoApi.supabaseRpc<unknown>('is_global_kill_switch_active', {})
+      if (active === true || String(active).trim().toLowerCase() === 'true') {
+        return {
+          versionCode: 0, versionName: '', minSupportedVersionCode: 0,
+          title: defaults.title, changelog: '', downloadUrl: '',
+          buttonText: language === 'bn' ? 'এখনই ডাউনলোড ও আপডেট করুন' : 'Download & Update Now',
+          isKillSwitchActive: true, killSwitchTitle: defaults.title,
+          killSwitchMessage: defaults.message, estimatedBackTime: null, fileSizeMb: null,
+        }
+      }
+    } catch { /* fall through to rethrow */ }
+    throw error
   }
   const row = Array.isArray(rows) ? rows[0] : undefined
   if (!row) {
@@ -100,11 +114,11 @@ export async function fetchLatestAppUpdate(
     }
     return null
   }
-  const versionCode = toNumber(row.latest_version_code) ?? 0
+  const versionCode = Math.trunc(toNumber(row.latest_version_code) ?? 0)
   return {
     versionCode,
     versionName: cleanStr(row.latest_version_name, '1.0.0'),
-    minSupportedVersionCode: toNumber(row.min_supported_version_code) ?? versionCode,
+    minSupportedVersionCode: Math.trunc(toNumber(row.min_supported_version_code) ?? versionCode),
     title: cleanStr(
       row.title,
       language === 'bn' ? 'নির্ধারিত সংস্করণ ইনস্টল করুন' : 'Install Required Version',
@@ -120,7 +134,7 @@ export async function fetchLatestAppUpdate(
       row.button_text,
       language === 'bn' ? 'এখনই ডাউনলোড ও আপডেট করুন' : 'Download & Update Now',
     ),
-    isKillSwitchActive: row.is_kill_switch === true || row.is_maintenance === true,
+    isKillSwitchActive: [row.is_kill_switch, row.is_maintenance].some((v) => v === true || String(v).trim().toLowerCase() === 'true'),
     killSwitchTitle: cleanStr(row.kill_switch_title, defaults.title),
     killSwitchMessage: cleanStr(row.kill_switch_message, defaults.message),
     estimatedBackTime: cleanStr(row.estimated_back_time) || null,
@@ -133,5 +147,8 @@ export async function fetchLatestAppUpdate(
 
 /** Android openDownloadUrl(): HTTPS only. */
 export function safeDownloadUrl(url: string): string {
-  return /^https:\/\//i.test(url.trim()) ? url.trim() : ''
+  const clean = url.trim()
+  // InAppApkUpdater also blocks the https://t.me/ placeholder.
+  if (/^https:\/\/t\.me\/?$/i.test(clean)) return ''
+  return /^https:\/\//i.test(clean) ? clean : ''
 }

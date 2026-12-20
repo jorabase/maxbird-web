@@ -93,6 +93,31 @@ export function modelTestHash(input: {
   return `#/model-test/${enc(input.modelTestId)}${query ? `?${query}` : ''}`
 }
 
+/**
+ * NotificationDeepLinkDispatcher.extractScreenHint(): ?screen= wins, else
+ * the URI path without its leading "/". Null only on parse failure; a
+ * host-only shikho:// link yields "" exactly like Android Uri.getPath().
+ */
+export function extractScreenHint(deeplink: string): string | null {
+  try {
+    const clean = deeplink.trim()
+    if (/^[a-z][a-z0-9+.-]*:/i.test(clean)) {
+      const url = new URL(clean)
+      return url.searchParams.get('screen') ?? url.pathname.replace(/^\//, '')
+    }
+    const [pathPart, queryPart = ''] = clean.split('?')
+    return new URLSearchParams(queryPart).get('screen') ?? pathPart.replace(/^\//, '')
+  } catch {
+    return null
+  }
+}
+
+/** NotificationDeepLinkDispatcher.isUrgentLiveEvent(). */
+export function isUrgentLiveEvent(deeplink: string): boolean {
+  const lower = deeplink.toLowerCase()
+  return lower.includes('live') || lower.includes('exam') || lower.includes('quiz')
+}
+
 function parseShikhoLink(link: string): ParsedRoute | null {
   const clean = link.trim()
   if (/^https?:\/\//i.test(clean)) return null // Android opens browser; web stays in app
@@ -139,10 +164,34 @@ function parseShikhoLink(link: string): ParsedRoute | null {
 
 export function parseHashRoute(hash: string, search = ''): ParsedRoute {
   const searchParams = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
-  const deeplink = searchParams.get('deeplink') ?? searchParams.get('deep_link')
+  // Android precedence: lesson_id extra beats url/deeplink.
+  const earlyLessonId = searchParams.get('lesson_id')?.trim()
+  if (earlyLessonId) return { tab: 'courses', showRoutine: false, lessonId: earlyLessonId }
+  const deeplink =
+    searchParams.get('deeplink') ?? searchParams.get('deep_link') ??
+    searchParams.get('url') ?? searchParams.get('link') ??
+    searchParams.get('click_action') ?? searchParams.get('action_url')
   if (deeplink) {
     const parsed = parseShikhoLink(deeplink)
     if (parsed) return parsed
+  }
+  const contentId =
+    searchParams.get('content_id')?.trim() || searchParams.get('live_class_id')?.trim() ||
+    searchParams.get('model_test_id')?.trim()
+  if (contentId) {
+    const type = (searchParams.get('type') ?? searchParams.get('notification_type') ?? '').toLowerCase()
+    if (searchParams.get('model_test_id') || type.includes('model')) {
+      return { tab: 'courses', showRoutine: false, modelTestId: contentId }
+    }
+    return { tab: 'courses', showRoutine: false, lessonId: contentId }
+  }
+  // MainActivity.handleNotificationIntent(): class-alarm tap carries a
+  // lesson_id extra -> lesson_player?lesson_id=. The web equivalent is a
+  // ?lesson_id= search param. (OPEN_SCREEN=DOWNLOADS has no web route:
+  // offline/Downloads are excluded.)
+  const searchLessonId = searchParams.get('lesson_id')?.trim()
+  if (searchLessonId) {
+    return { tab: 'courses', showRoutine: false, lessonId: searchLessonId }
   }
   const raw = hash.replace(/^#/, '')
   if (!raw || raw === '/') return { tab: 'home', showRoutine: false }
@@ -176,21 +225,31 @@ export function parseHashRoute(hash: string, search = ''): ParsedRoute {
       }
       return { tab: 'courses', showRoutine: false, programId: a }
     }
-    case 'lesson': case 'lesson_player': case 'class':
+    case 'downloads':
+      // Android Routes.downloadsRoute(); offline/Downloads excluded on web.
+      return { tab: 'home', showRoutine: false }
+    case 'lesson': case 'lesson_player': case 'class': {
+      // Android ignores lesson deep links with a blank lesson_id.
+      const lessonId = a ?? params.get('lesson_id')?.trim() ?? undefined
+      if (!lessonId) return { tab: 'home', showRoutine: false }
       return {
         tab: 'courses', showRoutine: false,
-        lessonId: a ?? params.get('lesson_id') ?? undefined,
+        lessonId,
         programId: params.get('programId') ?? undefined,
         subjectCode: params.get('subjectCode') ?? undefined,
         chapterId: params.get('chapterId') ?? undefined,
       }
+    }
     case 'live': case 'live-class':
+      // Android ignores live deep links with a blank class_id.
+      if (!a) return { tab: 'home', showRoutine: false }
       return {
         tab: 'courses', showRoutine: false,
         liveClassId: a, liveLessonId: b || a,
         title: params.get('title') ?? '', subject: params.get('subject') ?? '',
       }
     case 'model-test': case 'model_test_detail':
+      if (!a) return { tab: 'home', showRoutine: false }
       return {
         tab: 'courses', showRoutine: false,
         modelTestId: a,
@@ -202,6 +261,28 @@ export function parseHashRoute(hash: string, search = ''): ParsedRoute {
       }
     default:
       return { tab: 'home', showRoutine: false }
+  }
+}
+
+/**
+ * NotificationDeepLinkDispatcher.consumePendingDeepLink(): a notification
+ * deep link is handled once. Strip the consumed search params so later
+ * hash navigation in the same tab is not bounced back to the deep-link
+ * destination on every hashchange. Call after the initial route parse.
+ */
+export function consumeDeepLinkSearchParams(): void {
+  try {
+    const url = new URL(window.location.href)
+    let changed = false
+    for (const key of ['deeplink', 'deep_link', 'lesson_id', 'url', 'link', 'click_action', 'action_url', 'content_id', 'live_class_id', 'model_test_id', 'program_id', 'type', 'notification_type']) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key)
+        changed = true
+      }
+    }
+    if (changed) window.history.replaceState(null, '', url.toString())
+  } catch {
+    // Non-browser or malformed URL; route parsing already happened.
   }
 }
 

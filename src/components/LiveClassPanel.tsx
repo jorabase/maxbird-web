@@ -28,8 +28,10 @@ import {
 } from 'lucide-react'
 import {
   fetchHmsToken,
+  hasUserVoted,
   isPollEnded,
   isPollLive,
+  isPollQuiz,
   joinLiveRoom,
   lessonCandidateStreamUrlsExact,
   liveClassIds,
@@ -105,6 +107,7 @@ export default function LiveClassPanel({
   const [activeSlide, setActiveSlide] = useState<LessonAttachmentItem | null>(null)
   const [selectedPollId, setSelectedPollId] = useState<string | null>(null)
   const [showPreviousPolls, setShowPreviousPolls] = useState(false)
+  const [showViewMessages, setShowViewMessages] = useState(false)
   const [retryNonce, setRetryNonce] = useState(0)
   const socketRef = useRef<LiveClassSocket | null>(null)
   const fallbackTimerRef = useRef<number | null>(null)
@@ -112,6 +115,7 @@ export default function LiveClassPanel({
   const loadAttemptRef = useRef(0)
   const seenSocketMessageIdsRef = useRef<Set<string>>(new Set())
   const autoOpenedPollKeyRef = useRef('')
+  const chatListRef = useRef<HTMLDivElement>(null)
 
   const showToast = (message: string) => {
     setToast(message)
@@ -177,6 +181,7 @@ export default function LiveClassPanel({
     setActiveSlide(null)
     setSelectedPollId(null)
     setShowPreviousPolls(false)
+    setShowViewMessages(false)
     autoOpenedPollKeyRef.current = ''
 
     const load = async () => {
@@ -262,6 +267,7 @@ export default function LiveClassPanel({
   useEffect(() => {
     socketRef.current?.setCanViewProfiles(canViewProfiles)
     if (!canViewProfiles) {
+      setShowViewMessages(false)
       setSelectedRole('teacher')
       setChatMessages((messages) =>
         messages.filter((message) => message.isMine || message.isTeacher),
@@ -307,6 +313,11 @@ export default function LiveClassPanel({
     }
   }, [fallbackUrls, hasJoined, language, socketState?.error, socketState?.masterUrl, uiState.kind])
 
+  useEffect(() => {
+    const list = chatListRef.current
+    if (list) list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' })
+  }, [chatMessages.length, uiState.kind])
+
   const activePoll = socketState?.activePoll ?? null
   useEffect(() => {
     // Android auto-open effect keys are poll id + state (+ permission /
@@ -316,7 +327,7 @@ export default function LiveClassPanel({
       uiState.kind === 'Playing' &&
       activePoll &&
       isPollLive(activePoll) &&
-      !activePoll.userResponse &&
+      !hasUserVoted(activePoll) &&
       !selectedPollId
     ) {
       const key = `${activePoll.pollId}:${activePoll.state}`
@@ -422,7 +433,7 @@ export default function LiveClassPanel({
       ...messages,
       {
         id,
-        senderName: studentName.trim() ? effectiveName : tr(language, 'You', 'আপনি'),
+        senderName: studentName.trim() ? studentName : tr(language, 'You', 'আপনি'),
         message: text,
         timestamp,
         isTeacher: false,
@@ -435,7 +446,11 @@ export default function LiveClassPanel({
       },
     ])
     setChatInput('')
-    socketRef.current?.sendChatMessage(text, effectiveName, selectedRole, (success) => {
+    socketRef.current?.sendChatMessage(
+      text,
+      studentName.trim() ? studentName : tr(language, 'You', 'আপনি'),
+      selectedRole,
+      (success) => {
       setChatMessages((messages) =>
         messages.map((message) =>
           message.id === id
@@ -452,7 +467,8 @@ export default function LiveClassPanel({
           ),
         )
       }
-    })
+      },
+    )
   }
 
   const retryChat = (message: LiveChatMessage) => {
@@ -522,8 +538,8 @@ export default function LiveClassPanel({
                 }`}
               >
                 {socketState?.connected
-                  ? tr(language, 'Connected', 'সংযুক্ত')
-                  : tr(language, 'Reconnecting…', 'পুনরায় সংযোগ হচ্ছে…')}
+                  ? tr(language, 'Connected', 'কানেক্টেড')
+                  : tr(language, 'Offline', 'অফলাইন')}
               </span>
             )}
           </div>
@@ -649,6 +665,7 @@ export default function LiveClassPanel({
               candidateUrls={candidateUrls}
               language={language}
               masterUrl={masterUrl}
+              onBack={onClose ? leave : undefined}
               watermark={watermark || effectiveName}
             />
 
@@ -664,8 +681,8 @@ export default function LiveClassPanel({
               >
                 <Hand size={19} />
                 {socketState?.handRaised
-                  ? tr(language, 'Lower hand', 'হাত নামান')
-                  : tr(language, 'Raise hand', 'হাত তুলুন')}
+                  ? tr(language, 'Lower Hand', 'হাত নামান')
+                  : tr(language, 'Raise Hand', 'হাত তুলুন')}
               </button>
               <button
                 className="inline-flex items-center gap-2 rounded-2xl bg-white/10 px-5 py-3 font-extrabold transition hover:bg-white/20"
@@ -673,10 +690,32 @@ export default function LiveClassPanel({
                 type="button"
               >
                 <BarChart3 size={19} />
-                {tr(language, 'Polls & Quizzes', 'পোল ও কুইজ')}
-                {(socketState?.previousPolls.length ?? 0) > 0 &&
-                  ` (${socketState?.previousPolls.length})`}
+                {activePoll && isPollLive(activePoll)
+                  ? tr(language, 'Live Poll', 'পোল চলছে')
+                  : (socketState?.previousPolls.length ?? 0) > 0
+                    ? tr(
+                        language,
+                        `Polls (${socketState?.previousPolls.length})`,
+                        `পোল (${socketState?.previousPolls.length})`,
+                      )
+                    : tr(language, 'Poll/Quiz', 'পোল/কুইজ')}
               </button>
+              {canViewProfiles && (
+                <button
+                  className="inline-flex items-center gap-2 rounded-2xl bg-white/10 px-5 py-3 font-extrabold transition hover:bg-white/20"
+                  onClick={() => setShowViewMessages(true)}
+                  type="button"
+                >
+                  <Users size={19} />
+                  {visibleMessages.length > 0
+                    ? tr(
+                        language,
+                        `Messages (${visibleMessages.length})`,
+                        `ভিউ ম্যাসেজ (${visibleMessages.length})`,
+                      )
+                    : tr(language, 'Messages', 'ভিউ ম্যাসেজ')}
+                </button>
+              )}
               {attachments.length > 0 && (
                 <button
                   className="inline-flex items-center gap-2 rounded-2xl bg-white/10 px-5 py-3 font-extrabold transition hover:bg-white/20"
@@ -697,11 +736,15 @@ export default function LiveClassPanel({
                 <Megaphone className="text-[#38BDF8]" />
                 {canViewProfiles
                   ? tr(language, 'Live Chat', 'লাইভ চ্যাট')
-                  : tr(language, 'Announcements', 'শিক্ষকের ঘোষণা')}
+                  : tr(language, 'Announcements', 'শিক্ষকের মেসেজ ও নোটিশ')}
               </h4>
               {socketState?.chatEnabled === false && (
                 <p className="mt-2 text-sm font-bold text-amber-300">
-                  {tr(language, 'Chat is disabled by the teacher.', 'শিক্ষক চ্যাট বন্ধ রেখেছেন।')}
+                  {tr(
+                    language,
+                    'Live chat is currently paused by the teacher',
+                    'শিক্ষক এই মুহূর্তে লাইভ চ্যাট বন্ধ রেখেছেন',
+                  )}
                   {socketState.chatStateUpdatedBy ? ` ${socketState.chatStateUpdatedBy}` : ''}
                 </p>
               )}
@@ -711,14 +754,17 @@ export default function LiveClassPanel({
               <div className="m-4 mb-0 rounded-2xl bg-amber-400/12 p-4 ring-1 ring-amber-300/25">
                 <p className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-amber-300">
                   <Pin size={14} />
-                  {tr(language, 'Pinned Announcement', 'পিন করা ঘোষণা')}
+                  {tr(
+                    language,
+                    `📌 Pinned by ${socketState.pinnedMessage.senderName}:`,
+                    `📌 শিক্ষকের পিন করা ঘোষণা (${socketState.pinnedMessage.senderName}):`,
+                  )}
                 </p>
                 <p className="mt-2 font-bold">{socketState.pinnedMessage.message}</p>
-                <p className="mt-1 text-sm text-white/60">{socketState.pinnedMessage.senderName}</p>
               </div>
             )}
 
-            <div className="flex-1 space-y-3 overflow-y-auto p-4">
+            <div className="flex-1 space-y-3 overflow-y-auto p-4" ref={chatListRef}>
               {visibleMessages.length === 0 ? (
                 <div className="grid h-full place-items-center p-6 text-center">
                   <div>
@@ -736,13 +782,13 @@ export default function LiveClassPanel({
                       {canViewProfiles
                         ? tr(
                             language,
-                            'Messages from the class will appear here.',
-                            'ক্লাসের বার্তাগুলো এখানে দেখা যাবে।',
+                            'Student comments and teacher messages appear here in real time',
+                            'সকল শিক্ষার্থীর কমেন্ট এবং শিক্ষকের মেসেজ এখানে রিয়েল-টাইমে দেখা যাবে',
                           )
                         : tr(
                             language,
-                            'Teacher announcements will appear here.',
-                            'শিক্ষকের ঘোষণাগুলো এখানে দেখা যাবে।',
+                            'Messages and links shared by the teacher will appear here',
+                            'ক্লাস চলাকালীন শিক্ষকের পাঠানো সকল মেসেজ ও লিংক এখানে প্রদর্শিত হবে',
                           )}
                     </p>
                   </div>
@@ -766,7 +812,14 @@ export default function LiveClassPanel({
                           {tr(language, 'Teacher', 'শিক্ষক')}
                         </span>
                       )}
-                      <span className="text-xs text-white/45">{message.timestamp}</span>
+                      <span className="text-xs text-white/45">• {message.timestamp}</span>
+                      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-bold text-white/60">
+                        {message.targetRole.toLowerCase().trim() === 'teacher'
+                          ? tr(language, '➔ Teacher', '➔ শিক্ষক')
+                          : ['all', '*'].includes(message.targetRole.toLowerCase().trim())
+                            ? tr(language, '➔ Everyone', '➔ সবাইকে (* All)')
+                            : tr(language, '➔ Students', '➔ সকল স্টুডেন্ট')}
+                      </span>
                     </div>
                     <p className="mt-1 whitespace-pre-wrap break-words text-white/90">
                       {message.message}
@@ -775,10 +828,10 @@ export default function LiveClassPanel({
                       <div className="mt-2 flex items-center gap-2 text-xs font-bold text-white/55">
                         <span>
                           {message.status === 'SENDING'
-                            ? tr(language, 'Sending…', 'পাঠানো হচ্ছে…')
+                            ? tr(language, 'Sending...', 'পাঠানো হচ্ছে...')
                             : message.status === 'SENT'
-                              ? tr(language, 'Sent', 'পাঠানো হয়েছে')
-                              : tr(language, 'Failed', 'পাঠানো যায়নি')}
+                              ? tr(language, 'Sent', 'গেছে')
+                              : tr(language, 'Failed', 'ব্যর্থ')}
                         </span>
                         {message.status === 'FAILED' && (
                           <button
@@ -786,7 +839,7 @@ export default function LiveClassPanel({
                             onClick={() => retryChat(message)}
                             type="button"
                           >
-                            {tr(language, 'Retry', 'আবার চেষ্টা করুন')}
+                            {tr(language, 'Retry', 'পুনরায় পাঠান')}
                           </button>
                         )}
                       </div>
@@ -798,12 +851,15 @@ export default function LiveClassPanel({
 
             {canViewProfiles ? (
               <div className="space-y-3 border-t border-white/10 p-4">
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-extrabold text-white/60">
+                    {tr(language, 'Send to:', 'পাঠান:')}
+                  </span>
                   {(
                     [
-                      ['teacher', tr(language, 'Teacher', 'শিক্ষক')],
-                      ['student', tr(language, 'Students', 'শিক্ষার্থী')],
-                      ['all', tr(language, 'All', 'সবাই')],
+                      ['teacher', tr(language, '➔ Teacher', '➔ শিক্ষক')],
+                      ['student', tr(language, '➔ Students', '➔ সকল স্টুডেন্ট')],
+                      ['all', tr(language, '➔ Everyone', '➔ সবাইকে (* All)')],
                     ] as Array<[LiveChatTargetRole, string]>
                   ).map(([role, label]) => (
                     <button
@@ -838,7 +894,13 @@ export default function LiveClassPanel({
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') sendChat(chatInput)
                     }}
-                    placeholder={tr(language, 'Write a message…', 'বার্তা লিখুন…')}
+                    placeholder={
+                      selectedRole === 'teacher'
+                        ? tr(language, 'Message teacher only...', 'শুধুমাত্র শিক্ষককে মেসেজ লিখুন...')
+                        : selectedRole === 'student'
+                          ? tr(language, 'Message all students...', 'সকল স্টুডেন্টকে মেসেজ লিখুন...')
+                          : tr(language, 'Message everyone...', 'সকলকে (All) মেসেজ লিখুন...')
+                    }
                     value={chatInput}
                   />
                   <button
@@ -859,7 +921,11 @@ export default function LiveClassPanel({
                 type="button"
               >
                 <Lock size={16} />
-                {tr(language, 'Announcements only', 'শুধুমাত্র শিক্ষকের ঘোষণা')}
+                {tr(
+                  language,
+                  'Only users with profile view permission can comment in live classes.',
+                  'শুধুমাত্র প্রোফাইল ভিউ পারমিশন অন থাকা ব্যবহারকারীরা লাইভ ক্লাসে কমেন্ট করতে পারবেন।',
+                )}
               </button>
             )}
           </aside>
@@ -913,6 +979,19 @@ export default function LiveClassPanel({
           }}
           title={`${title} - ${tr(language, 'Lecture Slide', 'লেকচার স্লাইড')}`}
           watermark={watermark || effectiveName}
+        />
+      )}
+
+      {canViewProfiles && showViewMessages && (
+        <ViewMessagesDialog
+          chatEnabled={socketState?.chatEnabled !== false}
+          language={language}
+          messages={visibleMessages}
+          onClose={() => setShowViewMessages(false)}
+          onRetry={retryChat}
+          onSelectRole={setSelectedRole}
+          onSend={sendChat}
+          selectedRole={selectedRole}
         />
       )}
 
@@ -975,11 +1054,13 @@ function LiveVideoPlayer({
   candidateUrls,
   watermark,
   language,
+  onBack,
 }: {
   masterUrl?: string
   candidateUrls: string[]
   watermark: string
   language: 'bn' | 'en'
+  onBack?: () => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -996,10 +1077,16 @@ function LiveVideoPlayer({
   const [fitMode, setFitMode] = useState<'contain' | 'cover' | 'fill'>('contain')
   const [scale, setScale] = useState(1)
   const [error, setError] = useState('')
+  const [ended, setEnded] = useState(false)
   const bufferingTimerRef = useRef<number | null>(null)
   const retryCountRef = useRef(0)
   const retryTimerRef = useRef<number | null>(null)
   const pausedByUserRef = useRef(false)
+  const [pausedByUser, setPausedByUser] = useState(false)
+  const setPausedByUserBoth = (value: boolean) => {
+    pausedByUserRef.current = value
+    setPausedByUser(value)
+  }
 
   // Android allUrls = [masterUrl] + candidateUrls, distinct, non-blank and
   // not "null" (case-insensitive). The active source is state, so candidate
@@ -1028,6 +1115,7 @@ function LiveVideoPlayer({
     const video = videoRef.current
     if (!video || !source) return
     setError('')
+    setEnded(false)
     setBuffering(true)
     setLevels([])
     setSelectedLevel(-1)
@@ -1040,8 +1128,8 @@ function LiveVideoPlayer({
       setError(
         tr(
           language,
-          'The live stream could not be loaded. Please wait a moment.',
-          'লাইভ স্ট্রিম লোড করা যায়নি। অনুগ্রহ করে একটু অপেক্ষা করুন।',
+          'Network or stream connection error.',
+          'নেটওয়ার্ক বা স্ট্রিম সংযোগে সমস্যা হয়েছে।',
         ),
       )
     }
@@ -1117,6 +1205,7 @@ function LiveVideoPlayer({
           if (!failover()) {
             setBuffering(false)
             setPlaying(false)
+            setEnded(true)
           }
           return
         }
@@ -1155,6 +1244,7 @@ function LiveVideoPlayer({
         if (!failover()) {
           setBuffering(false)
           setPlaying(false)
+          setEnded(true)
         }
       } else if (!failover()) {
         showStreamError()
@@ -1202,7 +1292,7 @@ function LiveVideoPlayer({
       video.currentTime = video.duration - 4.5
     }
     video.playbackRate = 1
-    pausedByUserRef.current = false
+    setPausedByUserBoth(false)
     void video.play().catch(() => undefined)
   }
 
@@ -1210,10 +1300,10 @@ function LiveVideoPlayer({
     const video = videoRef.current
     if (!video) return
     if (video.paused) {
-      pausedByUserRef.current = false
+      setPausedByUserBoth(false)
       void video.play().catch(() => undefined)
     } else {
-      pausedByUserRef.current = true
+      setPausedByUserBoth(true)
       video.pause()
     }
   }
@@ -1241,6 +1331,11 @@ function LiveVideoPlayer({
             setBuffering(false)
           }}
           onClick={togglePlay}
+          onEnded={() => {
+            setPlaying(false)
+            setBuffering(false)
+            setEnded(true)
+          }}
           onDoubleClick={() => setScale((value) => (value > 1 ? 1 : 1.5))}
           onPause={() => {
             setPlaying(false)
@@ -1299,15 +1394,102 @@ function LiveVideoPlayer({
           <LoaderCircle className="animate-spin text-white" size={46} />
         </div>
       )}
-      {error && (
-        <div className="absolute inset-x-4 bottom-24 rounded-2xl bg-rose-950/90 p-4 text-center font-bold text-rose-100">
-          {error}
+      {ended && !error && (
+        <div className="absolute inset-0 grid place-items-center bg-black/70 p-6 text-center">
+          <div>
+            <p className="font-display text-2xl font-extrabold">
+              {tr(language, 'Live broadcast ended', 'লাইভ ক্লাস সম্প্রচার সমাপ্ত হয়েছে')}
+            </p>
+            <p className="mt-2 text-white/70">
+              {tr(
+                language,
+                'You can replay the class from the beginning',
+                'আপনি ক্লাসটি পুনরায় প্রথম থেকে দেখতে পারেন',
+              )}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <button
+                className="rounded-2xl bg-[#0284C7] px-5 py-3 font-extrabold"
+                onClick={() => {
+                  const video = videoRef.current
+                  setEnded(false)
+                  if (video) {
+                    video.currentTime = 0
+                    setPausedByUserBoth(false)
+                    void video.play().catch(() => undefined)
+                  }
+                }}
+                type="button"
+              >
+                {tr(language, 'Replay', 'পুনরায় দেখুন')}
+              </button>
+              {sources.length > 1 && (
+                <button
+                  className="rounded-2xl bg-white/15 px-5 py-3 font-extrabold"
+                  onClick={() => {
+                    setEnded(false)
+                    setActiveSource(sources[(sources.indexOf(source ?? '') + 1) % sources.length])
+                  }}
+                  type="button"
+                >
+                  {tr(language, 'Watch Recording', 'রেকর্ডিং দেখুন')}
+                </button>
+              )}
+              {onBack && (
+                <button
+                  className="rounded-2xl border border-white/25 px-5 py-3 font-extrabold"
+                  onClick={onBack}
+                  type="button"
+                >
+                  {tr(language, 'Go Back', 'ফিরে যান')}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {error && !ended && (
+        <div className="absolute inset-0 grid place-items-center bg-black/70 p-6 text-center">
+          <div>
+            <p className="font-display text-2xl font-extrabold">
+              {tr(language, 'Video stream interrupted', 'ভিডিও স্ট্রিম লোড হতে বিঘ্ন ঘটেছে')}
+            </p>
+            <p className="mt-2 text-white/70">{error}</p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <button
+                className="rounded-2xl bg-[#0284C7] px-5 py-3 font-extrabold"
+                onClick={() => {
+                  setError('')
+                  retryCountRef.current = 0
+                  const video = videoRef.current
+                  if (hlsRef.current) hlsRef.current.startLoad()
+                  else if (video && source) video.src = source
+                  void video?.play().catch(() => undefined)
+                }}
+                type="button"
+              >
+                {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
+              </button>
+              {sources.length > 1 && (
+                <button
+                  className="rounded-2xl bg-white/15 px-5 py-3 font-extrabold text-[#38BDF8]"
+                  onClick={() => {
+                    setError('')
+                    setActiveSource(sources[(sources.indexOf(source ?? '') + 1) % sources.length])
+                  }}
+                  type="button"
+                >
+                  {tr(language, 'Alternate Stream', 'বিকল্প স্ট্রিম')}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
       <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-2 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-4 pt-12">
         <button
-          aria-label={playing ? tr(language, 'Pause', 'বিরতি') : tr(language, 'Play', 'চালান')}
+          aria-label={playing ? tr(language, 'Pause', 'পজ') : tr(language, 'Play', 'প্লে')}
           className="rounded-full bg-white/15 p-3 backdrop-blur transition hover:bg-white/25"
           onClick={togglePlay}
           type="button"
@@ -1319,7 +1501,15 @@ function LiveVideoPlayer({
           onClick={backToLive}
           type="button"
         >
-          {tr(language, 'Back to live', 'লাইভে ফিরুন')}
+          {!playing && pausedByUser
+            ? tr(language, '⚡ Back to Live', '⚡ লাইভে ফিরুন')
+            : liveDelay > 15
+              ? tr(
+                  language,
+                  `⚡ ${liveDelay}s behind • Sync`,
+                  `⚡ ${liveDelay}s পিছিয়ে • সিঙ্ক করুন`,
+                )
+              : tr(language, 'Live Synced', 'লাইভ সিঙ্কড')}
         </button>
         {levels.length > 1 && (
           <select
@@ -1332,10 +1522,28 @@ function LiveVideoPlayer({
             }}
             value={selectedLevel}
           >
-            <option value={-1}>{qualityLabel}</option>
+            <option value={-1}>
+              {selectedLevel === -1 && !currentHeight
+                ? tr(language, 'Auto (Adaptive)', 'Auto (স্বয়ংক্রিয়)')
+                : qualityLabel}
+            </option>
             {levels.map((level) => (
               <option key={level.index} value={level.index}>
-                {level.height ? `${level.height}p` : `Level ${level.index + 1}`}
+                {level.height
+                  ? `${level.height}p • ${
+                      level.height >= 1080
+                        ? 'Full HD'
+                        : level.height >= 720
+                          ? 'HD'
+                          : level.height >= 480
+                            ? 'SD'
+                            : level.height >= 360
+                              ? 'Medium'
+                              : level.height >= 240
+                                ? 'Low'
+                                : 'Data Saver'
+                    }`
+                  : `Level ${level.index + 1}`}
               </option>
             ))}
           </select>
@@ -1401,6 +1609,269 @@ function LiveVideoPlayer({
   )
 }
 
+function ViewMessagesDialog({
+  messages,
+  language,
+  chatEnabled,
+  selectedRole,
+  onSelectRole,
+  onSend,
+  onRetry,
+  onClose,
+}: {
+  messages: LiveChatMessage[]
+  language: 'bn' | 'en'
+  chatEnabled: boolean
+  selectedRole: LiveChatTargetRole
+  onSelectRole: (role: LiveChatTargetRole) => void
+  onSend: (text: string) => void
+  onRetry: (message: LiveChatMessage) => void
+  onClose: () => void
+}) {
+  // Android LiveViewMessagesDialog: only rendered for can_view_profiles.
+  const [category, setCategory] = useState<'all' | 'students' | 'teacher' | 'mine'>('all')
+  const [senderFilter, setSenderFilter] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+  const [input, setInput] = useState('')
+  const senders = useMemo(() => {
+    const byName = new Map<string, { name: string; count: number; isTeacher: boolean }>()
+    for (const message of messages) {
+      const name = message.senderName.trim() || tr(language, 'Student', 'শিক্ষার্থী')
+      const entry = byName.get(name.toLowerCase()) ?? { name, count: 0, isTeacher: false }
+      entry.count += 1
+      entry.isTeacher = entry.isTeacher || (message.isTeacher && !message.isMine)
+      byName.set(name.toLowerCase(), entry)
+    }
+    return [...byName.values()]
+  }, [language, messages])
+  const filtered = messages.filter((message) => {
+    if (category === 'students' && message.isTeacher && !message.isMine) return false
+    if (
+      category === 'teacher' &&
+      !((message.isTeacher && !message.isMine) || message.targetRole === 'teacher')
+    )
+      return false
+    if (category === 'mine' && !message.isMine) return false
+    if (
+      senderFilter &&
+      (message.senderName.trim() || tr(language, 'Student', 'শিক্ষার্থী')).toLowerCase() !==
+        senderFilter.toLowerCase()
+    )
+      return false
+    const query = search.trim().toLowerCase()
+    return (
+      !query ||
+      message.senderName.toLowerCase().includes(query) ||
+      message.message.toLowerCase().includes(query)
+    )
+  })
+  const categories: Array<[typeof category, string]> = [
+    ['all', tr(language, `All (${messages.length})`, `সব (${messages.length})`)],
+    [
+      'students',
+      tr(
+        language,
+        `Students (${messages.filter((m) => !(m.isTeacher && !m.isMine)).length})`,
+        `স্টুডেন্ট (${messages.filter((m) => !(m.isTeacher && !m.isMine)).length})`,
+      ),
+    ],
+    [
+      'teacher',
+      tr(
+        language,
+        `Teacher (${messages.filter((m) => (m.isTeacher && !m.isMine) || m.targetRole === 'teacher').length})`,
+        `শিক্ষক (${messages.filter((m) => (m.isTeacher && !m.isMine) || m.targetRole === 'teacher').length})`,
+      ),
+    ],
+    [
+      'mine',
+      tr(
+        language,
+        `Mine (${messages.filter((m) => m.isMine).length})`,
+        `আমার (${messages.filter((m) => m.isMine).length})`,
+      ),
+    ],
+  ]
+  return (
+    <div className="fixed inset-0 z-[75] grid place-items-center bg-slate-950/80 p-3 backdrop-blur sm:p-6">
+      <div className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-[1.75rem] bg-[#0B1426] ring-1 ring-white/15">
+        <div className="flex items-start justify-between gap-4 p-6 pb-4">
+          <div>
+            <h4 className="font-display text-2xl font-extrabold">
+              {tr(language, 'All Messages', 'ভিউ ম্যাসেজ')}
+            </h4>
+            <p className="mt-1 text-sm font-bold text-white/55">
+              {tr(
+                language,
+                `${messages.length} messages • ${senders.length} participants`,
+                `মোট ${messages.length}টি মেসেজ • ${senders.length} জন অংশগ্রহণকারী`,
+              )}
+            </p>
+          </div>
+          <button
+            aria-label={tr(language, 'Close', 'বন্ধ করুন')}
+            className="rounded-full bg-white/10 p-2.5"
+            onClick={onClose}
+            type="button"
+          >
+            <X size={19} />
+          </button>
+        </div>
+        <div className="space-y-3 px-6">
+          <div className="flex flex-wrap gap-2">
+            {categories.map(([key, label]) => (
+              <button
+                className={`rounded-full px-3 py-1.5 text-sm font-extrabold ${category === key ? 'bg-[#0284C7]' : 'bg-white/10'}`}
+                key={key}
+                onClick={() => setCategory(key)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {senders.length > 0 && (
+            <div>
+              <p className="text-sm font-bold text-white/55">
+                {tr(
+                  language,
+                  'Senders (tap a name to filter):',
+                  'কে মেসেজ করেছে (নামের ওপর ট্যাপ করে ফিল্টার করুন):',
+                )}
+              </p>
+              <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+                <button
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-bold ${senderFilter === null ? 'bg-[#0284C7]' : 'bg-white/10'}`}
+                  onClick={() => setSenderFilter(null)}
+                  type="button"
+                >
+                  {tr(
+                    language,
+                    `All Senders (${senders.length})`,
+                    `সকল প্রেরক (${senders.length})`,
+                  )}
+                </button>
+                {senders.map((sender) => (
+                  <button
+                    className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-bold ${senderFilter?.toLowerCase() === sender.name.toLowerCase() ? 'bg-[#0284C7]' : 'bg-white/10'}`}
+                    key={sender.name}
+                    onClick={() =>
+                      setSenderFilter((current) =>
+                        current?.toLowerCase() === sender.name.toLowerCase() ? null : sender.name,
+                      )
+                    }
+                    type="button"
+                  >
+                    {sender.name} ({sender.count})
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <input
+            className="w-full rounded-2xl border border-white/10 bg-slate-950/50 px-4 py-3 font-semibold text-white outline-none placeholder:text-white/35 focus:border-[#38BDF8]"
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={tr(language, 'Search by name or message...', 'নাম বা মেসেজ লিখে খুঁজুন...')}
+            value={search}
+          />
+        </div>
+        <div className="flex-1 space-y-3 overflow-y-auto p-6">
+          {filtered.length === 0 ? (
+            <div className="grid h-full place-items-center text-center">
+              <div>
+                <p className="font-display text-lg font-extrabold">
+                  {tr(language, 'No messages found', 'কোনো মেসেজ পাওয়া যায়নি')}
+                </p>
+                <p className="mt-1 text-sm text-white/55">
+                  {tr(
+                    language,
+                    'Messages sent in class will appear here instantly',
+                    'ক্লাসে কেউ মেসেজ পাঠালে তা সাথে সাথে এখানে দেখা যাবে',
+                  )}
+                </p>
+              </div>
+            </div>
+          ) : (
+            filtered.map((message) => (
+              <article className="rounded-2xl bg-white/[.06] p-4" key={message.id}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-extrabold">{message.senderName}</p>
+                  {message.isTeacher && !message.isMine && (
+                    <span className="rounded-full bg-emerald-400/20 px-2 py-0.5 text-[11px] font-extrabold text-emerald-300">
+                      {tr(language, 'Teacher', 'শিক্ষক')}
+                    </span>
+                  )}
+                  <span className="text-xs text-white/45">• {message.timestamp}</span>
+                </div>
+                <p className="mt-1 whitespace-pre-wrap break-words text-white/90">{message.message}</p>
+                {message.isMine && message.status === 'FAILED' && (
+                  <button
+                    className="mt-2 text-sm font-bold text-[#38BDF8] underline"
+                    onClick={() => onRetry(message)}
+                    type="button"
+                  >
+                    {tr(language, 'Failed', 'ব্যর্থ')} • {tr(language, 'Retry', 'পুনরায় পাঠান')}
+                  </button>
+                )}
+              </article>
+            ))
+          )}
+        </div>
+        <div className="space-y-3 border-t border-white/10 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-extrabold text-white/60">
+              {tr(language, 'Send to:', 'পাঠান:')}
+            </span>
+            {(
+              [
+                ['teacher', tr(language, '➔ Teacher', '➔ শিক্ষক')],
+                ['student', tr(language, '➔ Students', '➔ সকল স্টুডেন্ট')],
+                ['all', tr(language, '➔ Everyone', '➔ সবাইকে (* All)')],
+              ] as Array<[LiveChatTargetRole, string]>
+            ).map(([role, label]) => (
+              <button
+                className={`rounded-full px-3 py-1.5 text-sm font-extrabold ${selectedRole === role ? 'bg-[#0284C7]' : 'bg-white/10'}`}
+                key={role}
+                onClick={() => onSelectRole(role)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <input
+              className="min-w-0 flex-1 rounded-2xl border border-white/10 bg-slate-950/50 px-4 py-3 font-semibold text-white outline-none placeholder:text-white/35 focus:border-[#38BDF8]"
+              disabled={!chatEnabled}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && input.trim()) {
+                  onSend(input)
+                  setInput('')
+                }
+              }}
+              placeholder={tr(language, 'Write a message...', 'মেসেজ লিখুন...')}
+              value={input}
+            />
+            <button
+              aria-label={tr(language, 'Send', 'পাঠান')}
+              className="rounded-2xl bg-[#0284C7] p-3 disabled:opacity-50"
+              disabled={!input.trim() || !chatEnabled}
+              onClick={() => {
+                onSend(input)
+                setInput('')
+              }}
+              type="button"
+            >
+              <Send size={20} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function PreviousPollsDialog({
   polls,
   language,
@@ -1439,8 +1910,7 @@ function PreviousPollsDialog({
         ) : (
           <div className="mt-6 space-y-3">
             {polls.map((poll) => {
-              const voted =
-                poll.userResponse !== null && poll.userResponse.selectedOptionIndex > 0
+              const voted = hasUserVoted(poll)
               return (
                 <button
                   className="flex w-full items-center gap-4 rounded-3xl bg-white/[.06] p-5 text-left transition hover:bg-white/[.1]"
@@ -1510,14 +1980,15 @@ function PollDialog({
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [openedAt] = useState(() => Date.now())
   const question = poll.questions[0]
-  const submitted =
-    poll.userResponse !== null && poll.userResponse.selectedOptionIndex > 0
-  const effectiveSelectedOption =
-    poll.userResponse?.selectedOptionIndex ?? selectedOption
+  const submitted = hasUserVoted(poll)
+  const effectiveSelectedOption = submitted
+    ? poll.userResponse!.selectedOptionIndex > 0
+      ? poll.userResponse!.selectedOptionIndex
+      : (poll.userResponse!.selectedOptionIndices[0] ?? selectedOption)
+    : selectedOption
   const ended = isPollEnded(poll)
   const live = isPollLive(poll)
-  const quizOrPoll =
-    poll.type.toLowerCase() === 'quiz'
+  const quizOrPoll = isPollQuiz(poll)
       ? tr(language, 'Quiz', 'কুইজ')
       : tr(language, 'Poll', 'পোল')
   const teacher = poll.teacherName.trim() ? poll.teacherName : roomTeacherName

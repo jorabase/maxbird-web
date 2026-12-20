@@ -1555,8 +1555,14 @@ export async function fetchPhaseWiseChapters(
   phaseId: string,
   subjectCode: string,
 ): Promise<AcademicChapter[]> {
-  const variables = { program_id: programId, phase_id: phaseId, subject_id: subjectCode }
-  const queryForFields = (extraFields: string) =>
+  // Android CourseRepository.getPhaseWiseChapters exactly: operation,
+  // variables (subject_id carries the subject CODE) and field selection.
+  // Extra fields (name/no/topics) are NOT selected here: if the server
+  // rejects them the whole query fails and no chapters load.
+  const response = await shikhoApi.graphql<{
+    listAcademicProgramChapters?: { data?: AcademicChapter[] }
+  }>(
+    'PhaseWiseChapters',
     `query PhaseWiseChapters($program_id: String!, $phase_id: String!, $subject_id: String!) {
       listAcademicProgramChapters(program_id: $program_id, phase_id: $phase_id, subject_id: $subject_id, show_chapter_progress_bar: true) {
         data {
@@ -1570,29 +1576,12 @@ export async function fetchPhaseWiseChapters(
           subject_icon
           class_counter
           exam_counter
-          chapters_progress_percentage${extraFields}
+          chapters_progress_percentage
         }
       }
-    }`
-  // name/no/all_topics_free/topics{meta{count}} are selected by Android's
-  // GetChapters on the chapter type; if this payload type rejects them,
-  // retry with Android's exact PhaseWiseChapters selection.
-  let response = await shikhoApi.graphql<{
-    listAcademicProgramChapters?: { data?: AcademicChapter[] }
-  }>(
-    'PhaseWiseChapters',
-    queryForFields(`
-          name
-          no
-          all_topics_free
-          topics { meta { count } }`),
-    variables,
+    }`,
+    { program_id: programId, phase_id: phaseId, subject_id: subjectCode },
   )
-  if (response.errors?.length || !response.data?.listAcademicProgramChapters) {
-    response = await shikhoApi.graphql<{
-      listAcademicProgramChapters?: { data?: AcademicChapter[] }
-    }>('PhaseWiseChapters', queryForFields(''), variables)
-  }
   if (response.errors?.length) {
     throw new Error(response.errors.map((error) => error.message).filter(Boolean).join(', '))
   }

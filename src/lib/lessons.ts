@@ -289,24 +289,24 @@ export function isLessonLocked(lesson: StudentLessonItem): boolean {
 export const lessonIsFree = isLessonFree
 export const lessonIsLocked = isLessonLocked
 
-// ApiModels.LiveClassDetails.candidateStreamUrls exact order:
-// playback -> recording -> stream -> video -> hls -> url (first valid only
-// in Android; web keeps every valid candidate in that order for fallback).
+// ApiModels.LiveClassDetails.candidateStreamUrls exact: the FIRST valid
+// URL only, in playback -> recording -> stream -> video -> hls -> url
+// order (note hls before url here, unlike StudentLessonItem below).
+// Android validity is isNotBlank && != "null" on the untrimmed value;
+// the returned URL is trimmed for browser playback.
 export function academicLiveClassCandidateUrls(
   item: AcademicProgramLiveClassItem | null | undefined,
 ): string[] {
   if (!item) return []
-  const direct = [
+  const first = [
     item.playback_url,
     item.recording_url,
     item.stream_url,
     item.video_url,
     item.hls_url,
     item.url,
-  ]
-    .map((url) => validUrl(url))
-    .filter((url): url is string => Boolean(url))
-  return [...new Set(direct)]
+  ].find((url) => url?.trim() && url !== 'null')
+  return first ? [first.trim()] : []
 }
 
 // LessonAttachmentItem.downloadUrl: url ?: link ?: file_url ?: path
@@ -1127,10 +1127,8 @@ export async function fetchChapterLessons(input: {
               otherChapterIds: input.otherChapterIds,
               otherChapterNames: input.otherChapterNames,
             })
-        if (programLessons.length) {
-          collected.push(...programLessons)
-          break
-        }
+        // Android unions lessons across all candidate chapter ids.
+        collected.push(...programLessons)
       } catch {
         /* Android logs and tries the next candidate id */
       }

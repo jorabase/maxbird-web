@@ -59,7 +59,41 @@ export interface LibraryIndex {
   updatedAt: string
   r2BaseUrl: string
   classes: LibraryClassGroup[]
-  ttsModels: LibraryTtsModel[]
+  ttsModels: Record<string, LibraryTtsModel>
+}
+
+// LibraryModels.kt computed properties.
+export function libraryDownloadEntityId(file: LibraryHtmlFile): string {
+  return `lib_html_${file.id.trim()}`
+}
+
+export function libraryDownloadSubtitle(file: LibraryHtmlFile): string {
+  return [file.classTitle, file.subjectTitle, file.chapterTitle]
+    .filter((part) => part.trim())
+    .join(' \u2022 ')
+}
+
+export function librarySubjectTotalFiles(subject: LibrarySubject): number {
+  return subject.chapters.reduce((total, chapter) => total + chapter.files.length, 0)
+}
+
+export function libraryClassTotalChapters(classGroup: LibraryClassGroup): number {
+  return classGroup.subjects.reduce((total, subject) => total + subject.chapters.length, 0)
+}
+
+export function libraryClassTotalFiles(classGroup: LibraryClassGroup): number {
+  return classGroup.subjects.reduce(
+    (total, subject) => total + librarySubjectTotalFiles(subject),
+    0,
+  )
+}
+
+export function libraryAllFiles(index: LibraryIndex): LibraryHtmlFile[] {
+  return index.classes.flatMap((classGroup) =>
+    classGroup.subjects.flatMap((subject) =>
+      subject.chapters.flatMap((chapter) => chapter.files),
+    ),
+  )
 }
 
 export type LibraryLanguage = 'bn' | 'en'
@@ -116,6 +150,21 @@ function optBoolean(value: unknown, fallback: boolean): boolean {
   return fallback
 }
 
+// Android: optString("title", "").ifBlank { optString("name", default) }.trim()
+// — the default applies only when "name" is missing/null, not when it is blank.
+function titleOrName(value: JsonRecord, fallback: string): string {
+  const title = optString(value.title, '')
+  if (title.trim()) return title.trim()
+  return optString(value.name, fallback).trim()
+}
+
+// JSONObject.optJSONArray(key): null when missing or not an array, so a
+// non-array primary key falls through to the alternate key.
+function optArray(primary: unknown, alternate: unknown): unknown[] {
+  if (Array.isArray(primary)) return primary
+  return Array.isArray(alternate) ? alternate : []
+}
+
 function inactive(value: JsonRecord): boolean {
   return 'is_active' in value && !optBoolean(value.is_active, true)
 }
@@ -140,7 +189,7 @@ function parseSubjects(
     const subject = record(subjectValue)
     if (!subject || inactive(subject)) return
     const subjectId = text(subject.id, `${classId}_sub_${subjectIndex}`)
-    const subjectTitle = text(subject.title) || text(subject.name, trText(language, `Subject ${subjectIndex + 1}`, `সাবজেক্ট ${subjectIndex + 1}`))
+    const subjectTitle = titleOrName(subject, trText(language, `Subject ${subjectIndex + 1}`, `সাবজেক্ট ${subjectIndex + 1}`))
     const chapters: LibraryChapter[] = []
 
     array(subject.chapters).forEach((chapterValue, chapterIndex) => {
@@ -151,10 +200,9 @@ function parseSubjects(
         chapter.chapter_number,
         number(chapter.chapter_no, chapterIndex + 1),
       )
-      const chapterTitle =
-        text(chapter.title) || text(chapter.name, trText(language, `Chapter ${chapterNumber}`, `অধ্যায় ${chapterNumber}`))
+      const chapterTitle = titleOrName(chapter, trText(language, `Chapter ${chapterNumber}`, `অধ্যায় ${chapterNumber}`))
       const files: LibraryHtmlFile[] = []
-      const filesValue = chapter.files ?? chapter.lessons
+      const filesValue = optArray(chapter.files, chapter.lessons)
 
       array(filesValue).forEach((fileValue, fileIndex) => {
         const file = record(fileValue)
@@ -168,7 +216,7 @@ function parseSubjects(
           classTitle,
           subjectTitle,
           chapterTitle,
-          title: text(file.title) || text(file.name, trText(language, `Lesson ${fileIndex + 1}`, `পাঠ ${fileIndex + 1}`)),
+          title: titleOrName(file, trText(language, `Lesson ${fileIndex + 1}`, `পাঠ ${fileIndex + 1}`)),
           description: text(file.description) || text(file.subtitle),
           fileUrl,
           fileSizeBytes: number(
@@ -211,21 +259,19 @@ export function parseLibraryIndex(
   language: LibraryLanguage = 'bn',
 ): LibraryIndex {
   const root = record(rootValue) ?? {}
-  const baseUrl = (
-    optString(root.r2_base_url, '').trim() ||
-    optString(root.base_url, '').trim() ||
-    fallbackBaseUrl
+  const declaredBaseUrl = (
+    optString(root.r2_base_url, '').trim() || optString(root.base_url, '').trim()
   ).replace(/\/+$/, '')
+  const baseUrl = declaredBaseUrl || fallbackBaseUrl.replace(/\/+$/, '')
   const classes: LibraryClassGroup[] = []
-  const classesValue = root.classes ?? root.categories
+  const classesValue = optArray(root.classes, root.categories)
 
   if (array(classesValue).length > 0) {
     array(classesValue).forEach((classValue, classIndex) => {
       const classGroup = record(classValue)
       if (!classGroup || inactive(classGroup)) return
       const classId = text(classGroup.id, `class_${classIndex}`)
-      const classTitle =
-        text(classGroup.title) || text(classGroup.name, trText(language, `Class ${classIndex + 1}`, `শ্রেণী ${classIndex + 1}`))
+      const classTitle = titleOrName(classGroup, trText(language, `Class ${classIndex + 1}`, `শ্রেণী ${classIndex + 1}`))
       classes.push({
         id: classId,
         title: classTitle,
@@ -264,16 +310,16 @@ export function parseLibraryIndex(
     }
   }
 
-  const ttsModels: LibraryTtsModel[] = []
+  const ttsModels: Record<string, LibraryTtsModel> = {}
   const ttsRoot = record(root.tts_models)
   if (ttsRoot) {
     for (const rawKey of Object.keys(ttsRoot)) {
       const langKey = rawKey.trim().toLowerCase()
-      const model = record(ttsRoot[langKey])
+      const model = record(ttsRoot[rawKey])
       if (!model) continue
       const url = resolveFullUrl(optString(model.url, ''), baseUrl)
       if (!url) continue
-      ttsModels.push({
+      ttsModels[langKey] = {
         lang: langKey,
         name: optString(
           model.name,
@@ -284,7 +330,7 @@ export function parseLibraryIndex(
         url,
         version: number(model.version, 1),
         sizeMb: Math.max(1, number(model.size_mb, 35)),
-      })
+      }
     }
   }
 
@@ -299,6 +345,27 @@ export function parseLibraryIndex(
 const CACHE_KEY = 'maxbird_cached_library_index_json'
 const BASE_KEY = 'maxbird_library_r2_base_url'
 
+// LibraryRepository.getCachedIndexSync(): instant offline snapshot for
+// cold open; a corrupt/non-object cache reads as no cache, never throws.
+export function getCachedLibraryIndex(
+  language: LibraryLanguage = 'bn',
+): { index: LibraryIndex; offline: boolean } | null {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY)?.trim()
+    if (!raw || !raw.startsWith('{')) return null
+    return {
+      index: parseLibraryIndex(
+        JSON.parse(raw) as unknown,
+        localStorage.getItem(BASE_KEY) ?? '',
+        language,
+      ),
+      offline: true,
+    }
+  } catch {
+    return null
+  }
+}
+
 export async function fetchLibraryIndex(
   forceRefresh = false,
   language: LibraryLanguage = 'bn',
@@ -306,6 +373,7 @@ export async function fetchLibraryIndex(
   index: LibraryIndex
   offline: boolean
 }> {
+  let failure: Error
   try {
     const response = await fetch(`/api/library/index${forceRefresh ? '?refresh=1' : ''}`, {
       headers: { Accept: 'application/json', 'X-Requested-With': 'MaxBirdWeb' },
@@ -315,42 +383,83 @@ export async function fetchLibraryIndex(
       | (JsonRecord & { error?: string })
       | null
     if (!response.ok || !payload) {
-      throw new Error(payload?.error || `Could not load library (HTTP ${response.status})`)
+      // LibraryRepository.fetchLibraryIndex() error strings.
+      failure = new Error(
+        payload?.error ||
+          (response.status === 404
+            ? trText(
+                language,
+                'No books have been uploaded to the library yet (library_index.json not found).',
+                'অ্যাডমিন অ্যাপ থেকে এখনো লাইব্রেরিতে কোনো বই আপলোড করা হয়নি (library_index.json পাওয়া যায়নি)।',
+              )
+            : trText(
+                language,
+                `Could not load library from server (HTTP ${response.status}).`,
+                `সার্ভার থেকে লাইব্রেরি লোড করা যায়নি (HTTP ${response.status})।`,
+              )),
+      )
+    } else {
+      const baseUrl = response.headers.get('X-Library-R2-Base-Url') ?? ''
+      localStorage.setItem(CACHE_KEY, JSON.stringify(payload))
+      if (baseUrl) localStorage.setItem(BASE_KEY, baseUrl)
+      return { index: parseLibraryIndex(payload, baseUrl, language), offline: false }
     }
-    const baseUrl = response.headers.get('X-Library-R2-Base-Url') ?? ''
-    localStorage.setItem(CACHE_KEY, JSON.stringify(payload))
-    if (baseUrl) localStorage.setItem(BASE_KEY, baseUrl)
-    return { index: parseLibraryIndex(payload, baseUrl, language), offline: false }
-  } catch (error) {
-    const cached = localStorage.getItem(CACHE_KEY)
-    if (cached) {
-      return {
-        index: parseLibraryIndex(
-          JSON.parse(cached) as unknown,
-          localStorage.getItem(BASE_KEY) ?? '',
-          language,
-        ),
-        offline: true,
-      }
-    }
-    throw error
+  } catch {
+    failure = new Error(
+      trText(
+        language,
+        'No internet connection. Showing the last loaded library list.',
+        'ইন্টারনেট সংযোগ পাওয়া যায়নি। ডাউনলোড করা বইগুলো অফলাইনে পড়তে পারবেন।',
+      ),
+    )
   }
+  // Offline fallback: cached index wins and the error is suppressed,
+  // exactly like FetchIndexResult(index = cached, errorMessage = null).
+  const cached = getCachedLibraryIndex(language)
+  if (cached) return cached
+  throw failure
 }
 
-export async function fetchLibraryFileHtml(fileUrl: string): Promise<string> {
-  const response = await fetch(
-    `/api/library/file?url=${encodeURIComponent(fileUrl)}`,
-    {
+// LibraryRepository.fetchOnlineHtmlContent() strings/logic.
+export async function fetchLibraryFileHtml(
+  fileUrl: string,
+  language: LibraryLanguage = 'bn',
+): Promise<string> {
+  const cleanUrl = fileUrl.trim()
+  if (!cleanUrl) {
+    throw new Error(trText(language, 'Book link not found.', 'বইয়ের লিংক পাওয়া যায়নি।'))
+  }
+  let response: Response
+  try {
+    response = await fetch(`/api/library/file?url=${encodeURIComponent(cleanUrl)}`, {
       headers: { Accept: 'text/html,application/xhtml+xml,*/*' },
       credentials: 'same-origin',
-    },
-  )
+    })
+  } catch (error) {
+    const detail = error instanceof Error && error.message ? error.message : null
+    throw new Error(
+      trText(
+        language,
+        `Internet connection failed: ${detail ?? 'Please try again'}`,
+        `ইন্টারনেট সংযোগ ব্যর্থ হয়েছে: ${detail ?? 'আবার চেষ্টা করুন'}`,
+      ),
+    )
+  }
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: string } | null
-    throw new Error(payload?.error || `Failed to load book (HTTP ${response.status})`)
+    throw new Error(
+      payload?.error ||
+        trText(
+          language,
+          `Failed to load book (HTTP ${response.status}).`,
+          `বইটি লোড করা যায়নি (HTTP ${response.status})।`,
+        ),
+    )
   }
   const html = await response.text()
-  if (!html.trim()) throw new Error('The HTML file is empty.')
+  if (!html.trim()) {
+    throw new Error(trText(language, 'The HTML file is empty.', 'HTML ফাইলটি খালি পাওয়া গেছে।'))
+  }
   return html
 }
 

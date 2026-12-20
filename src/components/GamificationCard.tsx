@@ -32,22 +32,22 @@ export default function GamificationCard() {
               {tr(language, 'to next level', 'পরের লেভেল পর্যন্ত')}
             </p>
           </div>
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-2xl bg-white/12 px-4 py-3 backdrop-blur">
+          <div className="grid w-full grid-cols-3 gap-2 text-center sm:w-auto">
+            <div className="min-w-0 rounded-2xl bg-white/12 px-2 py-3 backdrop-blur sm:px-4">
               <Flame className="mx-auto text-orange-400" size={20} />
               <p className="font-display mt-1 text-lg font-extrabold">
                 {language === 'bn' ? `${bnDigits(stats.streakDays, language)} দিন` : `${stats.streakDays}d`}
               </p>
               <p className="text-[11px] font-bold text-white/70">{tr(language, '🔥 Streak', '🔥 স্ট্রিক')}</p>
             </div>
-            <div className="rounded-2xl bg-white/12 px-4 py-3 backdrop-blur">
+            <div className="min-w-0 rounded-2xl bg-white/12 px-2 py-3 backdrop-blur sm:px-4">
               <GraduationCap className="mx-auto text-emerald-400" size={20} />
-              <p className="font-display mt-1 text-lg font-extrabold">{bnDigits(stats.completedLessonsCount, language)}</p>
+              <p className="font-display mt-1 text-lg font-extrabold">{bnDigits(stats.completedLessonsCount, 'bn')}</p>
               <p className="text-[11px] font-bold text-white/70">{tr(language, '🎓 Lessons', '🎓 ক্লাস সম্পন্ন')}</p>
             </div>
-            <div className="rounded-2xl bg-white/12 px-4 py-3 backdrop-blur">
+            <div className="min-w-0 rounded-2xl bg-white/12 px-2 py-3 backdrop-blur sm:px-4">
               <Clapperboard className="mx-auto text-sky-400" size={20} />
-              <p className="font-display mt-1 text-lg font-extrabold">{bnDigits(stats.watchedAnimatedCount, language)}</p>
+              <p className="font-display mt-1 text-lg font-extrabold">{bnDigits(stats.watchedAnimatedCount, 'bn')}</p>
               <p className="text-[11px] font-bold text-white/70">{tr(language, '🎬 Animated', '🎬 অ্যানিমেশন')}</p>
             </div>
           </div>

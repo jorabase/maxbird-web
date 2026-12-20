@@ -2,7 +2,7 @@
 // Candidate order, GraphQL operations, practice-MCQ fallback, submit payloads,
 // performance/solution fallback order and local summary direction match Android.
 import { shikhoApi } from './api'
-import { cleanChapterTitle, examSessionId, isLessonExam, type StudentLessonItem } from './lessons'
+import { cleanChapterTitle, isLessonExam, type StudentLessonItem } from './lessons'
 import {
   indexToBengaliLetter,
   isAnswerCorrect,
@@ -81,14 +81,16 @@ function distinct(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))]
 }
 
+// Android loadExamInfo/startExamQuestions directCandidates, exact order:
+// sessionId, lessonId, cachedLesson.content_id, cachedLesson.session_id.
+// (The caller already derives context.sessionId via the exam-session chain;
+// live_class.session_id is not a direct candidate in Android.)
 function directCandidates(context: ChapterExamContext): string[] {
   return distinct([
     context.sessionId,
-    context.lesson ? examSessionId(context.lesson) : undefined,
     context.lessonId,
     context.lesson?.content_id,
     context.lesson?.session_id,
-    context.lesson?.live_class?.session_id,
   ])
 }
 
@@ -105,6 +107,8 @@ function isModelTestLesson(lesson: StudentLessonItem): boolean {
   )
 }
 
+// Android ApiModels.isLiveExam: !isModelTest && (LiveExam || content_type
+// contains Exam || class_type/type contains LiveExam || isExam).
 function isLiveExamLesson(lesson: StudentLessonItem): boolean {
   return (
     !isModelTestLesson(lesson) &&
@@ -126,8 +130,10 @@ function siblingCandidates(context: ChapterExamContext): string[] {
         isLiveExamLesson(second) || second.content_type?.toLowerCase() === 'liveexam' ? 1 : 0
       return secondLive - firstLive
     })
+  // Android findSiblingLiveExamCandidateIds per-lesson order:
+  // session_id, content_id, id.
   return distinct(
-    lessons.flatMap((lesson) => [examSessionId(lesson), lesson.session_id, lesson.live_class?.session_id, lesson.content_id, lesson.id]),
+    lessons.flatMap((lesson) => [lesson.session_id, lesson.content_id, lesson.id]),
   )
 }
 
@@ -153,7 +159,6 @@ async function queryLiveExamInfo(candidateId: string): Promise<LiveExamSessionDe
       'GetLiveExamInfo',
       `query GetLiveExamInfo($session_id: String!) {
         liveExamSession(id: $session_id) {
-          id
           start_time
           end_time
           title
@@ -237,8 +242,8 @@ export async function loadChapterExamInfo(
           end_time: context.lesson?.end_time,
           title: session.title?.trim() || context.examTitle,
           markdown_version: 2,
-          chapters: [{ id: context.chapterId, name: context.chapterName || 'অধ্যায়', no: '1' }],
-          subject: { display: context.subjectTitle || 'বিষয়' },
+          chapters: [{ id: context.chapterId, name: context.chapterName, no: '1' }],
+          subject: { display: context.subjectTitle },
           total_number_of_question: preloadedQuestions.length,
         }
         break
@@ -251,8 +256,20 @@ export async function loadChapterExamInfo(
       end_time: context.lesson?.end_time,
       title: context.examTitle,
       markdown_version: 2,
-      chapters: [{ id: context.chapterId, name: context.chapterName || context.examTitle, no: '1' }],
-      subject: { display: context.subjectTitle || 'বিষয়' },
+      chapters: [
+        {
+          id: context.chapterId,
+          // Android effChapterName: chapterName, else live_class chapter,
+          // else cleanChapterTitle(examTitle); info name falls back to title.
+          name:
+            context.chapterName ||
+            context.lesson?.live_class?.chapter_name ||
+            cleanChapterTitle(context.examTitle) ||
+            context.examTitle,
+          no: '1',
+        },
+      ],
+      subject: { display: context.subjectTitle },
       total_number_of_question: 25,
     }
   }
@@ -638,8 +655,16 @@ export async function loadChapterExamPerformance(input: {
     for (const question of input.questions) {
       const given = question.id ? input.answers[question.id] ?? '' : ''
       if (!given.trim()) unanswered += 1
-      else if (isExamAnswerCorrect(given, deduceCorrectOption(question, given))) correct += 1
-      else incorrect += 1
+      else {
+        const correctOption = deduceCorrectOption(question, given)
+        // No direct/solution evidence: Android counts against a guessed
+        // index-0 answer; the web counts it as neither correct nor wrong
+        // instead of inventing a verdict.
+        if (correctOption.trim()) {
+          if (isExamAnswerCorrect(given, correctOption)) correct += 1
+          else incorrect += 1
+        }
+      }
     }
     summary = {
       correct_ans: String(correct),
@@ -666,7 +691,7 @@ async function fetchSolutions(sessionId: string): Promise<ExamAnswerSolutionItem
       `query GetLiveExamSolutions($exam_session_id: String!) {
         acpLiveExamResultHistory(exam_session_id: $exam_session_id) {
           answers {
-            question { id title solution markdown_version correct_option mcq_options { description no } }
+            question { id title solution markdown_version correct_option }
             given_ans
           }
         }

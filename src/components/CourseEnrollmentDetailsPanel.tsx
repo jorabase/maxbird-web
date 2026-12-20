@@ -109,17 +109,17 @@ export default function CourseEnrollmentDetailsPanel({
           phases = fetched.length
             ? fetched.map((phase) => ({
                 title: phase.title ?? tr(language, 'Quarter', 'কোয়ার্টার'),
-                isEnrolled: phase.has_enrolment ?? true,
+                isEnrolled: phase.has_enrolment ?? false,
               }))
             : [
                 {
                   title: tr(language, 'Full Course', 'ফুল কোর্স'),
-                  isEnrolled: true,
+                  isEnrolled: false,
                 },
               ]
         } catch {
           phases = [
-            { title: tr(language, 'Full Course', 'ফুল কোর্স'), isEnrolled: true },
+            { title: tr(language, 'Full Course', 'ফুল কোর্স'), isEnrolled: false },
           ]
         }
         programs.push({

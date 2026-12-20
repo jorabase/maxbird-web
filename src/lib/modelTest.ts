@@ -22,16 +22,84 @@ export interface ModelTestContext {
   userActivityState?: string
   startTime?: string
   endTime?: string
+  accessLevel?: string
+  isLocked?: boolean
+}
+
+/** Locked stays locked: access_level/is_locked are never rewritten. */
+export function isModelTestLocked(
+  context?: Pick<ModelTestContext, 'accessLevel' | 'isLocked'> | null,
+): boolean {
+  return context?.isLocked === true || context?.accessLevel?.trim().toLowerCase() === 'locked'
+}
+
+// Browser-local model-test state is non-offline only: navigation context
+// (sessionStorage) and server-confirmed completion IDs (localStorage).
+// There is deliberately no offline answer queue (Android
+// offline_model_test_answers is excluded on web) and no answers, tokens,
+// PINs or credentials are ever persisted. Both stores are bound to the
+// signed-in account (owner = session user_id) so state left behind by a
+// previous account — e.g. a session that expired without the logout wipe
+// in App.tsx — is rejected instead of trusted. Legacy unbound values are
+// discarded; the server re-derives completion on the next check.
+let cachedOwnerId: string | null = null
+async function currentOwnerId(): Promise<string | null> {
+  try {
+    const session = await shikhoApi.session()
+    cachedOwnerId = session.authenticated && session.user_id?.trim() ? session.user_id.trim() : null
+  } catch {
+    cachedOwnerId = null
+  }
+  return cachedOwnerId
 }
 
 const CONTEXT_KEY = 'maxbird_model_test_context'
-export function saveModelTestContext(context: ModelTestContext): void {
-  try { sessionStorage.setItem(CONTEXT_KEY, JSON.stringify(context)) } catch { /* private mode */ }
+// Whitelist the persisted fields so a caller passing extra properties at
+// runtime can never smuggle tokens/answers into sessionStorage.
+function sanitizeModelTestContext(context: ModelTestContext): ModelTestContext {
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
+  return {
+    modelTestId: text(context.modelTestId) ?? '',
+    lessonId: text(context.lessonId),
+    mcqSessionId: text(context.mcqSessionId),
+    cqSessionId: text(context.cqSessionId),
+    isPractice: context.isPractice === true ? true : undefined,
+    programId: text(context.programId),
+    phaseId: text(context.phaseId),
+    subjectCode: text(context.subjectCode),
+    subjectTitle: text(context.subjectTitle),
+    subjectColor: text(context.subjectColor) ?? null,
+    title: text(context.title),
+    userActivityState: text(context.userActivityState),
+    startTime: text(context.startTime),
+    endTime: text(context.endTime),
+    accessLevel: text(context.accessLevel),
+    isLocked: context.isLocked === true ? true : undefined,
+  }
 }
-export function loadModelTestContext(): ModelTestContext | null {
+export function saveModelTestContext(context: ModelTestContext): void {
+  const clean = sanitizeModelTestContext(context)
+  if (!clean.modelTestId) return
+  const write = (owner: string | null) => {
+    if (!owner) return
+    try { sessionStorage.setItem(CONTEXT_KEY, JSON.stringify({ owner, context: clean })) } catch { /* private mode */ }
+  }
+  // Synchronous write when the owner is already known (pagehide/visibility
+  // saves cannot wait on a fetch); a stale owner only makes load reject it.
+  if (cachedOwnerId) write(cachedOwnerId)
+  else void currentOwnerId().then(write)
+}
+export async function loadModelTestContext(): Promise<ModelTestContext | null> {
   try {
     const raw = sessionStorage.getItem(CONTEXT_KEY)
-    return raw ? (JSON.parse(raw) as ModelTestContext) : null
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { owner?: unknown; context?: ModelTestContext }
+    const owner = await currentOwnerId()
+    if (!owner || parsed.owner !== owner || !parsed.context?.modelTestId) {
+      sessionStorage.removeItem(CONTEXT_KEY)
+      return null
+    }
+    return sanitizeModelTestContext(parsed.context)
   } catch { return null }
 }
 
@@ -64,6 +132,12 @@ export function modelTestContextFromLesson(
     phaseId: extra.phaseId ?? lesson.phase_id ?? undefined,
     subjectCode: extra.subjectCode ?? lesson.subject_code ?? lesson.subject_id ?? undefined,
     subjectTitle: extra.subjectTitle ?? lesson.subject_name ?? undefined,
+    accessLevel: extra.accessLevel ?? lesson.access_level ?? undefined,
+    isLocked:
+      extra.isLocked ??
+      (lesson.is_locked === true || lesson.access_level?.trim().toLowerCase() === 'locked'
+        ? true
+        : undefined),
   }
 }
 
@@ -170,6 +244,7 @@ export function dashboardModelTestStatus(lesson: StudentLessonItem, now = Date.n
 
 export interface ModelTestStage {
   id?: string | null
+  name?: string | null
   allocated_exam_duration?: number | null
   exam_duration?: number | null
   no_of_questions?: number | null
@@ -187,6 +262,9 @@ export interface ModelTestInfo {
   exam_date?: string | null
   exam_end_time?: string | null
   exam_category?: string | null
+  mandatory_subjects?: unknown
+  sessions_to_answer?: number | null
+  exam_group_logic?: unknown
   type?: string | null
   is_completed?: boolean | null
   is_missed?: boolean | null
@@ -197,9 +275,9 @@ export interface ModelTestInfo {
   cq_duration_minutes?: number | null
   stages?: ModelTestStage[] | null
   stage_grouping?: {
-    cq_grouping?: { stages?: ModelTestStage[] | null } | null
-    cq_or_mcq_grouping?: { stages?: ModelTestStage[] | null } | null
-    mcq_grouping?: { stages?: ModelTestStage[] | null } | null
+    cq_grouping?: { exam_stage_sequence?: unknown; sessions_to_answer?: number | null; stages?: ModelTestStage[] | null } | null
+    cq_or_mcq_grouping?: { exam_stage_sequence?: unknown; sessions_to_answer?: number | null; stages?: ModelTestStage[] | null } | null
+    mcq_grouping?: { exam_stage_sequence?: unknown; sessions_to_answer?: number | null; stages?: ModelTestStage[] | null } | null
   } | null
   exam_slots?: Array<{ name?: string | null; start_time?: string | null }> | null
   subjects?: Array<{ code?: string | null; color_code?: string | null; display_bn?: string | null; parent_code?: string | null; group?: string | null }> | null
@@ -300,19 +378,30 @@ export async function fetchModelTestInfo(modelTestId: string): Promise<ModelTest
   )
   const raw = data.modelTest ?? data.getModelTestInfo
   if (!raw) throw new Error('Model Test details not found')
-  const mcqStage = raw.stages?.find((stage) => stage.type?.toUpperCase() === 'MCQ')
-  const cqStage = raw.stages?.find((stage) => stage.type?.toUpperCase() === 'CQ')
+  // Android counts/durations come from stages; stage_grouping is the
+  // ViewModel's stage-id fallback, so use its real counts/durations only
+  // when the top-level stage is absent. Missing values stay null.
+  const mcqStage =
+    raw.stages?.find((stage) => stage.type?.toUpperCase() === 'MCQ') ??
+    raw.stage_grouping?.mcq_grouping?.stages?.find((stage) => stage.type?.toUpperCase() === 'MCQ') ??
+    raw.stage_grouping?.mcq_grouping?.stages?.[0]
+  const cqStage =
+    raw.stages?.find((stage) => stage.type?.toUpperCase() === 'CQ') ??
+    raw.stage_grouping?.cq_grouping?.stages?.find((stage) => stage.type?.toUpperCase() === 'CQ') ??
+    raw.stage_grouping?.cq_grouping?.stages?.[0]
   const baseDate = raw.exam_date?.slice(0, 10)
   const validBaseDate = baseDate?.length === 10 && baseDate.includes('-') ? baseDate : null
   const slotStart = raw.exam_slots?.[0]?.start_time?.trim()
   const rawEnd = (raw.exam_end_time ?? raw.end_time)?.trim()
+  const rawStart = raw.start_time?.trim() ? raw.start_time : undefined
+  const rawEndFull = raw.end_time?.trim() ? raw.end_time : undefined
   const startTime =
-    raw.start_time && raw.start_time.length > 10 ? raw.start_time
+    rawStart && rawStart.length > 10 ? rawStart
     : validBaseDate && slotStart && !slotStart.includes('-') ? `${validBaseDate}T${slotStart}+06:00`
     : slotStart && slotStart.length > 10 ? slotStart
-    : raw.start_time || (validBaseDate ? `${validBaseDate}T00:00:00+06:00` : slotStart)
+    : rawStart || (validBaseDate ? `${validBaseDate}T00:00:00+06:00` : slotStart)
   const endTime =
-    raw.end_time && raw.end_time.length > 10 ? raw.end_time
+    rawEndFull && rawEndFull.length > 10 ? rawEndFull
     : validBaseDate && rawEnd && !rawEnd.includes('-') ? `${validBaseDate}T${rawEnd}+06:00`
     : rawEnd && rawEnd.length > 10 ? rawEnd
     : validBaseDate ? `${validBaseDate}T23:59:59+06:00` : rawEnd
@@ -328,6 +417,17 @@ export async function fetchModelTestInfo(modelTestId: string): Promise<ModelTest
   }
 }
 
+export async function fetchModelTestStages(modelTestId: string): Promise<ModelTestStage[]> {
+  const data = await graphql<{ modelTest?: { stages?: ModelTestStage[] }; getModelTestStages?: ModelTestStage[] }>(
+    'GetModelTestStages',
+    `query GetModelTestStages($id: String!) {
+      modelTest(id: $id) { stages { title type id } }
+    }`,
+    { id: modelTestId },
+  )
+  return data.modelTest?.stages ?? data.getModelTestStages ?? []
+}
+
 export interface ModelTestSessionStage {
   type?: string | null; is_running?: boolean | null; is_completed?: boolean | null
   session_id?: string | null; start_time?: string | null; end_time?: string | null
@@ -337,10 +437,14 @@ export interface ModelTestSession {
   mcq_session_id?: string | null; cq_session_id?: string | null; session_id?: string | null
 }
 export function effectiveMcqSessionId(session?: ModelTestSession | null): string {
+  // ModelTestSessionResult.getEffectiveMcqSessionId, then the ViewModel's
+  // session.id fallback. Android's final modelTestId fallback is a
+  // fabricated session ID and is deliberately not ported.
   return (
     session?.stages?.find((stage) => stage.type?.toUpperCase() === 'MCQ')?.session_id ??
     session?.mcq_session_id ??
     session?.session_id ??
+    session?.id ??
     ''
   )
 }
@@ -381,25 +485,46 @@ export async function createModelTestSession(input: {
 }
 
 const COMPLETED_KEY = 'maxbird_model_test_completed'
-export function markModelTestCompletedLocally(modelTestId: string): void {
-  if (!modelTestId.trim()) return
+function readCompletedIds(owner: string): Set<string> {
   try {
-    const ids = new Set(JSON.parse(localStorage.getItem(COMPLETED_KEY) ?? '[]') as string[])
+    const parsed = JSON.parse(localStorage.getItem(COMPLETED_KEY) ?? 'null') as
+      | { owner?: unknown; ids?: unknown }
+      | null
+    if (!parsed || parsed.owner !== owner || !Array.isArray(parsed.ids)) {
+      // Legacy unbound array or another account's mark: never trust it.
+      if (parsed) localStorage.removeItem(COMPLETED_KEY)
+      return new Set()
+    }
+    return new Set(parsed.ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))
+  } catch { return new Set() }
+}
+function writeCompletedId(owner: string, modelTestId: string): void {
+  try {
+    const ids = readCompletedIds(owner)
     ids.add(modelTestId)
-    localStorage.setItem(COMPLETED_KEY, JSON.stringify([...ids]))
+    localStorage.setItem(COMPLETED_KEY, JSON.stringify({ owner, ids: [...ids] }))
   } catch { /* private mode */ }
 }
-export function isModelTestCompletedLocally(modelTestId: string): boolean {
-  if (!modelTestId.trim()) return false
-  try {
-    return (JSON.parse(localStorage.getItem(COMPLETED_KEY) ?? '[]') as string[]).includes(modelTestId)
-  } catch { return false }
+export function markModelTestCompletedLocally(modelTestId: string): void {
+  if (!modelTestId.trim()) return
+  // Only ever called after a server-confirmed final submit; bind the mark
+  // to the account the server just confirmed. If the session cannot be
+  // verified the mark is skipped — the next completion check re-derives
+  // it from the server, so nothing is fabricated offline.
+  void currentOwnerId().then((owner) => {
+    if (owner) writeCompletedId(owner, modelTestId)
+  })
 }
 
 export async function checkModelTestCompletionStatus(modelTestId: string, lessonId?: string | null): Promise<boolean> {
   // Android: local completed mark short-circuits; a server-confirmed
   // completion is marked locally; errors fall back to the local mark.
-  if (isModelTestCompletedLocally(modelTestId)) return true
+  // Web keeps that only for a mark bound to the currently signed-in
+  // account; an unverifiable session trusts nothing local (offline is
+  // excluded, so no fabricated completion).
+  const owner = await currentOwnerId()
+  if (!owner) return false
+  if (readCompletedIds(owner).has(modelTestId)) return true
   try {
   const data = await graphql<{ getModelTestSession?: ModelTestSession; getModelTestSessions?: ModelTestSession }>(
     'GetModelTestSessions',
@@ -414,10 +539,10 @@ export async function checkModelTestCompletionStatus(modelTestId: string, lesson
   const isDone =
     session?.is_final_submitted === true ||
     session?.stages?.some((stage) => stage.is_completed === true) === true
-  if (isDone) markModelTestCompletedLocally(modelTestId)
+  if (isDone) writeCompletedId(owner, modelTestId)
   return isDone
   } catch {
-    return isModelTestCompletedLocally(modelTestId)
+    return readCompletedIds(owner).has(modelTestId)
   }
 }
 
@@ -479,13 +604,14 @@ export async function fetchMcqInfoOfModelTest(sessionId: string): Promise<McqExa
     { session_id: sessionId },
   )
   const session = data.getMcqSession?.session
-  if (!session?.questions?.length) throw new Error('MCQ questions could not be loaded from server')
+  const rawQuestions = (session?.questions ?? []).filter((question) => question.id?.trim())
+  if (!session || !rawQuestions.length) throw new Error('MCQ questions could not be loaded from server')
   const answered = new Map((session.question_answer ?? []).map((item) => [item.id, item.given_ans]))
   return {
     sessionId,
     title: session.title,
     expiryTime: session.expiry_time,
-    questions: session.questions.map((question, questionIndex) => {
+    questions: rawQuestions.map((question, questionIndex) => {
       const options = (question.mcq_options ?? []).map((option, index) => ({
         index,
         letter: option.no?.trim() || String.fromCharCode(65 + index),
@@ -501,7 +627,8 @@ export async function fetchMcqInfoOfModelTest(sessionId: string): Promise<McqExa
         title: question.title?.trim() || `Question ${questionIndex + 1}`,
         questionNo: question.question_no,
         options,
-        userSelectedOption: selected != null && selected >= 0 ? selected : null,
+        userSelectedOption:
+          selected != null && selected >= 0 && selected < options.length ? selected : null,
       }
     }),
   }
@@ -513,9 +640,10 @@ export async function submitModelTestMcq(input: {
   isFinalSubmitted: boolean
   isTimeout?: boolean
 }): Promise<void> {
+  if (!input.sessionId.trim()) throw new Error('MCQ session was not returned by server')
   const submitTime = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
   const answers = Object.entries(input.answers)
-    .filter(([, index]) => index >= 0)
+    .filter(([id, index]) => id.trim() && Number.isInteger(index) && index >= 0 && index < 26)
     .map(([id, index]) => ({ id, given_ans: String.fromCharCode(65 + index), submit_time: submitTime }))
   const data = await graphql<{ submitMcqSession?: { session?: { id?: string } } }>(
     'SubmitMcqOfModelQuestion',
@@ -544,13 +672,18 @@ export async function fetchMcqResultMinimal(sessionId: string): Promise<McqMinim
     { sessionId },
   )
   const result = data.getMcqSessionMinimumResult
-  if (!result || (result.total == null && result.total_questions == null)) {
+  const correct = result?.correct ?? result?.correct_answers
+  const total = result?.total ?? result?.total_questions
+  // Android defaults missing correct/total to 0/30; a missing score is
+  // unavailable here, never fabricated.
+  if (
+    correct == null || total == null ||
+    !Number.isFinite(correct) || !Number.isFinite(total) ||
+    total <= 0 || correct < 0 || correct > total
+  ) {
     throw new Error('MCQ result is not available yet')
   }
-  return {
-    correct: result.correct ?? result.correct_answers ?? 0,
-    total: result.total ?? result.total_questions ?? 0,
-  }
+  return { correct, total }
 }
 
 export interface CqSubQuestion { key: string; question: string; marks?: number | null }
@@ -580,6 +713,9 @@ type RawCqSession = {
 }
 
 function numberOrNull(value: unknown): number | null {
+  // Number(null) is 0, which would fabricate marks/durations/counts.
+  if (value == null || typeof value === 'boolean') return null
+  if (typeof value === 'string' && !value.trim()) return null
   const parsed = typeof value === 'number' ? value : Number(value)
   return Number.isFinite(parsed) ? parsed : null
 }
@@ -641,16 +777,16 @@ export async function fetchCqInfoOfModelTest(sessionId: string): Promise<CqSessi
 }
 
 export interface ModelTestPreResult {
-  title?: string; subjectName?: string; grade?: string; rank?: number | null
+  title?: string; subjectId?: string; subjectName?: string; grade?: string
   mcqScore?: number | null; mcqTotal?: number | null; cqScore?: number | null; cqTotal?: number | null
   totalScore?: number | null; totalMarks?: number | null; accuracy?: number | null
-  stages: Array<{ title?: string; type?: string; sessionId?: string; correct?: number | null; incorrect?: number | null; marksObtained?: number | null; totalMarks?: number | null; totalQuestion?: number | null; isPassed?: boolean | null }>
+  stages: Array<{ title?: string; type?: string; sessionId?: string; startTime?: string | null; endTime?: string | null; isRunning?: boolean | null; correct?: number | null; incorrect?: number | null; marksObtained?: number | null; totalMarks?: number | null; totalQuestion?: number | null; isPassed?: boolean | null }>
 }
 export async function fetchModelTestPreResult(modelTestId: string): Promise<ModelTestPreResult> {
   const data = await graphql<{ getModelTestPreResult?: {
-    title?: string; subject_name?: string; rank?: number
+    title?: string; subject_id?: string; subject_name?: string
     result?: { cq_obtained_marks?: number; cq_total_marks?: number; grade?: string; mcq_obtained_marks?: number; mcq_total_marks?: number }
-    stages?: Array<{ result?: { correct_answer?: number; incorrect_answer?: number; marks_obtained?: number; is_passed?: boolean; total_marks?: number; total_question?: number; id?: string }; title?: string; type?: string; session_id?: string }>
+    stages?: Array<{ result?: { correct_answer?: number; incorrect_answer?: number; marks_obtained?: number; is_passed?: boolean; total_marks?: number; total_question?: number; id?: string }; title?: string; type?: string; session_id?: string; start_time?: string; end_time?: string; is_running?: boolean }>
   } }>(
     'GetModelTestPreResult',
     `query GetModelTestPreResult($id: String!) {
@@ -669,14 +805,16 @@ export async function fetchModelTestPreResult(modelTestId: string): Promise<Mode
   const mcqTotal = raw.result?.mcq_total_marks ?? null
   const cqScore = raw.result?.cq_obtained_marks ?? null
   const cqTotal = raw.result?.cq_total_marks ?? null
-  const totalScore = mcqScore != null || cqScore != null ? (mcqScore ?? 0) + (cqScore ?? 0) : null
-  const totalMarks = mcqTotal != null || cqTotal != null ? (mcqTotal ?? 0) + (cqTotal ?? 0) : null
+  // A partial (MCQ-only or CQ-only) sum is not an overall score.
+  const totalScore = mcqScore != null && cqScore != null ? mcqScore + cqScore : null
+  const totalMarks = mcqTotal != null && cqTotal != null ? mcqTotal + cqTotal : null
   return {
-    title: raw.title, subjectName: raw.subject_name, grade: raw.result?.grade, rank: raw.rank ?? null,
+    title: raw.title, subjectId: raw.subject_id, subjectName: raw.subject_name, grade: raw.result?.grade,
     mcqScore, mcqTotal, cqScore, cqTotal, totalScore, totalMarks,
     accuracy: totalScore != null && totalMarks ? (totalScore / totalMarks) * 100 : null,
     stages: (raw.stages ?? []).map((stage) => ({
       title: stage.title, type: stage.type, sessionId: stage.session_id,
+      startTime: stage.start_time, endTime: stage.end_time, isRunning: stage.is_running,
       correct: stage.result?.correct_answer, incorrect: stage.result?.incorrect_answer,
       marksObtained: stage.result?.marks_obtained, totalMarks: stage.result?.total_marks,
       totalQuestion: stage.result?.total_question, isPassed: stage.result?.is_passed,
@@ -731,7 +869,7 @@ export async function fetchModelTestMcqFeedback(sessionId: string): Promise<Mode
       ? normalizeToOptionIndex(given) ?? options.findIndex((option) => option.letter.toLowerCase() === given.toLowerCase())
       : null
     const solution = question.solution?.trim() || question.description?.trim() || undefined
-    const correctOption = resolveCorrectOptionIndex({
+    const resolvedCorrect = resolveCorrectOptionIndex({
       directCorrectOption: question.correct_option ?? answer?.correct_ans,
       ansCorrectOption: answer?.correct_ans,
       solutionText: solution,
@@ -739,14 +877,23 @@ export async function fetchModelTestMcqFeedback(sessionId: string): Promise<Mode
       userSelectedOptionIndex: userOption != null && userOption >= 0 ? userOption : null,
       isUserMarkedCorrectByServer: answer?.is_correct,
     })
+    const correctOption =
+      resolvedCorrect != null && resolvedCorrect >= 0 && resolvedCorrect < options.length
+        ? resolvedCorrect
+        : null
+    const validUserOption =
+      userOption != null && userOption >= 0 && userOption < options.length ? userOption : null
     return {
       id: question.id,
       questionNo: question.question_no,
       title: question.title?.trim() || baseTitles.get(question.id)?.trim() || `Question ${index + 1}`,
       options,
-      userOption: userOption != null && userOption >= 0 ? userOption : null,
+      userOption: validUserOption,
       correctOption,
-      isCorrect: userOption == null || userOption < 0 ? null : answer?.is_correct ?? (correctOption == null ? null : userOption === correctOption),
+      isCorrect:
+        validUserOption == null
+          ? null
+          : answer?.is_correct ?? (correctOption == null ? null : validUserOption === correctOption),
       solution,
       solutionImage: question.solution_img,
     }
@@ -823,6 +970,9 @@ export interface PreSignedUrlItem { id?: string; name?: string; extension?: stri
 export async function fetchPreSignedUrlList(input: {
   examId: string; modelTestId: string; fileNames: string[]
 }): Promise<PreSignedUrlItem[]> {
+  if (!input.examId.trim() || !input.modelTestId.trim() || !input.fileNames.length) {
+    throw new Error('CQ upload information is not available')
+  }
   const data = await graphql<{ getPreSignedUrlList?: { data?: PreSignedUrlItem[] } }>(
     'GetPreSignedUrlList',
     `query GetPreSignedUrlList($exam_id: String!, $file_info: [PreSignedUrlInput]!, $model_test_id: String!) {
@@ -839,7 +989,7 @@ export async function fetchPreSignedUrlList(input: {
   return data.getPreSignedUrlList?.data ?? []
 }
 
-export async function uploadCqPageToS3(uploadUrl: string, file: File): Promise<void> {
+export async function uploadCqPageToS3(uploadUrl: string, file: Blob): Promise<void> {
   const response = await fetch(uploadUrl, {
     method: 'PUT',
     headers: { 'Content-Type': 'image/jpeg' },
@@ -852,6 +1002,16 @@ export async function submitCqQuestionAnswer(input: {
   sessionId: string; questionId: string
   givenAnswers: Array<{ page_no: number; file_id: string; upload_status: string }>
 }): Promise<CqSessionInfo> {
+  if (!input.sessionId.trim() || !input.questionId.trim()) {
+    throw new Error('CQ session was not returned by server')
+  }
+  // An empty given_answers list is Android's clear-pages payload; every
+  // non-empty entry must carry a real server file ID.
+  for (const page of input.givenAnswers) {
+    if (!Number.isInteger(page.page_no) || page.page_no < 1 || !page.file_id.trim()) {
+      throw new Error('A saved page is missing its file ID')
+    }
+  }
   const submitTime = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
   const data = await graphql<{ submitCqSession?: { message?: string; session?: RawCqSession } }>(
     'SubmitCqSession',

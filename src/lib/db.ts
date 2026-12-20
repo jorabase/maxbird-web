@@ -73,6 +73,12 @@ class MaxBirdDatabase extends Dexie {
       videoPlaybackProgress: 'videoKey, lessonId, courseId, lastWatchedTimestamp',
       leaderboardStudents: 'id, programId, phaseId, subjectId, rank, userId, updatedAt',
     })
+    // Android LeaderboardStudentEntity indices: (programId, phaseId, rank),
+    // name, phone, college. subjectId/userId kept for web cache lookups.
+    this.version(2).stores({
+      leaderboardStudents:
+        'id, [programId+phaseId+rank], programId, phaseId, subjectId, rank, userId, name, phone, college, updatedAt',
+    })
   }
 }
 
@@ -121,4 +127,60 @@ export async function markLessonCompleted(item: Partial<CompletedItem> & { itemI
   try {
     localStorage.setItem(COMPLETED_LESSONS_KEY, JSON.stringify([...ids]))
   } catch { /* browser-local only */ }
+}
+
+/** SavedItemDao.getAllSavedItems: ORDER BY timestamp DESC. */
+export async function getAllSavedItems(): Promise<SavedItem[]> {
+  return db.savedItems.orderBy('timestamp').reverse().toArray().catch(() => [])
+}
+
+/** SavedItemDao.getSavedItemsByType: WHERE type = :type ORDER BY timestamp DESC. */
+export async function getSavedItemsByType(type: string): Promise<SavedItem[]> {
+  const rows = await getAllSavedItems()
+  return rows.filter((item) => item.type === type)
+}
+
+/** SavedItemDao.getAllSavedItemIds. */
+export async function getAllSavedItemIds(): Promise<string[]> {
+  return db.savedItems.toCollection().primaryKeys().catch(() => []) as Promise<string[]>
+}
+
+/** CompletedItemDao.getAllCompletedItems: ORDER BY completedAt DESC. */
+export async function getAllCompletedItems(): Promise<CompletedItem[]> {
+  return db.completedItems.orderBy('completedAt').reverse().toArray().catch(() => [])
+}
+
+/** CompletedItemRepository.isItemCompleted (DB ∪ session set). */
+export async function isItemCompleted(itemId: string): Promise<boolean> {
+  if (!itemId?.trim()) return false
+  if (getSessionCompletedLessonIds().has(itemId)) return true
+  return Boolean(await db.completedItems.get(itemId).catch(() => undefined))
+}
+
+/** CompletedItemDao.removeCompleted + session set removal. */
+export async function removeCompleted(itemId: string): Promise<void> {
+  if (!itemId?.trim()) return
+  await db.completedItems.delete(itemId).catch(() => undefined)
+  const ids = getSessionCompletedLessonIds()
+  ids.delete(itemId)
+  try {
+    localStorage.setItem(COMPLETED_LESSONS_KEY, JSON.stringify([...ids]))
+  } catch { /* browser-local only */ }
+}
+
+/**
+ * Account isolation on logout/session-expiry: clear every account-scoped
+ * Dexie table (saved/completed/video progress/leaderboard cache) so the
+ * next account on this browser never sees the previous account's data.
+ * Device approval, language, theme and wallpaper are not in Dexie and
+ * survive, matching the product rule. Downloads/offline tables do not
+ * exist on web (excluded).
+ */
+export async function clearAccountDatabase(): Promise<void> {
+  await Promise.all([
+    db.savedItems.clear().catch(() => undefined),
+    db.completedItems.clear().catch(() => undefined),
+    db.videoPlaybackProgress.clear().catch(() => undefined),
+    db.leaderboardStudents.clear().catch(() => undefined),
+  ])
 }

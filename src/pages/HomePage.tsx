@@ -26,6 +26,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { shikhoApi } from '../lib/api'
+import { formatAvatarUrl } from '../lib/avatar'
 import {
   fetchAcademicPrograms,
   fetchCourseCommerceStatus,
@@ -408,7 +409,8 @@ export default function HomePage({
     ? continueItem.totalDurationMs > 0
       ? Math.min(0.99, Math.max(0.03, continueItem.lastPositionMs / continueItem.totalDurationMs))
       : continueItem.percentage > 0
-        // Web stores percentage 0..100 (Android Room: 0..1 fraction).
+        // Entity percentage is a 0..1 fraction; >1 tolerated for rows
+        // written by earlier web builds that stored 0..100.
         ? Math.min(0.99, Math.max(0.03, continueItem.percentage > 1 ? continueItem.percentage / 100 : continueItem.percentage))
         : 0.12
     : 0
@@ -440,7 +442,7 @@ export default function HomePage({
             >
               <span className="home5-avatar-inner">
                 {profile?.avatar ? (
-                  <img alt="" className="h-full w-full object-cover" src={profile.avatar} />
+                  <img alt="" className="h-full w-full object-cover" src={formatAvatarUrl(profile.avatar, displayName)} />
                 ) : (
                   <span className="home5-avatar-fallback">{(displayName.trim()[0] ?? 'U').toUpperCase()}</span>
                 )}
@@ -562,7 +564,7 @@ export default function HomePage({
                     <span className="muted mt-2 flex flex-wrap items-center gap-1.5 text-sm font-semibold">
                       <Clock3 size={14} /> {continueRemaining}
                       <span aria-hidden>•</span>
-                      <span className="font-extrabold text-[#0284C7] dark:text-sky-400">{digits(continuePercent, language)}%</span>
+                      <span className="font-extrabold text-[#0284C7] dark:text-sky-400">{digits(continuePercent, 'bn')}%</span>
                     </span>
                   </span>
                   <span className="home5-play" aria-label={tr(language, 'Resume Class', 'ক্লাস চালু করুন')}>

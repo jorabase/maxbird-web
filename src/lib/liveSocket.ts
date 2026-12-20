@@ -278,6 +278,22 @@ export class LiveClassSocket {
 
   connect(): void {
     if (!this.token.trim()) return
+    const role = this.currentPeerRole.toLowerCase()
+    if (
+      role === 'teacher' ||
+      role.includes('host') ||
+      role.includes('instructor') ||
+      role.includes('moderator')
+    ) {
+      this.emit({
+        connected: false,
+        error: this.tr(
+          'Failed to fetch live class token',
+          'লাইভ ক্লাস টোকেন সংগ্রহে ত্রুটি হয়েছে',
+        ),
+      })
+      return
+    }
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
     try {
@@ -345,6 +361,8 @@ export class LiveClassSocket {
       // Socket already closed.
     }
     this.socket = null
+    for (const callback of this.pendingChatCallbacks.values()) callback(false)
+    this.pendingChatCallbacks.clear()
     this.pendingRpc.clear()
     this.recentlySentClientMsgIds.clear()
     this.processedIncomingMsgIds.clear()

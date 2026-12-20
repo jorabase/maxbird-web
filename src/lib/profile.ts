@@ -2,6 +2,7 @@
 // GraphQL operations, variables, validation and save order match Android:
 // name first (non-fatal), other fields second, school third (non-fatal).
 import { shikhoApi } from './api'
+import { tr, type AppLanguage } from './preferences'
 
 export interface AddressItem {
   code?: string | null
@@ -64,14 +65,29 @@ query GetProfile($user_id: String, $type: String!) {
   }
 }`
 
-export async function fetchEditableProfile(userId: string): Promise<EditableProfile | undefined> {
-  const response = await shikhoApi.graphql<{ profile?: EditableProfile }>(
-    'GetProfile',
-    EDIT_PROFILE_QUERY,
-    { user_id: userId, type: 'student' },
-  )
-  if (response.errors?.length) throw new Error(response.errors[0].message || 'Profile load failed')
-  return response.data?.profile
+export async function fetchEditableProfile(
+  userId: string,
+  language: AppLanguage = 'bn',
+): Promise<EditableProfile | undefined> {
+  try {
+    const response = await shikhoApi.graphql<{ profile?: EditableProfile }>(
+      'GetProfile',
+      EDIT_PROFILE_QUERY,
+      { user_id: userId, type: 'student' },
+    )
+    if (response.errors?.length) throw new Error(response.errors[0].message || undefined)
+    return response.data?.profile
+  } catch (error) {
+    // Android loadInitialData catch: localized prefix + server message.
+    const detail = error instanceof Error && error.message ? error.message : undefined
+    throw new Error(
+      tr(
+        language,
+        `Could not load profile info: ${detail ?? 'Network error'}`,
+        `প্রোফাইল তথ্য লোড করা যায়নি: ${detail ?? 'নেটওয়ার্ক সমস্যা'}`,
+      ),
+    )
+  }
 }
 
 export async function fetchDivisions(): Promise<AddressItem[]> {
@@ -136,40 +152,154 @@ export interface ProfileFormState {
   selectedSchoolId: string
 }
 
-export function validateProfileForm(state: ProfileFormState): Record<string, string> {
+export function validateProfileForm(
+  state: ProfileFormState,
+  language: AppLanguage = 'bn',
+): Record<string, string> {
   const errors: Record<string, string> = {}
   const name = state.firstName.trim()
-  if (!name) errors.firstName = 'নাম খালি রাখা যাবে না'
-  else if (name.length < 2) errors.firstName = 'নাম অন্তত ২ অক্ষরের হতে হবে'
-  else if (name.length > 50) errors.firstName = 'নাম অনেক বড় (সর্বোচ্চ ৫০ অক্ষর)'
+  if (!name) errors.firstName = tr(language, 'Name cannot be empty', 'নাম খালি রাখা যাবে না')
+  else if (name.length < 2)
+    errors.firstName = tr(language, 'Name must be at least 2 characters', 'নাম অন্তত ২ অক্ষরের হতে হবে')
+  else if (name.length > 50)
+    errors.firstName = tr(
+      language,
+      'Name is too long (max 50 characters)',
+      'নাম অনেক বড় (সর্বোচ্চ ৫০ অক্ষর)',
+    )
 
   const guardianMobile = state.guardianMobile.trim()
   if (guardianMobile && !/^01\d{9}$/.test(guardianMobile)) {
-    errors.guardianMobile = 'সঠিক বাংলাদেশি নম্বর দিন (01XXXXXXXXX)'
+    errors.guardianMobile = tr(
+      language,
+      'Enter a valid Bangladeshi number (01XXXXXXXXX)',
+      'সঠিক বাংলাদেশি নম্বর দিন (01XXXXXXXXX)',
+    )
   }
   const roll = state.sscRollNumber.trim()
   if (roll && !/^\d{1,10}$/.test(roll)) {
-    errors.sscRoll = 'রোল শুধু সংখ্যা, সর্বোচ্চ ১০ ডিজিট'
+    errors.sscRoll = tr(
+      language,
+      'Roll must be digits only, max 10 digits',
+      'রোল শুধু সংখ্যা, সর্বোচ্চ ১০ ডিজিট',
+    )
   }
   const reg = state.boardRegNumber.trim()
   if (reg && !/^\d{1,12}$/.test(reg)) {
-    errors.regNo = 'রেজিস্ট্রেশন শুধু সংখ্যা, সর্বোচ্চ ১২ ডিজিট'
+    errors.regNo = tr(
+      language,
+      'Registration must be digits only, max 12 digits',
+      'রেজিস্ট্রেশন শুধু সংখ্যা, সর্বোচ্চ ১২ ডিজিট',
+    )
   }
   const hscRoll = state.hscRollNumber.trim()
   if (hscRoll && !/^\d{1,10}$/.test(hscRoll)) {
-    errors.hscRoll = 'এইচএসসি রোল শুধু সংখ্যা'
+    errors.hscRoll = tr(language, 'HSC roll must be digits only', 'এইচএসসি রোল শুধু সংখ্যা')
   }
   return errors
 }
 
+/** Android genderVal: FEMALE/F/FEMALE_/2 -> Female, everything else Male. */
+export function normalizeGender(raw?: string | null): string {
+  return ['FEMALE', 'F', 'FEMALE_', '2'].includes((raw ?? '').trim().toUpperCase())
+    ? 'Female'
+    : 'Male'
+}
+
+export function isNameChanged(form: ProfileFormState, originalFirstName: string): boolean {
+  return form.firstName.trim() !== originalFirstName.trim() && Boolean(form.firstName.trim())
+}
+
+export function isSchoolChanged(form: ProfileFormState, originalSchoolId: string): boolean {
+  return Boolean(form.selectedSchoolId) && form.selectedSchoolId !== originalSchoolId
+}
+
+/** Android EditProfileUiState.hasUnsavedChanges, field for field. */
+export function hasUnsavedProfileChanges(
+  form: ProfileFormState,
+  original: ProfileFormState,
+): boolean {
+  return (
+    isNameChanged(form, original.firstName) ||
+    isSchoolChanged(form, original.selectedSchoolId) ||
+    form.avatarUrl !== original.avatarUrl ||
+    form.gender !== original.gender ||
+    form.dobIso !== original.dobIso ||
+    form.guardianName.trim() !== original.guardianName.trim() ||
+    form.guardianMobile.trim() !== original.guardianMobile.trim() ||
+    form.sscBoardName !== original.sscBoardName ||
+    form.sscRollNumber.trim() !== original.sscRollNumber.trim() ||
+    form.boardRegNumber.trim() !== original.boardRegNumber.trim() ||
+    form.hscBoardName !== original.hscBoardName ||
+    form.hscRollNumber.trim() !== original.hscRollNumber.trim() ||
+    form.shift !== original.shift
+  )
+}
+
+/** Android localizedGroupName() in EditProfileScreen.kt. */
+export function localizedGroupName(raw: string | null | undefined, language: AppLanguage): string {
+  switch ((raw ?? '').trim().toLowerCase()) {
+    case 'hum':
+    case 'humanities':
+    case 'humanities_group':
+      return tr(language, 'Humanities', 'মানবিক')
+    case 'sci':
+    case 'science':
+    case 'science_group':
+      return tr(language, 'Science', 'বিজ্ঞান')
+    case 'bs':
+    case 'bsc':
+    case 'business':
+    case 'business_studies':
+    case 'commerce':
+      return tr(language, 'Business Studies', 'ব্যবসায় শিক্ষা')
+    default:
+      return raw?.trim() ? raw : tr(language, 'General', 'সাধারণ')
+  }
+}
+
+/** Android formatIsoDateToDisplay: "dd MMMM yyyy" (Locale.US) in both languages. */
+export function formatDobDisplay(iso: string): string {
+  if (!iso.trim()) return ''
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
+  if (!match) return iso
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+  if (Number.isNaN(date.getTime())) return iso
+  return new Intl.DateTimeFormat('en-US', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date)
+}
+
 // Android transforms the 60-day message only for the name mutation's HTTP
 // error; GraphQL errors and other-fields errors are shown raw.
-function nameHttpMessage(message?: string): string {
-  if (!message) return 'প্রোফাইল আপডেট করা যায়নি'
+function nameHttpMessage(message: string | undefined, language: AppLanguage): string {
+  if (!message)
+    return tr(
+      language,
+      'Could not change name — please try again later',
+      'নাম পরিবর্তন করা যায়নি — অনুগ্রহ করে পরে চেষ্টা করুন',
+    )
   if (/60 days|wait 60/i.test(message)) {
-    return '৬০ দিনের মধ্যে নাম পরিবর্তন করা যাবে না। অনুগ্রহ করে পরে চেষ্টা করো।'
+    return tr(
+      language,
+      'Name cannot be changed within 60 days. Please try again later.',
+      '৬০ দিনের মধ্যে নাম পরিবর্তন করা যাবে না। অনুগ্রহ করে পরে চেষ্টা করো।',
+    )
   }
   return message
+}
+
+/** raw=true: Android shows the message as-is (other-fields GraphQL error).
+ *  raw=false: Android's outer catch prefixes "Save failed: ". */
+export class ProfileSaveError extends Error {
+  raw: boolean
+  constructor(message: string, raw: boolean) {
+    super(message)
+    this.raw = raw
+  }
 }
 
 // Kotlin ifBlank { null }: blank -> null, otherwise the original string.
@@ -181,15 +311,15 @@ export async function saveProfile(input: {
   form: ProfileFormState
   originalFirstName: string
   originalSchoolId: string
+  language?: AppLanguage
 }): Promise<{ message: string; nameWarning?: string }> {
   const { form } = input
+  const language = input.language ?? 'bn'
   let nameWarning: string | undefined
-  const isNameChanged =
-    form.firstName.trim() !== input.originalFirstName.trim() && Boolean(form.firstName.trim())
-  const isSchoolChanged =
-    Boolean(form.selectedSchoolId) && form.selectedSchoolId !== input.originalSchoolId
+  const nameChanged = isNameChanged(form, input.originalFirstName)
+  const schoolChanged = isSchoolChanged(form, input.originalSchoolId)
 
-  if (isNameChanged) {
+  if (nameChanged) {
     try {
       const response = await shikhoApi.graphql(
         'UpdateProfile',
@@ -198,13 +328,22 @@ export async function saveProfile(input: {
         }`,
         { first_name: form.firstName.trim(), type: 'student' },
       )
-      if (response.errors?.length) nameWarning = response.errors[0].message || 'প্রোফাইল আপডেট করা যায়নি'
+      if (response.errors?.length)
+        nameWarning =
+          response.errors[0].message ||
+          tr(
+            language,
+            'Could not change name — please try again later',
+            'নাম পরিবর্তন করা যায়নি — অনুগ্রহ করে পরে চেষ্টা করুন',
+          )
     } catch (error) {
-      nameWarning = nameHttpMessage(error instanceof Error ? error.message : undefined)
+      nameWarning = nameHttpMessage(error instanceof Error ? error.message : undefined, language)
     }
   }
 
-  const otherResponse = await shikhoApi.graphql(
+  let otherResponse
+  try {
+    otherResponse = await shikhoApi.graphql(
     'UpdateProfileWithoutUseName',
     `mutation UpdateProfileWithoutUseName(
       $avatar: String,
@@ -258,11 +397,23 @@ export async function saveProfile(input: {
       guardian_mobile: ifBlankNull(form.guardianMobile),
     },
   )
+  } catch (error) {
+    throw new ProfileSaveError(
+      error instanceof Error && error.message
+        ? error.message
+        : tr(language, 'Network error', 'নেটওয়ার্ক সমস্যা'),
+      false,
+    )
+  }
   if (otherResponse.errors?.length) {
-    throw new Error(otherResponse.errors[0].message || 'প্রোফাইল আপডেট করা যায়নি')
+    throw new ProfileSaveError(
+      otherResponse.errors[0].message ||
+        tr(language, 'Could not update profile', 'প্রোফাইল আপডেট করা যায়নি'),
+      true,
+    )
   }
 
-  if (isSchoolChanged) {
+  if (schoolChanged) {
     try {
       await shikhoApi.graphql(
         'UpdateUserSchool',
@@ -278,8 +429,8 @@ export async function saveProfile(input: {
 
   return {
     message: nameWarning
-      ? 'অন্যান্য তথ্য সফলভাবে সংরক্ষিত হয়েছে'
-      : 'প্রোফাইল সফলভাবে আপডেট হয়েছে',
+      ? tr(language, 'Other details saved successfully', 'অন্যান্য তথ্য সফলভাবে সংরক্ষিত হয়েছে')
+      : tr(language, 'Profile updated successfully', 'প্রোফাইল সফলভাবে আপডেট হয়েছে'),
     nameWarning,
   }
 }

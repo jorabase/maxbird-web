@@ -33,6 +33,8 @@ import {
 } from './lib/api'
 import { tr, usePreferences } from './lib/preferences'
 import { initOneSignal, logoutOneSignal } from './lib/onesignal'
+import { formatAvatarUrl } from './lib/avatar'
+import { clearAccountDatabase } from './lib/db'
 import CoursesPage from './pages/CoursesPage'
 const LibraryPage = lazy(() => import('./pages/LibraryPage'))
 const ReportPage = lazy(() => import('./pages/ReportPage'))
@@ -50,6 +52,7 @@ import {
   SplashOverlay,
 } from './components/ShellFoundation'
 import {
+  consumeDeepLinkSearchParams,
   lessonHash,
   liveHash,
   loadLessonOpenContext,
@@ -65,6 +68,8 @@ import {
 import { isLessonExamExact, isLessonLiveNow } from './lib/liveClass'
 import { isModelTestLesson } from './lib/modelTest'
 import { clearCourseCommerceCache } from './lib/courses'
+import { fireDueBrowserReminders, loadSavedRoutineLessons } from './lib/classReminders'
+import type { StudentLessonItem } from './lib/lessons'
 import { clearLessonCaches } from './lib/lessons'
 
 type AuthStep = 'phone' | 'pin' | 'otp' | 'set-pin' | 'reset-success'
@@ -1017,6 +1022,40 @@ function MainApp({
     return () => window.removeEventListener('hashchange', applyRoute)
   }, [])
 
+  // Notification deep link is consumed once (Android
+  // NotificationDeepLinkDispatcher.consumePendingDeepLink): the initial
+  // route state above already parsed it, so strip the search params
+  // before any later hash navigation re-reads them.
+  useEffect(() => {
+    consumeDeepLinkSearchParams()
+  }, [])
+
+  // Browser class/custom reminders: browsers have no exact-alarm API, so
+  // these fire only while a MaxBird tab is open (stated in Notification
+  // Settings). Runs app-wide, not only in the settings panel, using the
+  // routine Home already fetched, with the Android routine snapshot as
+  // the after-reload fallback. Push (OneSignal) is separate.
+  const reminderQueryClient = useQueryClient()
+  useEffect(() => {
+    let cancelled = false
+    const tick = async () => {
+      const cached = reminderQueryClient
+        .getQueryCache()
+        .findAll({ queryKey: ['home-weekly-routine'] })
+        .filter((query) => Array.isArray(query.state.data) && query.state.data.length)
+        .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]
+      const lessons =
+        (cached?.state.data as StudentLessonItem[] | undefined) ?? loadSavedRoutineLessons()
+      if (!cancelled) await fireDueBrowserReminders(lessons, language)
+    }
+    void tick()
+    const timer = window.setInterval(() => void tick(), 30_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [language, reminderQueryClient])
+
   const tabOrder: Tab[] = ['home', 'courses', 'library', 'report', 'settings']
   const [tabDirection, setTabDirection] = useState<'forward' | 'back'>('forward')
 
@@ -1149,7 +1188,6 @@ function MainApp({
       </aside>
 
       <main className="mx-auto w-full max-w-7xl px-4 pb-[calc(7.5rem+env(safe-area-inset-bottom))] pt-6 sm:px-8 lg:pb-10">
-        <AppUpdateBanner />
         <header className="glass sticky top-3 z-10 mb-8 flex items-center justify-between gap-4 rounded-[1.75rem] px-4 py-3 shadow-sm sm:px-5">
           <div className="lg:hidden">
             <BrandMark />
@@ -1164,7 +1202,7 @@ function MainApp({
           </div>
           <button aria-label={tr(language, 'Settings', 'সেটিংস')} className="surface flex items-center gap-3 rounded-full py-2 pl-2 pr-4 text-left transition hover:-translate-y-0.5 hover:shadow-lg" onClick={() => goTab('settings')} type="button">
             {profile?.avatar ? (
-              <img alt="" className="h-10 w-10 rounded-full object-cover" src={profile.avatar} />
+              <img alt="" className="h-10 w-10 rounded-full object-cover" src={formatAvatarUrl(profile.avatar, profile.first_name)} />
             ) : (
               <span className="grid h-10 w-10 place-items-center rounded-full bg-sky-500/15 text-[#0284C7]">
                 <UserRound size={20} />
@@ -1262,6 +1300,7 @@ const LOGOUT_KEEP_KEYS = new Set([
   'cached_onesignal_app_id',
   'cached_onesignal_app_id_fetched_at',
   'app_language',
+  'class_notification_lead_time_minutes',
   'app_theme_mode',
   'pref_reading_theme',
   'pref_view_mode',
@@ -1269,6 +1308,7 @@ const LOGOUT_KEEP_KEYS = new Set([
   'maxbird_web_dismissed_app_update',
 ])
 function wipeAccountLocalState() {
+  void clearAccountDatabase()
   clearLessonCaches()
   clearCourseCommerceCache()
   try {
@@ -1371,6 +1411,9 @@ export default function App() {
   return (
     <>
       <NetworkStatusBanner />
+      <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-8">
+        <AppUpdateBanner />
+      </div>
       <DeviceAccessGate>
         {(canViewProfiles) => <AuthenticatedApp canViewProfiles={canViewProfiles} />}
       </DeviceAccessGate>

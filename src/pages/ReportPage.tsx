@@ -1,25 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BarChart3,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Crown,
+  FileText,
   Medal,
   PlayCircle,
+  RefreshCw,
   Search,
+  SearchX,
+  Share2,
   Trophy,
   UserRound,
+  X,
 } from 'lucide-react'
 import {
   fetchAcademicPrograms,
-  fetchAcademicSubjects,
   fetchCourseCommerceStatus,
-  fetchProgramPhases,
   formatSyllabusBatchId,
   isCourseActivelyUnlocked,
   type EnrolledProgram,
-  resolveCurrentPhase,
 } from '../lib/courses'
 import {
   effectiveLeaderboardAvatar,
@@ -30,6 +34,8 @@ import {
   fetchLeaderboard,
   fetchPerformanceTrend,
   fetchQuarterlyReport,
+  fetchReportPhases,
+  fetchReportSubjects,
   prefetchLeaderboard,
   resolveLeaderboardUserRank,
   searchLeaderboard,
@@ -37,19 +43,30 @@ import {
 } from '../lib/report'
 import StudentProfileDialog from '../components/StudentProfileDialog'
 import { tr, usePreferences } from '../lib/preferences'
+import { formatAvatarUrl } from '../lib/avatar'
 import type { CourseProfile } from './CoursesPage'
 
+// ReportCardScreen.kt layout: quarter chips, Overview/Leaderboard tabs,
+// performance banner, progress cards, activity, trend, subject performance;
+// leaderboard tab has subject chips, search, top-3 podium, ranked rows,
+// auto-pagination and the sticky my-rank bar. Android's fabricated defaults
+// (0/90 scores, dummy trend points, inferred ranks) are shown as "—".
 const METRICS = [
-  { id: 'class_completion', en: 'Class completion', bn: 'ক্লাস সম্পন্ন' },
-  { id: 'chapter_exam_score', en: 'Chapter exam score', bn: 'অধ্যায় পরীক্ষার স্কোর' },
+  { id: 'class_completion', en: 'Class', bn: 'ক্লাস' },
+  { id: 'chapter_exam_score', en: 'Exam', bn: 'এক্সাম' },
 ]
 
 function programTitle(program?: EnrolledProgram | null): string {
   return program?.title_bn?.trim() || 'MaxBird Course'
 }
 
-function percent(value?: number | null): string {
-  return value == null ? '—' : `${value}%`
+async function shareText(text: string) {
+  try {
+    if (navigator.share) await navigator.share({ text })
+    else await navigator.clipboard.writeText(text)
+  } catch {
+    // User dismissed the share sheet / clipboard unavailable.
+  }
 }
 
 export default function ReportPage({
@@ -63,6 +80,8 @@ export default function ReportPage({
   canViewProfiles?: boolean
 }) {
   const { language } = usePreferences()
+  const queryClient = useQueryClient()
+  const [tab, setTab] = useState<'overview' | 'leaderboard'>('overview')
   const [selectedProgramId, setSelectedProgramId] = useState('')
   const [selectedPhaseId, setSelectedPhaseId] = useState('')
   const [selectedSubjectId, setSelectedSubjectId] = useState('ALL')
@@ -70,10 +89,18 @@ export default function ReportPage({
   const [search, setSearch] = useState('')
   const [searchResults, setSearchResults] = useState<LeaderboardUserItem[] | null>(null)
   const [isSearching, setIsSearching] = useState(false)
-  const [cachedStudentCount, setCachedStudentCount] = useState(0)
   const [selectedStudent, setSelectedStudent] = useState<LeaderboardUserItem | null>(null)
+  const [expandedSubjects, setExpandedSubjects] = useState<Set<string>>(new Set())
   const className = profile?.class?.code?.trim() ?? ''
   const batchId = formatSyllabusBatchId(className, profile?.passing_year, null)
+
+  // Android Number.toBn(): Bengali digits in Bengali UI.
+  const num = (value: number | string): string =>
+    language === 'bn'
+      ? String(value).replace(/[0-9]/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)])
+      : String(value)
+  const percent = (value?: number | null): string =>
+    value == null ? '—' : `${num(value)}%`
 
   const programsQuery = useQuery({
     queryKey: ['academic-programs', batchId, className, profile?.study_group],
@@ -100,17 +127,30 @@ export default function ReportPage({
     activePrograms.find((program) => program.id === selectedProgramId) ?? activePrograms[0]
 
   const phasesQuery = useQuery({
-    queryKey: ['program-phases', selectedProgram?.id],
+    queryKey: ['report-phases', selectedProgram?.id],
     enabled: Boolean(selectedProgram?.id),
-    queryFn: () => fetchProgramPhases(selectedProgram!.id),
+    queryFn: () => fetchReportPhases(selectedProgram!.id),
   })
+  const phases = phasesQuery.data ?? []
+  // Android: target phase, else is_current, else first.
   const effectivePhaseId =
-    selectedPhaseId || resolveCurrentPhase(phasesQuery.data ?? [])?.id || ''
+    phases.find((phase) => phase.id === selectedPhaseId)?.id ??
+    phases.find((phase) => phase.is_current === true)?.id ??
+    phases[0]?.id ??
+    ''
   const subjectsQuery = useQuery({
-    queryKey: ['academic-subjects', selectedProgram?.id, effectivePhaseId],
+    queryKey: ['report-subjects', selectedProgram?.id],
     enabled: Boolean(selectedProgram?.id),
-    queryFn: () => fetchAcademicSubjects(selectedProgram!.id, effectivePhaseId || null),
+    queryFn: () => fetchReportSubjects(selectedProgram!.id),
   })
+  const subjects = [
+    { code: 'ALL', display_bn: tr(language, 'All Subjects', 'সকল বিষয়'), color_code: '#3B82F6', icon: null },
+    ...(subjectsQuery.data ?? []).filter((subject) => subject.code !== 'ALL'),
+  ]
+  const selectedSubjectName =
+    subjects.find((subject) => subject.code === selectedSubjectId)?.display_bn ??
+    tr(language, 'All Subjects', 'সকল বিষয়')
+
   const reportQuery = useQuery({
     queryKey: ['quarterly-report', selectedProgram?.id, effectivePhaseId],
     enabled: Boolean(selectedProgram?.id && effectivePhaseId),
@@ -123,7 +163,8 @@ export default function ReportPage({
   })
   const leaderboardQuery = useInfiniteQuery({
     queryKey: ['leaderboard', selectedProgram?.id, effectivePhaseId, selectedSubjectId],
-    enabled: Boolean(selectedProgram?.id && effectivePhaseId),
+    // Android loads the leaderboard lazily on first opening the tab.
+    enabled: tab === 'leaderboard' && Boolean(selectedProgram?.id && effectivePhaseId),
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
       fetchLeaderboard({
@@ -143,8 +184,10 @@ export default function ReportPage({
   const report = reportQuery.data
   const trendPoints = trendQuery.data?.current_phase?.data_points ?? []
   const trendLabels = trendQuery.data?.x_labels ?? []
-  const maxTrend = Math.max(100, ...trendPoints)
-  const leaderboardItems = leaderboardQuery.data?.pages.flatMap((page) => page.data ?? []) ?? []
+  const leaderboardItems = useMemo(
+    () => leaderboardQuery.data?.pages.flatMap((page) => page.data ?? []) ?? [],
+    [leaderboardQuery.data],
+  )
   const resolvedRank = resolveLeaderboardUserRank(
     leaderboardItems,
     leaderboardQuery.data?.pages[0]?.user_rank,
@@ -154,8 +197,9 @@ export default function ReportPage({
   )
   const userRank = resolvedRank.rank
   const userMarks = resolvedRank.marks
+
   // Deep prefetch into Dexie for search (Android backgroundPrefetchLeaderboard),
-  // once the first leaderboard page has loaded.
+  // once the first leaderboard page has loaded with items.
   const leaderboardLoaded = (leaderboardQuery.data?.pages[0]?.data?.length ?? 0) > 0
   useEffect(() => {
     if (!leaderboardLoaded || !selectedProgram?.id || !effectivePhaseId) return
@@ -165,84 +209,301 @@ export default function ReportPage({
       phaseId: effectivePhaseId,
       subjectId: selectedSubjectId,
       shouldStop: () => stopped,
-    }).then((count) => {
-      if (!stopped) setCachedStudentCount(count)
     })
     return () => {
       stopped = true
     }
   }, [effectivePhaseId, leaderboardLoaded, selectedProgram?.id, selectedSubjectId])
 
-  // Search: local Dexie + loaded matches merged with debounced (250ms) server
-  // search, Android setSearchQuery(). Phone matches but is never displayed
+  // Search: instant local matches, then Android's 250ms-debounced server
+  // search merged in (setSearchQuery). Phone matches but is never displayed
   // outside the can_view_profiles-gated profile dialog.
   const loadedItemsRef = useRef(leaderboardItems)
   useEffect(() => {
     loadedItemsRef.current = leaderboardItems
   })
+  const searchSeqRef = useRef(0)
   useEffect(() => {
     const query = search.trim()
+    const seq = ++searchSeqRef.current
     if (!query || !selectedProgram?.id || !effectivePhaseId) {
       setSearchResults(null)
       setIsSearching(false)
       return
     }
     setIsSearching(true)
-    const timer = window.setTimeout(async () => {
-      const results = await searchLeaderboard({
-        programId: selectedProgram.id,
-        phaseId: effectivePhaseId,
-        subjectId: selectedSubjectId,
-        query,
-        loadedItems: loadedItemsRef.current,
-      }).catch(() => [])
-      setSearchResults(results)
-      setIsSearching(false)
-    }, 250)
-    return () => window.clearTimeout(timer)
+    void searchLeaderboard({
+      programId: selectedProgram.id,
+      phaseId: effectivePhaseId,
+      subjectId: selectedSubjectId,
+      query,
+      loadedItems: loadedItemsRef.current,
+      onLocalResults: (items) => {
+        if (searchSeqRef.current === seq) setSearchResults(items)
+      },
+    })
+      .then((results) => {
+        if (searchSeqRef.current !== seq) return
+        setSearchResults(results)
+        setIsSearching(false)
+      })
+      .catch(() => {
+        if (searchSeqRef.current !== seq) return
+        setSearchResults([])
+        setIsSearching(false)
+      })
   }, [effectivePhaseId, search, selectedProgram?.id, selectedSubjectId])
 
-  const filteredLeaderboard = search.trim() ? (searchResults ?? []) : leaderboardItems
+  // Android auto-pagination: load next page when near the list end, only on
+  // the leaderboard tab with no active search.
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const fetchNextRef = useRef(leaderboardQuery.fetchNextPage)
+  useEffect(() => {
+    fetchNextRef.current = leaderboardQuery.fetchNextPage
+  })
+  const canLoadMore =
+    tab === 'leaderboard' &&
+    !search.trim() &&
+    leaderboardQuery.hasNextPage &&
+    !leaderboardQuery.isFetchingNextPage &&
+    !leaderboardQuery.isLoading
+  useEffect(() => {
+    const node = sentinelRef.current
+    if (!node || !canLoadMore) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void fetchNextRef.current()
+      },
+      { rootMargin: '400px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [canLoadMore, leaderboardItems.length])
+
+  const searching = Boolean(search.trim())
+  const filteredLeaderboard = searching ? (searchResults ?? []) : leaderboardItems
+  const myName =
+    [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() ||
+    tr(language, 'Student', 'শিক্ষার্থী')
+
+  const openProfile = (item: LeaderboardUserItem) => {
+    if (canViewProfiles) setSelectedStudent(item)
+  }
+  const openMyProfile = () => {
+    if (!canViewProfiles) return
+    setSelectedStudent({
+      user_id: userId,
+      rank: userRank,
+      score: userMarks,
+      user: {
+        id: userId,
+        user_id: userId,
+        name: myName,
+        avatar: profile?.avatar,
+        school: profile?.school?.name,
+        phone: profile?.user?.phone,
+      },
+    })
+  }
+
+  const shareCurrentTab = () => {
+    if (tab === 'overview') {
+      const score = report?.performance_report?.total_score?.percentage
+      const rank = report?.performance_report?.class_rank?.rank
+      const lines = [
+        tr(language, 'My Quarter Report Card:', 'আমার কোয়ার্টার রিপোর্ট কার্ড:'),
+        ...(score != null
+          ? [tr(language, `Total Score: ${score}%`, `মোট স্কোর: ${score}%`)]
+          : []),
+        ...(rank != null
+          ? [tr(language, `Rank: #${rank}`, `র‍্যাঙ্ক: ${rank}তম`)]
+          : []),
+        tr(language, 'Join me on MaxBird!', 'MaxBird অ্যাপে আমার সাথে যুক্ত হও!'),
+      ]
+      void shareText(lines.join('\n'))
+    } else {
+      const lines = [
+        tr(
+          language,
+          `Subject: ${selectedSubjectName}${userRank != null ? ` | My Rank: #${userRank}` : ''}${userMarks != null ? ` (Score: ${userMarks}%)` : ''}`,
+          `বিষয়: ${selectedSubjectName}${userRank != null ? ` | আমার মেধা র‍্যাঙ্ক: ${userRank}তম` : ''}${userMarks != null ? ` (প্রাপ্ত নম্বর: ${userMarks}%)` : ''}`,
+        ),
+        tr(language, 'From MaxBird.', 'MaxBird অ্যাপ থেকে।'),
+      ]
+      void shareText(lines.join('\n'))
+    }
+  }
+
+  const refresh = () => {
+    void reportQuery.refetch()
+    void trendQuery.refetch()
+    // Android refreshData reloads leaderboard page 1, not every loaded page.
+    if (tab === 'leaderboard') {
+      void queryClient.resetQueries({
+        queryKey: ['leaderboard', selectedProgram.id, effectivePhaseId, selectedSubjectId],
+      })
+    }
+  }
 
   if (!selectedProgram) {
     return (
       <section className="surface rounded-[2rem] p-8 text-center">
         <Trophy className="mx-auto text-[#0284C7]" size={38} />
         <h2 className="font-display mt-4 text-2xl font-extrabold">
-          {tr(language, 'Report card', 'রিপোর্ট কার্ড')}
+          {tr(language, 'Report Card', 'রিপোর্ট কার্ড')}
         </h2>
         <p className="muted mx-auto mt-2 max-w-xl">
           {programsQuery.isLoading || commerceQuery.isLoading
             ? tr(language, 'Loading your active courses…', 'আপনার চালু কোর্স লোড হচ্ছে…')
             : tr(
                 language,
-                'No active course is unlocked yet, so report data cannot be loaded.',
-                'এখনো কোনো চালু কোর্স আনলক হয়নি, তাই রিপোর্টের তথ্য লোড করা যাচ্ছে না।',
+                'No active course found for report card.',
+                'রিপোর্ট কার্ড দেখার জন্য কোনো সক্রিয় কোর্স পাওয়া যায়নি।',
               )}
         </p>
       </section>
     )
   }
 
+  const classComp = report?.learning_progress?.class_completion
+  const examProg = report?.learning_progress?.chapter_exam_score
+  const derivedPercent = (
+    percentage?: number | null,
+    obtained?: number | null,
+    total?: number | null,
+  ): number | null =>
+    percentage ??
+    (obtained != null && total != null && total > 0
+      ? Math.trunc((obtained / total) * 100)
+      : null)
+  const activity = report?.learning_activity_summary
+  const subjectGroups = report?.subject_wise_performance?.groups ?? []
+  const totalScore = report?.performance_report?.total_score?.percentage
+  const classRank = report?.performance_report?.class_rank
+
+  const gauge = (value: number | null, color: string) => {
+    const radius = 34
+    const circumference = 2 * Math.PI * radius
+    const arc = circumference * 0.75
+    const filled = value == null ? 0 : (Math.min(100, Math.max(0, value)) / 100) * arc
+    return (
+      <div className="relative mx-auto h-24 w-24">
+        <svg className="h-full w-full -rotate-[225deg]" viewBox="0 0 80 80">
+          <circle cx="40" cy="40" fill="none" r={radius} stroke={color} strokeDasharray={`${arc} ${circumference}`} strokeLinecap="round" strokeOpacity="0.18" strokeWidth="8" />
+          <circle cx="40" cy="40" fill="none" r={radius} stroke={color} strokeDasharray={`${filled} ${circumference}`} strokeLinecap="round" strokeWidth="8" />
+        </svg>
+        <span className="font-display absolute inset-0 grid place-items-center text-lg font-extrabold">
+          {percent(value)}
+        </span>
+      </div>
+    )
+  }
+
+  const leaderboardRow = (item: LeaderboardUserItem, index: number) => {
+    const itemUserId = effectiveLeaderboardUserId(item)
+    const isMe = Boolean(itemUserId && itemUserId === userId)
+    const avatar = effectiveLeaderboardAvatar(item)
+    const name = effectiveLeaderboardName(item, language)
+    const school = effectiveLeaderboardCollege(item)
+    return (
+      <article
+        className={`surface flex items-center gap-3 rounded-[1.25rem] p-3 shadow-sm sm:gap-4 sm:p-4 ${
+          isMe ? '!border-[#0284C7] bg-sky-500/10' : ''
+        } ${canViewProfiles ? 'cursor-pointer transition hover:-translate-y-0.5 hover:shadow-lg' : ''}`}
+        key={`${itemUserId || item.rank || index}-${index}`}
+        onClick={canViewProfiles ? () => openProfile(item) : undefined}
+        onKeyDown={
+          canViewProfiles
+            ? (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  openProfile(item)
+                }
+              }
+            : undefined
+        }
+        role={canViewProfiles ? 'button' : undefined}
+        tabIndex={canViewProfiles ? 0 : undefined}
+      >
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-sky-500/12 font-display text-sm font-extrabold text-[#0284C7]">
+          {item.rank != null ? num(item.rank) : '—'}
+        </span>
+        {avatar ? (
+          <img alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" loading="lazy" src={formatAvatarUrl(avatar, item.name)} />
+        ) : (
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-500/12 text-[#0284C7]">
+            <UserRound size={20} />
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-extrabold">{name}</p>
+          {school && <p className="muted truncate text-sm">{school}</p>}
+        </div>
+        <span className="shrink-0 rounded-xl bg-sky-500/12 px-3 py-1.5 font-display font-extrabold text-[#0284C7]">
+          {num(effectiveLeaderboardScore(item))}%
+        </span>
+      </article>
+    )
+  }
+
+  const podiumColumn = (item: LeaderboardUserItem | undefined, place: 1 | 2 | 3) => {
+    if (!item) return <div className="flex-1" />
+    const avatar = effectiveLeaderboardAvatar(item)
+    const name = effectiveLeaderboardName(item, language)
+    const school = effectiveLeaderboardCollege(item)
+    const badge = tr(
+      language,
+      place === 1 ? '1st' : place === 2 ? '2nd' : '3rd',
+      place === 1 ? '১ম' : place === 2 ? '২য়' : '৩য়',
+    )
+    const winner = place === 1
+    const inner = (
+      <>
+        {winner && <Crown className="mx-auto mb-1 text-amber-500" size={26} />}
+        {avatar ? (
+          <img alt="" className={`mx-auto rounded-full object-cover ${winner ? 'h-20 w-20 ring-4 ring-amber-400/50' : 'h-16 w-16'}`} loading="lazy" src={formatAvatarUrl(avatar, item.name)} />
+        ) : (
+          <span className={`mx-auto grid place-items-center rounded-full bg-sky-500/12 text-[#0284C7] ${winner ? 'h-20 w-20' : 'h-16 w-16'}`}>
+            <UserRound size={winner ? 34 : 28} />
+          </span>
+        )}
+        <p className={`mt-2 truncate font-extrabold ${winner ? 'text-base' : 'text-sm'}`}>{name}</p>
+        {school && <p className="muted truncate text-xs">{school}</p>}
+        <p className="font-display mt-1 font-extrabold text-[#0284C7]">
+          {num(effectiveLeaderboardScore(item))}%
+        </p>
+        <span className={`mt-2 inline-block rounded-t-xl px-4 py-2 font-display font-extrabold text-white ${winner ? 'bg-amber-500 text-xl' : 'bg-[#8B5CF6]'}`}>
+          {badge}
+        </span>
+      </>
+    )
+    const className2 = `min-w-0 flex-1 rounded-[1.5rem] p-3 text-center sm:p-4 ${winner ? 'surface shadow-lg' : ''} ${canViewProfiles ? 'cursor-pointer transition hover:-translate-y-0.5' : ''}`
+    return canViewProfiles ? (
+      <button className={className2} onClick={() => openProfile(item)} type="button">
+        {inner}
+      </button>
+    ) : (
+      <div className={className2}>{inner}</div>
+    )
+  }
+
   return (
-    <section className="space-y-7">
-      <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6] p-7 text-white shadow-2xl shadow-sky-950/20 sm:p-10">
-        <div className="absolute -right-16 -top-20 h-64 w-64 rounded-full bg-white/15 blur-2xl" />
-        <div className="relative">
-          <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-bold">
-            <BarChart3 size={16} />
-            {programTitle(selectedProgram)}
+    <section className="space-y-5">
+      <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#0F172A] via-[#1E293B] to-[#1E3A8A] p-6 text-white shadow-2xl shadow-sky-950/20 sm:p-8">
+        <div className="relative flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="font-display text-3xl font-extrabold sm:text-4xl">
+              {tab === 'overview'
+                ? tr(language, 'Report Card', 'রিপোর্ট কার্ড')
+                : tr(language, 'Leaderboard', 'লিডারবোর্ড')}
+            </h2>
+            <p className="mt-1 truncate font-semibold text-white/70">{programTitle(selectedProgram)}</p>
           </div>
-          <h2 className="font-display text-4xl font-extrabold">
-            {tr(language, 'Report card and leaderboard', 'রিপোর্ট কার্ড ও লিডারবোর্ড')}
-          </h2>
-          <div className="mt-7 grid gap-3 sm:grid-cols-3">
-            <label className="block">
-              <span className="mb-2 block text-sm font-extrabold text-white/80">
-                {tr(language, 'Course', 'কোর্স')}
-              </span>
+          <div className="flex items-center gap-2">
+            {activePrograms.length > 1 && (
               <select
-                className="input !border-white/20 !bg-white/95 text-slate-900"
+                aria-label={tr(language, 'Course', 'কোর্স')}
+                className="input !w-auto !border-white/20 !bg-white/95 text-slate-900"
                 onChange={(event) => {
                   setSelectedProgramId(event.target.value)
                   setSelectedPhaseId('')
@@ -256,358 +517,628 @@ export default function ReportPage({
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="block">
-              <span className="mb-2 block text-sm font-extrabold text-white/80">
-                {tr(language, 'Quarter / phase', 'কোয়ার্টার / ফেজ')}
-              </span>
-              <select
-                className="input !border-white/20 !bg-white/95 text-slate-900"
-                onChange={(event) => setSelectedPhaseId(event.target.value)}
-                value={effectivePhaseId}
-              >
-                {(phasesQuery.data ?? []).map((phase) => (
-                  <option key={phase.id} value={phase.id}>
-                    {phase.title || phase.id}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-2 block text-sm font-extrabold text-white/80">
-                {tr(language, 'Leaderboard subject', 'লিডারবোর্ডের বিষয়')}
-              </span>
-              <select
-                className="input !border-white/20 !bg-white/95 text-slate-900"
-                onChange={(event) => setSelectedSubjectId(event.target.value)}
-                value={selectedSubjectId}
-              >
-                <option value="ALL">{tr(language, 'All subjects', 'সব বিষয়')}</option>
-                {(subjectsQuery.data?.subjects ?? selectedProgram.subjects ?? []).filter((subject) => subject.code !== 'ALL').map((subject) => (
-                  <option key={subject.code ?? ''} value={subject.code ?? ''}>
-                    {subject.display_bn || ('display' in subject ? subject.display : '') || subject.code}
-                  </option>
-                ))}
-              </select>
-            </label>
+            )}
+            <button
+              aria-label={tr(language, 'Refresh', 'রিফ্রেশ')}
+              className="grid h-11 w-11 place-items-center rounded-full bg-white/15 transition hover:bg-white/25"
+              onClick={refresh}
+              type="button"
+            >
+              <RefreshCw size={19} />
+            </button>
+            <button
+              aria-label={tr(language, 'Share', 'শেয়ার')}
+              className="grid h-11 w-11 place-items-center rounded-full bg-white/15 transition hover:bg-white/25"
+              onClick={shareCurrentTab}
+              type="button"
+            >
+              <Share2 size={19} />
+            </button>
           </div>
         </div>
       </div>
 
-      {reportQuery.isLoading ? (
-        <div className="surface rounded-[2rem] p-8 text-center font-bold">
-          {tr(language, 'Loading report…', 'রিপোর্ট লোড হচ্ছে…')}
-        </div>
-      ) : !report ? (
-        <div className="surface rounded-[2rem] p-8 text-center font-bold">
-          {tr(
-            language,
-            'Report data for this quarter is not available yet.',
-            'এই কোয়ার্টারের রিপোর্ট ডেটা এখনো পাওয়া যায়নি।',
-          )}
-        </div>
-      ) : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="surface rounded-[1.75rem] p-6 shadow-sm">
-              <Trophy className="text-amber-500" />
-              <p className="muted mt-4 text-sm font-extrabold uppercase">{tr(language, 'Total score', 'মোট স্কোর')}</p>
-              <p className="font-display mt-1 text-4xl font-extrabold">
-                {percent(report.performance_report?.total_score?.percentage)}
-              </p>
-            </div>
-            <div className="surface rounded-[1.75rem] p-6 shadow-sm">
-              <Crown className="text-[#8B5CF6]" />
-              <p className="muted mt-4 text-sm font-extrabold uppercase">{tr(language, 'Class rank', 'ক্লাস র‍্যাংক')}</p>
-              <p className="font-display mt-1 text-4xl font-extrabold">
-                {report.performance_report?.class_rank?.rank ?? '—'}
-              </p>
-              {report.performance_report?.class_rank?.total_students != null && (
-                <p className="muted text-sm">
-                  / {report.performance_report.class_rank.total_students} {tr(language, 'students', 'শিক্ষার্থী')}
-                </p>
-              )}
-            </div>
-            <div className="surface rounded-[1.75rem] p-6 shadow-sm">
-              <PlayCircle className="text-[#0284C7]" />
-              <p className="muted mt-4 text-sm font-extrabold uppercase">{tr(language, 'Class completion', 'ক্লাস সম্পন্ন')}</p>
-              <p className="font-display mt-1 text-4xl font-extrabold">
-                {percent(report.learning_progress?.class_completion?.percentage)}
-              </p>
-              <p className="muted text-sm">
-                {report.learning_progress?.class_completion?.attended_classes ?? '—'} /{' '}
-                {report.learning_progress?.class_completion?.total_classes ?? '—'}
-              </p>
-            </div>
-            <div className="surface rounded-[1.75rem] p-6 shadow-sm">
-              <CheckCircle2 className="text-emerald-500" />
-              <p className="muted mt-4 text-sm font-extrabold uppercase">{tr(language, 'Chapter exam', 'অধ্যায় পরীক্ষা')}</p>
-              <p className="font-display mt-1 text-4xl font-extrabold">
-                {percent(report.learning_progress?.chapter_exam_score?.percentage)}
-              </p>
-              <p className="muted text-sm">
-                {report.learning_progress?.chapter_exam_score?.obtained ?? '—'} /{' '}
-                {report.learning_progress?.chapter_exam_score?.total ?? '—'}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="surface rounded-[1.5rem] p-5 text-center shadow-sm">
-              <BookOpen className="mx-auto text-[#0284C7]" />
-              <p className="font-display mt-2 text-2xl font-extrabold">
-                {report.learning_activity_summary?.animated_lessons_watched ?? '—'}
-              </p>
-              <p className="muted text-sm font-bold">{tr(language, 'Animated lessons watched', 'অ্যানিমেটেড লেসন দেখা')}</p>
-            </div>
-            <div className="surface rounded-[1.5rem] p-5 text-center shadow-sm">
-              <CheckCircle2 className="mx-auto text-emerald-500" />
-              <p className="font-display mt-2 text-2xl font-extrabold">
-                {report.learning_activity_summary?.practice_quiz_attempted ?? '—'}
-              </p>
-              <p className="muted text-sm font-bold">{tr(language, 'Practice quizzes attempted', 'প্র্যাকটিস কুইজ দেওয়া')}</p>
-            </div>
-            <div className="surface rounded-[1.5rem] p-5 text-center shadow-sm">
-              <BookOpen className="mx-auto text-[#8B5CF6]" />
-              <p className="font-display mt-2 text-2xl font-extrabold">
-                {report.learning_activity_summary?.learning_resource_viewed ?? '—'}
-              </p>
-              <p className="muted text-sm font-bold">{tr(language, 'Resources viewed', 'রিসোর্স দেখা')}</p>
-            </div>
-          </div>
-
-          {(report.subject_wise_performance?.groups ?? []).map((group, groupIndex) => (
-            <div key={`${group.performance_level ?? 'group'}-${groupIndex}`}>
-              <h3 className="font-display mb-4 text-2xl font-extrabold">
-                {group.label || group.performance_level || tr(language, 'Subject performance', 'বিষয়ভিত্তিক ফলাফল')}
-              </h3>
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {(group.subjects ?? []).map((subject, index) => (
-                  <article
-                    className="surface rounded-[1.75rem] p-5 shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
-                    key={subject.subject_id ?? `${subject.title}-${index}`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <h4 className="font-display text-lg font-extrabold">{subject.title || subject.subject_id}</h4>
-                      {subject.is_topper && <Crown className="shrink-0 text-amber-500" />}
-                    </div>
-                    <div className="mt-5 space-y-3">
-                      <div>
-                        <div className="mb-1 flex justify-between text-sm font-bold">
-                          <span>{tr(language, 'Your average', 'আপনার গড়')}</span>
-                          <span>{percent(subject.student_avg_score)}</span>
-                        </div>
-                        <div className="h-2 overflow-hidden rounded-full bg-slate-500/15">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-[#0284C7] to-[#10B981]"
-                            style={{ width: `${Math.min(100, Math.max(0, subject.student_avg_score ?? 0))}%` }}
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <div className="mb-1 flex justify-between text-sm font-bold">
-                          <span>{tr(language, 'Topper', 'সেরা শিক্ষার্থী')}</span>
-                          <span>{percent(subject.topper_score)}</span>
-                        </div>
-                        <div className="h-2 overflow-hidden rounded-full bg-slate-500/15">
-                          <div
-                            className="h-full rounded-full bg-amber-500"
-                            style={{ width: `${Math.min(100, Math.max(0, subject.topper_score ?? 0))}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                    <p className="muted mt-4 text-sm">
-                      {tr(language, 'Classes', 'ক্লাস')}: {subject.completed_live_class ?? '—'} / {subject.total_live_class ?? '—'}
-                      {' • '}
-                      {tr(language, 'Exam', 'পরীক্ষা')}: {subject.total_obtained_score ?? '—'} / {subject.total_exam_score ?? '—'}
-                    </p>
-                  </article>
-                ))}
-              </div>
-            </div>
-          ))}
-        </>
-      )}
-
-      <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <h3 className="font-display text-2xl font-extrabold">
-            {tr(language, 'Performance trend', 'ফলাফলের ধারা')}
-          </h3>
-          <div className="flex flex-wrap gap-2">
-            {METRICS.map((item) => (
+      {/* Quarter switcher chips */}
+      {phases.length > 0 && (
+        <div className="-mx-1 flex gap-2.5 overflow-x-auto px-1 py-1">
+          {phases.map((phase) => {
+            const selected = phase.id === effectivePhaseId
+            const isActive = phase.is_current === true || phase.status?.toUpperCase() === 'ACTIVE'
+            const isCompleted = phase.status?.toUpperCase() === 'COMPLETED'
+            return (
               <button
-                className={`rounded-full px-4 py-2 text-sm font-extrabold transition ${
-                  metric === item.id ? 'bg-[#0284C7] text-white' : 'bg-sky-500/10 text-[#0284C7]'
+                className={`shrink-0 rounded-2xl border px-4 py-2.5 text-left shadow-sm transition ${
+                  selected
+                    ? 'border-[#3B82F6] bg-[#1E3A8A] text-white'
+                    : 'surface hover:-translate-y-0.5'
                 }`}
-                key={item.id}
-                onClick={() => setMetric(item.id)}
+                key={phase.id}
+                onClick={() => setSelectedPhaseId(phase.id)}
                 type="button"
               >
-                {language === 'bn' ? item.bn : item.en}
-              </button>
-            ))}
-          </div>
-        </div>
-        {trendQuery.isLoading ? (
-          <p className="muted mt-8 text-center font-bold">{tr(language, 'Loading trend…', 'ধারা লোড হচ্ছে…')}</p>
-        ) : trendPoints.length ? (
-          <>
-            <div className="mt-8 flex h-52 items-end gap-2 overflow-x-auto pb-2">
-              {trendPoints.map((point, index) => (
-                <div className="flex min-w-10 flex-1 flex-col items-center justify-end gap-2" key={index}>
-                  <span className="text-xs font-extrabold">{Math.round(point)}%</span>
-                  <div
-                    className="w-full max-w-12 rounded-t-2xl bg-gradient-to-t from-[#0369A1] via-[#0284C7] to-[#38BDF8] shadow-lg shadow-sky-500/20 transition-all"
-                    style={{ height: `${Math.max(4, (point / maxTrend) * 150)}px` }}
+                <span className="flex items-center gap-2 font-bold">
+                  <span
+                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                      isActive ? 'bg-emerald-500' : isCompleted ? 'bg-[#3B82F6]' : 'bg-slate-400'
+                    }`}
                   />
-                  <span className="muted max-w-16 truncate text-xs font-bold">{trendLabels[index] ?? index + 1}</span>
-                </div>
-              ))}
-            </div>
-            {trendQuery.data?.summary?.current_average != null && (
-              <p className="muted mt-4 font-bold">
-                {tr(language, 'Current average', 'বর্তমান গড়')}: {trendQuery.data.summary.current_average}%
-              </p>
-            )}
-          </>
-        ) : (
-          <p className="muted mt-8 text-center font-bold">
-            {tr(language, 'No trend data was returned for this metric.', 'এই মাপকাঠির জন্য কোনো ধারার তথ্য পাওয়া যায়নি।')}
-          </p>
-        )}
+                  {phase.title || tr(language, 'Quarter', 'কোয়ার্টার')}
+                </span>
+                {phase.course_progress_percentage != null && phase.course_progress_percentage > 0 && (
+                  <span className={`mt-0.5 block text-xs font-semibold ${selected ? 'text-sky-300' : 'muted'}`}>
+                    {tr(
+                      language,
+                      `Progress: ${Math.trunc(phase.course_progress_percentage)}%`,
+                      `অগ্রগতি: ${num(Math.trunc(phase.course_progress_percentage))}%`,
+                    )}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Tab switcher */}
+      <div className="surface grid grid-cols-2 gap-1 rounded-[1.25rem] p-1 shadow-sm" role="tablist">
+        {(
+          [
+            { id: 'overview', en: 'Overview', bn: 'রেজাল্ট', Icon: FileText },
+            { id: 'leaderboard', en: 'Leaderboard', bn: 'লিডারবোর্ড', Icon: Medal },
+          ] as const
+        ).map(({ id, en, bn, Icon }) => (
+          <button
+            aria-selected={tab === id}
+            className={`flex items-center justify-center gap-2 rounded-2xl px-4 py-3 font-extrabold transition ${
+              tab === id ? 'bg-[#1E3A8A] text-white shadow' : 'muted hover:bg-sky-500/10'
+            }`}
+            key={id}
+            onClick={() => setTab(id)}
+            role="tab"
+            type="button"
+          >
+            <Icon size={18} />
+            {tr(language, en, bn)}
+          </button>
+        ))}
       </div>
 
-      <div>
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h3 className="font-display inline-flex items-center gap-2 text-2xl font-extrabold">
-              <Medal className="text-amber-500" />
-              {tr(language, 'Leaderboard', 'লিডারবোর্ড')}
-            </h3>
-            {cachedStudentCount > 0 && (
-              <p className="muted mt-1 text-sm font-bold">
-                {cachedStudentCount} {tr(language, 'students cached for search', 'শিক্ষার্থী সার্চের জন্য সংরক্ষিত')}
-              </p>
-            )}
-            {(userRank != null || userMarks != null) && (
-              <p className="muted mt-1 font-bold">
-                {tr(language, 'Your rank', 'আপনার র‍্যাংক')}: {userRank ?? '—'} • {tr(language, 'Marks', 'নম্বর')}: {userMarks ?? '—'}
-              </p>
-            )}
+      {tab === 'overview' ? (
+        <>
+          {reportQuery.isLoading ? (
+            <div className="surface rounded-[2rem] p-8 text-center font-bold">
+              {tr(language, 'Loading report…', 'রিপোর্ট লোড হচ্ছে…')}
+            </div>
+          ) : (
+            <>
+              {!report && (
+                <p className="surface rounded-[1.5rem] p-4 text-center font-bold">
+                  {tr(
+                    language,
+                    'Report data for this quarter is not available yet.',
+                    'এই কোয়ার্টারের রিপোর্ট ডেটা এখনো পাওয়া যায়নি।',
+                  )}
+                </p>
+              )}
+              {/* Performance report banner */}
+              <div className="overflow-hidden rounded-[2rem] bg-gradient-to-r from-[#0F172A] via-[#1E293B] to-[#1E3A8A] p-6 text-white shadow-xl sm:p-8">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/20 px-2.5 py-1 text-xs font-extrabold text-amber-300">
+                  <Trophy size={14} />
+                  {tr(language, 'Performance Report', 'পারফরম্যান্স রিপোর্ট')}
+                </span>
+                <p className="mt-4 text-sm font-semibold text-slate-400">
+                  {tr(language, 'Total Score', 'সর্বমোট স্কোর')}
+                </p>
+                <p className="font-display text-5xl font-extrabold">{percent(totalScore)}</p>
+                {classRank?.rank != null && classRank.rank > 0 && (
+                  <p className="mt-2 inline-flex items-center gap-1.5 font-bold text-sky-400">
+                    <Trophy size={16} />
+                    {tr(
+                      language,
+                      `Rank: #${classRank.rank}${classRank.total_students != null ? ` (of ${classRank.total_students})` : ''}`,
+                      `মেধা র‍্যাঙ্ক: ${num(classRank.rank)}তম ${classRank.total_students != null ? `(${num(classRank.total_students)} জনের মধ্যে)` : ''}`,
+                    )}
+                  </p>
+                )}
+              </div>
+
+              {/* Learning progress */}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="surface rounded-[1.75rem] p-6 text-center shadow-sm">
+                  <p className="mb-3 text-left text-sm font-extrabold">
+                    {tr(language, 'Classes', 'ক্লাস কমপ্লিশন')}
+                  </p>
+                  {gauge(
+                    derivedPercent(classComp?.percentage, classComp?.attended_classes, classComp?.total_classes),
+                    '#3B82F6',
+                  )}
+                  <p className="font-display mt-2 text-lg font-extrabold">
+                    {classComp?.attended_classes != null ? num(classComp.attended_classes) : '—'}/
+                    {classComp?.total_classes != null ? num(classComp.total_classes) : '—'}
+                  </p>
+                  <p className="muted text-sm font-semibold">{tr(language, 'Attended', 'উপস্থিতি সংখ্যা')}</p>
+                </div>
+                <div className="surface rounded-[1.75rem] p-6 text-center shadow-sm">
+                  <p className="mb-3 text-left text-sm font-extrabold">
+                    {tr(language, 'Exams', 'চ্যাপ্টার এক্সাম')}
+                  </p>
+                  {gauge(
+                    derivedPercent(examProg?.percentage, examProg?.obtained, examProg?.total),
+                    '#10B981',
+                  )}
+                  <p className="font-display mt-2 text-lg font-extrabold">
+                    {examProg?.obtained != null ? num(examProg.obtained) : '—'}/
+                    {examProg?.total != null ? num(examProg.total) : '—'}
+                  </p>
+                  <p className="muted text-sm font-semibold">{tr(language, 'Marks Obtained', 'প্রাপ্ত মোট নম্বর')}</p>
+                </div>
+              </div>
+
+              {/* Learning activity */}
+              <div>
+                <h3 className="font-display mb-3 text-lg font-extrabold">
+                  {tr(language, 'Learning Activity', 'লার্নিং এক্টিভিটি')}
+                </h3>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <div className="surface rounded-[1.25rem] p-4 shadow-sm">
+                    <CheckCircle2 className="text-amber-600" />
+                    <p className="font-display mt-2 text-2xl font-extrabold">
+                      {activity?.practice_quiz_attempted != null
+                        ? tr(language, `${activity.practice_quiz_attempted}`, `${num(activity.practice_quiz_attempted)}টি`)
+                        : '—'}
+                    </p>
+                    <p className="muted text-sm font-bold">{tr(language, 'Quizzes Attempted', 'প্র্যাকটিস কুইজ দিয়েছো')}</p>
+                  </div>
+                  <div className="surface rounded-[1.25rem] p-4 shadow-sm">
+                    <BookOpen className="text-[#7C3AED]" />
+                    <p className="font-display mt-2 text-2xl font-extrabold">
+                      {activity?.learning_resource_viewed != null
+                        ? tr(language, `${activity.learning_resource_viewed}`, `${num(activity.learning_resource_viewed)}টি`)
+                        : '—'}
+                    </p>
+                    <p className="muted text-sm font-bold">{tr(language, 'Resources Viewed', 'লার্নিং রিসোর্স দেখেছো')}</p>
+                  </div>
+                  {activity?.animated_lessons_watched != null && activity.animated_lessons_watched > 0 && (
+                    <div className="surface rounded-[1.25rem] p-4 shadow-sm">
+                      <PlayCircle className="text-pink-600" />
+                      <p className="font-display mt-2 text-2xl font-extrabold">
+                        {tr(language, `${activity.animated_lessons_watched}`, `${num(activity.animated_lessons_watched)}টি`)}
+                      </p>
+                      <p className="muted text-sm font-bold">{tr(language, 'Animated Watched', 'অ্যানিমেটেড লেসন দেখেছো')}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Performance trend */}
+              <div className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <h3 className="font-display text-xl font-extrabold">
+                      {tr(language, 'Performance Trend', 'পারফরম্যান্স ট্রেন্ড')}
+                    </h3>
+                    {trendQuery.data?.summary?.current_average != null && (
+                      <p className="font-bold text-[#0284C7]">
+                        {tr(
+                          language,
+                          `Current Avg: ${trendQuery.data.summary.current_average}%`,
+                          `বর্তমান গড়: ${num(trendQuery.data.summary.current_average)}%`,
+                        )}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex gap-1 rounded-xl bg-sky-500/10 p-1">
+                    {METRICS.map((item) => (
+                      <button
+                        className={`rounded-lg px-3.5 py-1.5 text-sm font-extrabold transition ${
+                          metric === item.id ? 'bg-[#1E3A8A] text-white' : 'muted'
+                        }`}
+                        key={item.id}
+                        onClick={() => setMetric(item.id)}
+                        type="button"
+                      >
+                        {language === 'bn' ? item.bn : item.en}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {trendQuery.isLoading ? (
+                  <p className="muted mt-8 text-center font-bold">
+                    {tr(language, 'Loading trend…', 'ধারা লোড হচ্ছে…')}
+                  </p>
+                ) : trendPoints.length ? (
+                  <>
+                    <svg className="mt-6 h-44 w-full" preserveAspectRatio="none" viewBox="0 0 600 180">
+                      {[0, 0.5, 1].map((ratio) => (
+                        <line key={ratio} stroke="currentColor" strokeDasharray="6 6" strokeOpacity="0.15" x1="0" x2="600" y1={170 - ratio * 160} y2={170 - ratio * 160} />
+                      ))}
+                      <polyline
+                        fill="none"
+                        points={trendPoints
+                          .map((point, index) => {
+                            const x = trendPoints.length === 1 ? 300 : (index / (trendPoints.length - 1)) * 580 + 10
+                            const y = 170 - (Math.min(100, Math.max(0, point)) / 100) * 160
+                            return `${x},${y}`
+                          })
+                          .join(' ')}
+                        stroke="#0284C7"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="3"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      {trendPoints.map((point, index) => {
+                        const x = trendPoints.length === 1 ? 300 : (index / (trendPoints.length - 1)) * 580 + 10
+                        const y = 170 - (Math.min(100, Math.max(0, point)) / 100) * 160
+                        return <circle cx={x} cy={y} fill="#2563EB" key={index} r="4" stroke="#fff" strokeWidth="2" />
+                      })}
+                    </svg>
+                    <div className="muted flex justify-between gap-2 text-xs font-bold">
+                      {(trendLabels.length > 8
+                        ? trendLabels.filter((_, index) => index % 2 === 0 || index === trendLabels.length - 1)
+                        : trendLabels
+                      ).map((label, index) => (
+                        <span className="truncate" key={`${label}-${index}`}>{label}</span>
+                      ))}
+                    </div>
+                    <p className="muted mt-3 text-sm font-semibold">
+                      {trendPoints.map((point) => `${num(Math.round(point))}%`).join(' • ')}
+                    </p>
+                  </>
+                ) : (
+                  <p className="muted mt-8 text-center font-bold">
+                    {tr(language, 'No trend data was returned for this metric.', 'এই মাপকাঠির জন্য কোনো ধারার তথ্য পাওয়া যায়নি।')}
+                  </p>
+                )}
+              </div>
+
+              {/* Subject-wise performance */}
+              <div>
+                <h3 className="font-display mb-3 text-xl font-extrabold">
+                  {tr(language, 'Subject Performance', 'বিষয়ভিত্তিক পারফরম্যান্স')}
+                </h3>
+                {subjectGroups.length === 0 ? (
+                  <p className="surface muted rounded-[1.5rem] p-6 text-center font-bold">
+                    {tr(language, 'No subject performance data found', 'কোনো বিষয়ভিত্তিক তথ্য পাওয়া যায়নি')}
+                  </p>
+                ) : (
+                  <div className="space-y-5">
+                    {subjectGroups.map((group, groupIndex) => (
+                      <div key={`${group.performance_level ?? 'group'}-${groupIndex}`}>
+                        <div className="mb-3 flex items-center gap-3">
+                          <span className="rounded-lg bg-sky-500/12 px-3 py-1 font-extrabold text-[#0284C7]">
+                            {group.label || tr(language, 'Performance', 'পারফরম্যান্স')}
+                          </span>
+                          <span className="muted text-sm font-bold">
+                            {tr(
+                              language,
+                              `${group.subjects?.length ?? 0} subjects`,
+                              `${num(group.subjects?.length ?? 0)}টি বিষয়`,
+                            )}
+                          </span>
+                        </div>
+                        <div className="grid gap-3 md:grid-cols-2">
+                          {(group.subjects ?? []).map((subject, index) => {
+                            const key = `${groupIndex}-${subject.subject_id ?? subject.title ?? index}`
+                            const expanded = expandedSubjects.has(key)
+                            return (
+                              <article className="surface rounded-[1.5rem] p-4 shadow-sm" key={key}>
+                                <button
+                                  aria-expanded={expanded}
+                                  aria-label={expanded ? tr(language, 'Collapse', 'সংকুচিত করুন') : tr(language, 'Expand', 'বিস্তারিত দেখুন')}
+                                  className="flex w-full items-center gap-3 text-left"
+                                  onClick={() =>
+                                    setExpandedSubjects((current) => {
+                                      const next = new Set(current)
+                                      if (next.has(key)) next.delete(key)
+                                      else next.add(key)
+                                      return next
+                                    })
+                                  }
+                                  type="button"
+                                >
+                                  {subject.icon ? (
+                                    <img alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" loading="lazy" src={subject.icon} />
+                                  ) : (
+                                    <span
+                                      className="grid h-11 w-11 shrink-0 place-items-center rounded-xl font-display font-extrabold text-white"
+                                      style={{ backgroundColor: subject.color_code?.startsWith('#') ? subject.color_code : '#0284C7' }}
+                                    >
+                                      {subject.title?.slice(0, 1) || tr(language, 'S', 'ব')}
+                                    </span>
+                                  )}
+                                  <span className="min-w-0 flex-1">
+                                    <span className="flex flex-wrap items-center gap-2 font-extrabold">
+                                      {subject.title || tr(language, 'Subject', 'বিষয়')}
+                                      {subject.is_topper && (
+                                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-extrabold text-amber-600">
+                                          {tr(language, 'Topper 👑', 'টপার 👑')}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span className="muted block text-sm font-semibold">
+                                      {tr(
+                                        language,
+                                        `Yours: ${subject.student_avg_score != null ? `${subject.student_avg_score}%` : '—'}`,
+                                        `তোমার: ${subject.student_avg_score != null ? `${num(subject.student_avg_score)}%` : '—'}`,
+                                      )}
+                                      {' • '}
+                                      {tr(
+                                        language,
+                                        `Topper: ${subject.topper_score != null ? `${subject.topper_score}%` : '—'}`,
+                                        `টপার: ${subject.topper_score != null ? `${num(subject.topper_score)}%` : '—'}`,
+                                      )}
+                                    </span>
+                                  </span>
+                                  {expanded ? <ChevronUp className="muted shrink-0" /> : <ChevronDown className="muted shrink-0" />}
+                                </button>
+                                <div className="mt-3 space-y-2">
+                                  {(
+                                    [
+                                      [subject.student_avg_score, 'from-[#0284C7] to-[#10B981]'],
+                                      [subject.topper_score, 'from-amber-500 to-amber-400'],
+                                    ] as const
+                                  ).map(([value, gradient], barIndex) => (
+                                    <div className="h-2 overflow-hidden rounded-full bg-slate-500/15" key={barIndex}>
+                                      <div
+                                        className={`h-full rounded-full bg-gradient-to-r ${gradient}`}
+                                        style={{ width: `${Math.min(100, Math.max(0, value ?? 0))}%` }}
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                                {expanded && (
+                                  <dl className="mt-4 space-y-2 text-sm">
+                                    <div className="flex justify-between gap-4">
+                                      <dt className="muted font-semibold">{tr(language, 'Live Classes Completed', 'লাইভ ক্লাস সম্পন্ন')}</dt>
+                                      <dd className="font-extrabold">
+                                        {subject.completed_live_class != null ? num(subject.completed_live_class) : '—'}/
+                                        {subject.total_live_class != null ? num(subject.total_live_class) : '—'}
+                                        {language === 'bn' ? 'টি' : ''}
+                                      </dd>
+                                    </div>
+                                    <div className="flex justify-between gap-4">
+                                      <dt className="muted font-semibold">{tr(language, 'Chapter Exam Score', 'চ্যাপ্টার এক্সাম নম্বর')}</dt>
+                                      <dd className="font-extrabold">
+                                        {subject.total_obtained_score != null ? num(subject.total_obtained_score) : '—'}/
+                                        {subject.total_exam_score != null ? num(subject.total_exam_score) : '—'}
+                                      </dd>
+                                    </div>
+                                  </dl>
+                                )}
+                              </article>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          {/* Subject picker chips */}
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 py-1">
+            {subjects.map((subject) => {
+              const code = subject.code ?? ''
+              const selected = code === selectedSubjectId
+              return (
+                <button
+                  className={`flex shrink-0 items-center gap-2 rounded-full border px-4 py-2 font-extrabold shadow-sm transition ${
+                    selected ? 'border-transparent text-white' : 'surface hover:-translate-y-0.5'
+                  }`}
+                  key={code || subject.display_bn}
+                  onClick={() => setSelectedSubjectId(code)}
+                  style={
+                    selected
+                      ? { backgroundColor: subject.color_code?.startsWith('#') ? subject.color_code : '#0284C7' }
+                      : undefined
+                  }
+                  type="button"
+                >
+                  {code === 'ALL' && <BarChart3 size={16} />}
+                  {subject.display_bn || subject.code || tr(language, 'Subject', 'বিষয়')}
+                </button>
+              )
+            })}
           </div>
-          <label className="surface flex min-w-64 items-center gap-3 rounded-full px-5 py-3 shadow-sm">
-            <Search className="muted shrink-0" size={19} />
+
+          {/* Search */}
+          <label className="surface flex items-center gap-3 rounded-2xl px-4 py-3 shadow-sm">
+            <Search className={`shrink-0 ${search ? 'text-[#2563EB]' : 'muted'}`} size={19} />
             <input
               className="min-w-0 flex-1 bg-transparent font-semibold outline-none"
               onChange={(event) => setSearch(event.target.value)}
               placeholder={tr(language, 'Search by name, phone, or college...', 'নাম, মোবাইল বা কলেজ দিয়ে খুঁজুন...')}
               value={search}
             />
+            {search && (
+              <button
+                aria-label={tr(language, 'Clear', 'মুছুন')}
+                className="muted shrink-0"
+                onClick={() => setSearch('')}
+                type="button"
+              >
+                <X size={19} />
+              </button>
+            )}
           </label>
-        </div>
 
-        {leaderboardQuery.isLoading || isSearching ? (
-          <div className="surface rounded-[2rem] p-8 text-center font-bold">
-            {isSearching
-              ? tr(language, 'Searching students…', 'শিক্ষার্থী খোঁজা হচ্ছে…')
-              : tr(language, 'Loading leaderboard…', 'লিডারবোর্ড লোড হচ্ছে…')}
-          </div>
-        ) : filteredLeaderboard.length ? (
-          <div className="space-y-3">
-            {filteredLeaderboard.map((item, index) => {
-              const itemUserId = effectiveLeaderboardUserId(item)
-              const isMe = Boolean((itemUserId && itemUserId === userId) || (userRank != null && item.rank === userRank))
-              const avatar = effectiveLeaderboardAvatar(item)
-              return (
-                <article
-                  className={`surface flex items-center gap-4 rounded-[1.5rem] p-4 shadow-sm ${
-                    isMe ? '!border-[#0284C7] bg-sky-500/10' : ''
-                  } ${canViewProfiles ? 'cursor-pointer transition hover:-translate-y-0.5 hover:shadow-lg' : ''}`}
-                  key={`${itemUserId || item.rank || index}-${index}`}
-                  onClick={canViewProfiles ? () => setSelectedStudent(item) : undefined}
-                  onKeyDown={
-                    canViewProfiles
-                      ? (event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault()
-                            setSelectedStudent(item)
-                          }
-                        }
-                      : undefined
-                  }
-                  role={canViewProfiles ? 'button' : undefined}
-                  tabIndex={canViewProfiles ? 0 : undefined}
-                >
-                  <span
-                    className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl font-display font-extrabold ${
-                      (item.rank ?? index + 1) === 1
-                        ? 'bg-amber-500 text-white'
-                        : (item.rank ?? index + 1) <= 3
-                          ? 'bg-[#8B5CF6] text-white'
-                          : 'bg-sky-500/12 text-[#0284C7]'
-                    }`}
-                  >
-                    {item.rank ?? index + 1}
+          {leaderboardQuery.isLoading && !leaderboardQuery.data ? (
+            <div className="surface rounded-[2rem] p-8 text-center font-bold">
+              {tr(language, 'Loading leaderboard…', 'লিডারবোর্ড লোড হচ্ছে…')}
+            </div>
+          ) : searching ? (
+            <>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="rounded-lg bg-sky-500/12 px-2.5 py-1 text-xs font-extrabold text-[#0284C7]">
+                    {tr(language, 'Live Search', 'ডাটাবেজ সার্চ')}
                   </span>
-                  {avatar ? (
-                    <img alt="" className="h-12 w-12 shrink-0 rounded-full object-cover" src={avatar} />
-                  ) : (
-                    <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-sky-500/12 text-[#0284C7]">
-                      <UserRound />
-                    </span>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-extrabold">
-                      {effectiveLeaderboardName(item)}
-                      {isMe && <span className="ml-2 text-sm text-[#0284C7]">({tr(language, 'You', 'আপনি')})</span>}
+                  <span className="font-bold">
+                    {tr(
+                      language,
+                      `Results (${filteredLeaderboard.length})`,
+                      `ফলাফল (${num(filteredLeaderboard.length)} জন)`,
+                    )}
+                  </span>
+                </div>
+                {isSearching && (
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-500/30 border-t-[#2563EB]" />
+                )}
+              </div>
+              {filteredLeaderboard.length ? (
+                <div className="space-y-2.5">
+                  {filteredLeaderboard.map((item, index) => leaderboardRow(item, index))}
+                </div>
+              ) : (
+                !isSearching && (
+                  <div className="surface rounded-[2rem] p-8 text-center">
+                    <SearchX className="muted mx-auto" size={44} />
+                    <p className="mt-3 font-bold">
+                      {tr(
+                        language,
+                        `No account found for "${search.trim()}"`,
+                        `"${search.trim()}" দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি`,
+                      )}
                     </p>
-                    <p className="muted truncate text-sm">
-                      {[effectiveLeaderboardCollege(item), item.user?.district?.trim() ? item.user.district : item.district, item.user?.division?.trim() ? item.user.division : item.division].filter((value) => value?.trim()).join(' • ')}
+                    <p className="muted mt-1 text-sm">
+                      {tr(
+                        language,
+                        'Check spelling or try searching with a phone number',
+                        'নামের বানান যাচাই করুন অথবা মোবাইল নম্বর দিয়ে চেষ্টা করুন',
+                      )}
                     </p>
                   </div>
-                  <div className="text-right">
-                    <p className="font-display text-xl font-extrabold">{effectiveLeaderboardScore(item)}</p>
-                    <p className="muted text-xs font-bold">{tr(language, 'marks', 'নম্বর')}</p>
-                  </div>
-                </article>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="surface rounded-[2rem] p-8 text-center font-bold">
-            {search.trim()
-              ? tr(
-                  language,
-                  `No account found for "${search.trim()}". Check spelling or try searching with a phone number.`,
-                  `"${search.trim()}" দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি। বানান চেক করুন বা মোবাইল নম্বর দিয়ে খুঁজুন।`,
                 )
-              : tr(language, 'No leaderboard data was returned.', 'লিডারবোর্ডের কোনো তথ্য পাওয়া যায়নি।')}
-          </div>
-        )}
+              )}
+            </>
+          ) : filteredLeaderboard.length ? (
+            <>
+              <div className="surface rounded-[2rem] p-4 shadow-sm sm:p-6">
+                <h3 className="font-display mb-4 text-center text-lg font-extrabold">
+                  {tr(language, '🏆 Top 3 Students', '🏆 শীর্ষ ৩ মেধাবী শিক্ষার্থী')}
+                </h3>
+                <div className="flex items-end gap-2 sm:gap-4">
+                  {podiumColumn(filteredLeaderboard[1], 2)}
+                  {podiumColumn(filteredLeaderboard[0], 1)}
+                  {podiumColumn(filteredLeaderboard[2], 3)}
+                </div>
+              </div>
+              {filteredLeaderboard.length > 3 && (
+                <>
+                  <h3 className="font-display text-lg font-extrabold">
+                    {tr(
+                      language,
+                      `Top Students (${filteredLeaderboard.length})`,
+                      `অন্যান্য শীর্ষ শিক্ষার্থী (${num(filteredLeaderboard.length)} জন)`,
+                    )}
+                  </h3>
+                  <div className="space-y-2.5">
+                    {filteredLeaderboard.slice(3).map((item, index) => leaderboardRow(item, index + 3))}
+                  </div>
+                </>
+              )}
+              <div ref={sentinelRef} />
+              {leaderboardQuery.isFetchingNextPage && (
+                <p className="muted flex items-center justify-center gap-2.5 py-2 font-semibold">
+                  <span className="h-5 w-5 animate-spin rounded-full border-2 border-sky-500/30 border-t-[#2563EB]" />
+                  {tr(language, 'Loading more...', 'আরও লোড হচ্ছে...')}
+                </p>
+              )}
+            </>
+          ) : (
+            <div className="surface rounded-[2rem] p-8 text-center">
+              <SearchX className="muted mx-auto" size={44} />
+              <p className="muted mt-3 font-bold">
+                {tr(
+                  language,
+                  'No leaderboard data for this subject yet',
+                  'এই বিষয়ের জন্য এখনো লিডারবোর্ড ডেটা পাওয়া যায়নি',
+                )}
+              </p>
+            </div>
+          )}
 
-        {canViewProfiles && selectedStudent && (
-          <StudentProfileDialog
-            canViewProfiles={canViewProfiles}
-            item={selectedStudent}
-            onClose={() => setSelectedStudent(null)}
-          />
-        )}
+          {/* Sticky my-rank bar (Android bottomBar) */}
+          {leaderboardQuery.data && (
+            <div
+              className={`sticky bottom-3 z-20 flex items-center gap-3 rounded-[1.5rem] bg-[#0F172A] p-4 text-white shadow-2xl ${
+                canViewProfiles ? 'cursor-pointer' : ''
+              }`}
+              onClick={canViewProfiles ? openMyProfile : undefined}
+              onKeyDown={
+                canViewProfiles
+                  ? (event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        openMyProfile()
+                      }
+                    }
+                  : undefined
+              }
+              role={canViewProfiles ? 'button' : undefined}
+              tabIndex={canViewProfiles ? 0 : undefined}
+            >
+              {profile?.avatar ? (
+                <img alt="" className="h-11 w-11 shrink-0 rounded-full border-2 border-sky-400 object-cover" src={formatAvatarUrl(profile.avatar, profile.first_name)} />
+              ) : (
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-sky-400 bg-slate-800">
+                  <UserRound size={20} />
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-display font-extrabold">
+                  {tr(
+                    language,
+                    `Your Rank: ${userRank != null ? `#${userRank}` : '—'}`,
+                    `তোমার র‍্যাঙ্ক: ${userRank != null ? `${num(userRank)}তম` : '—'}`,
+                  )}
+                </p>
+                <p className="truncate text-sm font-semibold text-slate-400">
+                  {tr(
+                    language,
+                    `Score: ${userMarks != null ? `${userMarks}%` : '—'}`,
+                    `প্রাপ্ত নম্বর: ${userMarks != null ? `${num(userMarks)}%` : '—'}`,
+                  )}
+                </p>
+              </div>
+              <button
+                className="flex shrink-0 items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 font-extrabold transition hover:bg-[#1D4ED8]"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  const lines = [
+                    tr(language, `Subject: ${selectedSubjectName}`, `বিষয়: ${selectedSubjectName}`),
+                    ...(userRank != null
+                      ? [tr(language, `My Merit Rank: #${userRank}`, `আমার জাতীয় মেধা র‍্যাঙ্ক: ${userRank}তম`)]
+                      : []),
+                    ...(userMarks != null
+                      ? [tr(language, `Score: ${userMarks}%`, `প্রাপ্ত নম্বর: ${userMarks}%`)]
+                      : []),
+                    tr(language, 'Join live classes on MaxBird!', 'MaxBird লাইভ ক্লাসে অংশ নাও!'),
+                  ]
+                  void shareText(lines.join('\n'))
+                }}
+                type="button"
+              >
+                <Share2 size={16} />
+                {tr(language, 'Share', 'শেয়ার')}
+              </button>
+            </div>
+          )}
+        </>
+      )}
 
-        {leaderboardQuery.hasNextPage && !search.trim() && (
-          <button
-            className="primary-btn mx-auto mt-6 !w-auto px-8 disabled:opacity-50"
-            disabled={leaderboardQuery.isFetchingNextPage}
-            onClick={() => void leaderboardQuery.fetchNextPage()}
-            type="button"
-          >
-            {leaderboardQuery.isFetchingNextPage
-              ? tr(language, 'Loading…', 'লোড হচ্ছে…')
-              : tr(language, 'Load more students', 'আরও শিক্ষার্থী দেখুন')}
-          </button>
-        )}
-      </div>
+      {canViewProfiles && selectedStudent && (
+        <StudentProfileDialog
+          canViewProfiles={canViewProfiles}
+          item={selectedStudent}
+          onClose={() => setSelectedStudent(null)}
+        />
+      )}
     </section>
   )
 }

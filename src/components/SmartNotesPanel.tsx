@@ -1,12 +1,25 @@
-import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bookmark, BookmarkCheck, ChevronRight, FileText, Loader2, NotebookTabs, RefreshCw, X } from 'lucide-react'
-import { db } from '../lib/db'
-import { buildNoteContentJson } from '../lib/savedItems'
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import {
+  ArrowLeft,
+  BookOpen,
+  ChevronRight,
+  FileText,
+  Loader2,
+  RefreshCw,
+  X,
+} from 'lucide-react'
 import SlideViewerDialog from './SlideViewerDialog'
-import { slideDownloadId } from '../lib/slideViewer'
 import { tr, usePreferences } from '../lib/preferences'
 import {
+  academicChapterAltId,
+  academicChapterEffectiveName,
+  academicChapterEffectiveNo,
+  academicChapterPrimaryId,
+  toLocalizedDigits,
+} from '../lib/courses'
+import {
+  getSmartNoteSubjectChapters,
   loadChapterSmartNotes,
   loadSubjectSmartNotes,
   openSmartNoteAttachments,
@@ -23,8 +36,35 @@ interface SmartNotesPanelProps {
   altChapterId?: string | null
   chapterName?: string | null
   initialTab?: 'chapter' | 'subject'
+  /** Android subjectColorHex; invalid/blank falls back to #2563EB. */
+  subjectColor?: string | null
 }
 
+interface SelectedChapter {
+  id: string
+  altId?: string | null
+  name: string
+  /** True when picked from the chapter list (back returns to the list). */
+  fromList: boolean
+}
+
+interface OpenRequest {
+  resource: SmartNoteResource
+  isSubjectSpecific: boolean
+  chapter: SelectedChapter | null
+}
+
+/**
+ * SmartNotesScreen + ChapterResourcesScreen in one panel. Views replace
+ * each other, never stack: Subject Notes tab | Chapter Notes tab (chapter
+ * list, or the given chapter's resources); picking a chapter replaces the
+ * list with its resources; the attachment list replaces the grid view
+ * modally and picking a document replaces it with the PDF viewer, whose
+ * close returns to the attachment list (Android activeAttachment /
+ * selectedTagAttachments). Saving lives only in the viewer's bookmark
+ * (note_<downloadId>), exactly like Android — the attachment list has no
+ * save button.
+ */
 export default function SmartNotesPanel({
   programId,
   phaseId,
@@ -34,234 +74,375 @@ export default function SmartNotesPanel({
   altChapterId,
   chapterName,
   initialTab,
+  subjectColor,
 }: SmartNotesPanelProps) {
   const { language } = usePreferences()
-  const queryClient = useQueryClient()
-  const [tab, setTab] = useState<'chapter' | 'subject'>(initialTab ?? (chapterId?.trim() ? 'chapter' : 'subject'))
+  const accent =
+    subjectColor && /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(subjectColor.trim())
+      ? subjectColor.trim()
+      : '#2563EB'
+  const accentSoft = { backgroundColor: `color-mix(in srgb, ${accent} 12%, transparent)` }
+  const [tab, setTab] = useState<'subject' | 'chapter'>(
+    initialTab ?? (chapterId?.trim() ? 'chapter' : 'subject'),
+  )
+  const [selectedChapter, setSelectedChapter] = useState<SelectedChapter | null>(
+    chapterId?.trim()
+      ? { id: chapterId, altId: altChapterId, name: chapterName ?? '', fromList: false }
+      : null,
+  )
+  // Follow a caller-driven chapter change (e.g. picking another chapter
+  // while the panel stays mounted); a list-picked chapter is untouched
+  // because the props do not change then.
+  const propChapterKey = `${chapterId}|${altChapterId ?? ''}|${chapterName ?? ''}`
+  const [prevPropChapterKey, setPrevPropChapterKey] = useState(propChapterKey)
+  if (prevPropChapterKey !== propChapterKey) {
+    setPrevPropChapterKey(propChapterKey)
+    setSelectedChapter(
+      chapterId?.trim()
+        ? { id: chapterId, altId: altChapterId, name: chapterName ?? '', fromList: false }
+        : null,
+    )
+  }
   const [openingKey, setOpeningKey] = useState<string | null>(null)
   const [selectedTitle, setSelectedTitle] = useState('')
   const [attachments, setAttachments] = useState<SmartNoteAttachment[]>([])
   const [activeAttachment, setActiveAttachment] = useState<SmartNoteAttachment | null>(null)
+  const [activeFromChapter, setActiveFromChapter] = useState(false)
   const [showSlideViewer, setShowSlideViewer] = useState(false)
   const [message, setMessage] = useState('')
 
+  // Android Toasts are transient.
+  useEffect(() => {
+    if (!message) return
+    const timer = window.setTimeout(() => setMessage(''), 2800)
+    return () => window.clearTimeout(timer)
+  }, [message])
+
+  // SmartNotesViewModel.initialize loads subject resources and the chapter
+  // list together; the chapter list is only needed when no chapter was
+  // given (ChapterResourcesScreen entry skips it).
+  const subjectQuery = useQuery({
+    queryKey: ['smart-notes-subject', programId, phaseId, subjectCode],
+    queryFn: () => loadSubjectSmartNotes({ subjectCode, phaseId, programId }),
+  })
+  const chaptersQuery = useQuery({
+    queryKey: ['smart-notes-chapters', programId, phaseId, subjectCode, subjectTitle],
+    queryFn: () =>
+      getSmartNoteSubjectChapters({ programId, phaseId, subjectCode, subjectTitle }),
+    enabled: !chapterId?.trim(),
+  })
   const chapterQuery = useQuery({
-    queryKey: ['smart-notes-chapter', programId, phaseId, subjectCode, chapterId, altChapterId, language],
+    queryKey: [
+      'smart-notes-chapter',
+      programId,
+      phaseId,
+      subjectCode,
+      selectedChapter?.id,
+      selectedChapter?.altId,
+      selectedChapter?.name,
+      language,
+    ],
     queryFn: () =>
       loadChapterSmartNotes({
-        chapterId,
-        altChapterId,
+        chapterId: selectedChapter?.id ?? '',
+        altChapterId: selectedChapter?.altId,
+        chapterName: selectedChapter?.name,
+        subjectTitle,
         phaseId,
         subjectCode,
         programId,
         language,
       }),
-  })
-  const subjectQuery = useQuery({
-    queryKey: ['smart-notes-subject', programId, phaseId, subjectCode],
-    queryFn: () => loadSubjectSmartNotes({ subjectCode, phaseId, programId }),
-  })
-  const savedQuery = useQuery({
-    queryKey: ['saved-items'],
-    queryFn: () => db.savedItems.orderBy('timestamp').reverse().toArray(),
+    enabled: Boolean(selectedChapter?.id?.trim()),
   })
 
   const openMutation = useMutation({
-    mutationFn: (resource: SmartNoteResource) =>
+    mutationFn: (request: OpenRequest) =>
       openSmartNoteAttachments({
-        resource,
+        resource: request.resource,
         programId,
         phaseId,
         subjectCode,
-        chapterId,
-        altChapterId,
-        isSubjectSpecific: tab === 'subject',
+        chapterId: request.chapter?.id,
+        altChapterId: request.chapter?.altId,
+        isSubjectSpecific: request.isSubjectSpecific,
       }),
-    onSuccess: (result, resource) => {
+    onSuccess: (result, request) => {
+      // Subject: resource.title ?: E-Book. Chapter:
+      // "${resource.title ?: Note} - $chapterName".
       setSelectedTitle(
-        tab === 'subject'
-          ? (resource.title ?? tr(language, 'E-Book', 'ই-বুক'))
-          : `${resource.title ?? tr(language, 'Note', 'নোট')} - ${chapterName ?? ''}`,
+        request.isSubjectSpecific
+          ? (request.resource.title ?? tr(language, 'E-Book', 'ই-বুক'))
+          : `${request.resource.title ?? tr(language, 'Note', 'নোট')} - ${request.chapter?.name ?? ''}`,
       )
+      setActiveFromChapter(!request.isSubjectSpecific)
       setAttachments(result)
-      setActiveAttachment(result[0] ?? null)
+      setActiveAttachment(null)
       setMessage(
         result.length
           ? ''
-          : tr(language, 'No PDF found for this resource', 'এই রিসোর্সের কোনো পিডিএফ পাওয়া যায়নি'),
+          : tr(language, 'No PDF found for this resource', 'এই রিসোর্সের কোন পিডিএফ পাওয়া যায়নি'),
       )
     },
     onSettled: () => setOpeningKey(null),
-    onError: (error) => {
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : tr(language, 'Could not load PDF', 'পিডিএফ লোড করা যায়নি'),
-      )
+    onError: () => {
+      setMessage(tr(language, 'Error loading PDF', 'পিডিএফ লোড করতে ত্রুটি ঘটেছে'))
     },
   })
 
-  const resources = tab === 'chapter' ? chapterQuery.data : subjectQuery.data
-  const loading = tab === 'chapter' ? chapterQuery.isLoading : subjectQuery.isLoading
-  const error = tab === 'chapter' ? chapterQuery.error : subjectQuery.error
+  const inChapterResources = tab === 'chapter' && selectedChapter != null
+  const headerTitle = inChapterResources
+    ? selectedChapter.name.trim()
+      ? selectedChapter.name
+      : tr(language, 'Resources', 'রিসোর্স')
+    : subjectTitle.trim()
+      ? subjectTitle
+      : tr(language, 'Smart Notes', 'স্মার্ট নোট')
+  const headerSubtitle = inChapterResources
+    ? tr(language, 'Notes & E-Books', 'রিসোর্স ও ই-বুক')
+    : tr(language, 'E-Books & Notes', 'ই-বুক ও নোট')
 
-  // SlideViewerDialog title = attachment.title ?: Smart Note; bookmark
-  // downloadId hashes that exact title.
-  const noteSaveId = (attachment: SmartNoteAttachment) =>
-    `note_${slideDownloadId(
-      attachment.url ?? '',
-      attachment.title ?? tr(language, 'Smart Note', 'ই-বুক / স্মার্ট নোট'),
-    )}`
-
-  const saveAttachment = async (attachment: SmartNoteAttachment) => {
-    if (!attachment.url) return
-    const id = noteSaveId(attachment)
-    const legacyId = `note_${attachment.id || attachment.url}`
-    const existing = (await db.savedItems.get(id)) ?? (await db.savedItems.get(legacyId))
-    if (existing) {
-      await db.savedItems.bulkDelete([id, legacyId])
-      setMessage(tr(language, 'Removed from saved items', 'আইটেমটি সংরক্ষণ থেকে মুছে ফেলা হয়েছে'))
-    } else {
-      await db.savedItems.put({
-        id,
-        type: 'NOTE',
-        title: attachment.title || selectedTitle || tr(language, 'Smart Note', 'স্মার্ট নোট'),
-        subtitle: [subjectTitle, chapterName].filter(Boolean).join(' • '),
-        contentJson: buildNoteContentJson({
-          url: attachment.url,
-          pdfTitle: attachment.title || selectedTitle,
-          chapterName,
-          subjectName: subjectTitle,
-        }),
-        timestamp: Date.now(),
-      })
-      setMessage(tr(language, 'Item saved', 'আইটেমটি সংরক্ষিত হয়েছে'))
-    }
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['saved-items'] }),
-      queryClient.invalidateQueries({ queryKey: ['home-local-progress'] }),
-    ])
+  const switchTab = (next: 'subject' | 'chapter') => {
+    setTab(next)
+    setMessage('')
   }
 
-  return (
-    <section className="surface rounded-[2rem] p-6 shadow-sm sm:p-8">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h4 className="font-display inline-flex items-center gap-2 text-2xl font-extrabold">
-            <NotebookTabs className="text-[#0284C7]" />
-            {tr(language, 'Smart Notes', 'স্মার্ট নোট')}
-          </h4>
-          <p className="muted mt-1">
-            {[subjectTitle, chapterName].filter(Boolean).join(' • ')}
-          </p>
+  const resourceGrid = (
+    resources: SmartNoteResource[],
+    isSubjectSpecific: boolean,
+    chapter: SelectedChapter | null,
+  ) => (
+    <div className="mt-6 grid grid-cols-3 gap-2.5 sm:gap-3.5 md:grid-cols-4 xl:grid-cols-5">
+      {resources.map((resource, index) => {
+        const cardKey = resource.id?.trim()
+          ? resource.id
+          : `${resource.title ?? 'resource'}-${index}`
+        const opening = openMutation.isPending && openingKey === cardKey
+        return (
+          <button
+            className="surface-2 group relative overflow-hidden rounded-2xl px-2 py-4 text-center shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-wait sm:rounded-[1.25rem] sm:px-3 sm:py-5"
+            disabled={opening}
+            key={cardKey}
+            onClick={() => {
+              // Android card click returns early only when id is null.
+              if (resource.id == null) return
+              setOpeningKey(cardKey)
+              openMutation.mutate({ resource, isSubjectSpecific, chapter })
+            }}
+            type="button"
+          >
+            <span className="mx-auto grid h-[52px] w-[52px] place-items-center rounded-full" style={{ ...accentSoft, color: accent }}>
+              <ResourceIcon iconUrl={resource.icon_url} />
+            </span>
+            <span className="mt-2.5 line-clamp-2 block min-h-10 text-xs font-bold leading-5 sm:text-[13px]">
+              {resource.title ?? tr(language, 'Resource', 'রিসোর্স')}
+            </span>
+            {opening && (
+              <span className="absolute inset-0 grid place-items-center bg-black/35">
+                <Loader2 aria-hidden className="animate-spin text-white" size={26} />
+              </span>
+            )}
+          </button>
+        )
+      })}
+    </div>
+  )
+
+  const emptyView = (text: string, onRetry: () => void) => (
+    <div className="mt-8 px-4 py-6 text-center">
+      <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-slate-500/10 text-slate-500 dark:text-slate-400">
+        <BookOpen size={32} />
+      </span>
+      <p className="muted mx-auto mt-4 max-w-md text-[15px] font-medium">{text}</p>
+      <button
+        className="ghost-btn mx-auto mt-4 inline-flex items-center gap-1.5"
+        onClick={onRetry}
+        type="button"
+      >
+        <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
+      </button>
+    </div>
+  )
+
+  const gridSkeleton = (
+    <div aria-hidden className="mt-6 grid grid-cols-3 gap-2.5 sm:gap-3.5 md:grid-cols-4 xl:grid-cols-5">
+      {Array.from({ length: 9 }, (_, index) => (
+        <div className="surface-2 animate-pulse rounded-2xl px-2 py-4 sm:rounded-[1.25rem]" key={index}>
+          <div className="mx-auto h-[52px] w-[52px] rounded-full bg-slate-500/15" />
+          <div className="mx-auto mt-3 h-3 w-4/5 rounded bg-slate-500/15" />
+          <div className="mx-auto mt-2 h-3 w-3/5 rounded bg-slate-500/15" />
         </div>
-        <div className="flex rounded-full bg-sky-500/10 p-1">
-          <button
-            className={`rounded-full px-4 py-2 text-sm font-extrabold ${tab === 'chapter' ? 'bg-[#0284C7] text-white' : 'text-[#0284C7]'}`}
-            onClick={() => setTab('chapter')}
-            type="button"
-          >
-            {tr(language, 'Chapter notes', 'অধ্যায়ের নোট')}
-          </button>
-          <button
-            className={`rounded-full px-4 py-2 text-sm font-extrabold ${tab === 'subject' ? 'bg-[#0284C7] text-white' : 'text-[#0284C7]'}`}
-            onClick={() => setTab('subject')}
-            type="button"
-          >
-            {tr(language, 'Subject notes', 'বিষয়ের নোট')}
-          </button>
+      ))}
+    </div>
+  )
+
+  const listSkeleton = (
+    <div aria-hidden className="mt-6 grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+      {Array.from({ length: 6 }, (_, index) => (
+        <div className="surface-2 flex animate-pulse items-center gap-3 rounded-2xl p-4" key={index}>
+          <div className="min-w-0 flex-1">
+            <div className="h-3 w-1/4 rounded bg-slate-500/15" />
+            <div className="mt-2.5 h-4 w-4/5 rounded bg-slate-500/15" />
+          </div>
+          <div className="h-[34px] w-[34px] shrink-0 rounded-full bg-slate-500/15" />
+        </div>
+      ))}
+    </div>
+  )
+
+  // SlideViewerDialog title: attachment.title ?: Smart Note (subject
+  // screen) / chapterName (chapter screen). This exact title feeds the
+  // viewer's downloadId and therefore the note_<downloadId> bookmark id.
+  const viewerTitle = activeAttachment
+    ? (activeAttachment.title ??
+      (activeFromChapter
+        ? (selectedChapter?.name ?? '')
+        : tr(language, 'Smart Note', 'ই-বুক / স্মার্ট নোট')))
+    : ''
+
+  return (
+    <section className="surface rounded-[2rem] p-4 shadow-sm sm:p-6 lg:p-8">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 items-start gap-2">
+          {inChapterResources && selectedChapter.fromList && (
+            <button
+              aria-label="Back"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-full transition hover:bg-slate-500/10"
+              onClick={() => {
+                setSelectedChapter(null)
+                setMessage('')
+              }}
+              type="button"
+            >
+              <ArrowLeft size={20} />
+            </button>
+          )}
+          <span
+            aria-hidden
+            className="mt-2.5 h-3 w-3 shrink-0 rounded-full"
+            style={{ backgroundColor: accent }}
+          />
+          <div className="min-w-0">
+            <h4 className="font-display truncate text-xl font-extrabold sm:text-2xl">
+              {headerTitle}
+            </h4>
+            <p className="muted mt-0.5 text-sm font-medium">{headerSubtitle}</p>
+          </div>
+        </div>
+        <div
+          aria-label={tr(language, 'Smart Notes', 'স্মার্ট নোট')}
+          className="flex w-full rounded-full border border-slate-500/15 bg-slate-500/8 p-1 sm:w-auto"
+          role="tablist"
+        >
+          {(
+            [
+              ['subject', tr(language, 'Subject Notes', 'সাবজেক্ট রিসোর্স')],
+              ['chapter', tr(language, 'Chapter Notes', 'চ্যাপ্টার রিসোর্স')],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              aria-selected={tab === value}
+              className={`flex-1 truncate rounded-full px-3 py-2.5 text-[13px] transition sm:flex-none sm:px-5 ${
+                tab === value ? 'font-bold text-white shadow' : 'muted font-medium'
+              }`}
+              style={tab === value ? { backgroundColor: accent } : undefined}
+              key={value}
+              onClick={() => switchTab(value)}
+              role="tab"
+              type="button"
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
       {message && (
-        <p className="mt-5 rounded-2xl bg-sky-500/10 p-4 font-bold text-[#0369A1] dark:text-sky-300">
+        <p
+          className="mt-5 rounded-2xl bg-sky-500/10 p-4 text-center font-bold text-[#0369A1] dark:text-sky-300"
+          role="status"
+        >
           {message}
         </p>
       )}
 
-      {loading ? (
-        <p className="muted mt-8 text-center font-bold">
-          {tr(language, 'Loading smart notes…', 'স্মার্ট নোট লোড হচ্ছে…')}
-        </p>
-      ) : error ? (
-        <div className="mt-8 text-center">
-          <p className="font-bold text-rose-500">
-            {error instanceof Error
-              ? error.message
-              : tr(language, 'Failed to load resources', 'রিসোর্স লোড করতে সমস্যা হয়েছে')}
-          </p>
-          <button
-            className="ghost-btn mx-auto mt-5 inline-flex items-center gap-2"
-            onClick={() => void (tab === 'chapter' ? chapterQuery.refetch() : subjectQuery.refetch())}
-            type="button"
-          >
-            <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
-          </button>
-        </div>
-      ) : resources?.length ? (
-        <div className="mt-6 grid grid-cols-3 gap-2 sm:gap-4 xl:grid-cols-4">
-          {resources.map((resource, index) => {
-            const cardKey = resource.id ?? `${resource.title}-${index}`
-            const opening = openMutation.isPending && openingKey === cardKey
+      {tab === 'subject' ? (
+        subjectQuery.isLoading ? (
+          gridSkeleton
+        ) : subjectQuery.data?.length ? (
+          resourceGrid(subjectQuery.data, true, null)
+        ) : (
+          emptyView(
+            tr(
+              language,
+              'No subject resources found',
+              'এই বিষয়ের কোনো সাবজেক্ট রিসোর্স পাওয়া যায়নি',
+            ),
+            () => void subjectQuery.refetch(),
+          )
+        )
+      ) : selectedChapter ? (
+        chapterQuery.isLoading ? (
+          gridSkeleton
+        ) : chapterQuery.data?.length ? (
+          resourceGrid(chapterQuery.data, false, selectedChapter)
+        ) : (
+          emptyView(
+            tr(
+              language,
+              'No resources found for this chapter',
+              'এই অধ্যায়ের জন্য কোনো রিসোর্স পাওয়া যায়নি',
+            ),
+            () => void chapterQuery.refetch(),
+          )
+        )
+      ) : chaptersQuery.isLoading ? (
+        listSkeleton
+      ) : chaptersQuery.data?.length ? (
+        <div className="mt-6 grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+          {chaptersQuery.data.map((chapter, index) => {
+            const effectiveNo = academicChapterEffectiveNo(chapter)
+            const name = academicChapterEffectiveName(chapter, language)
             return (
               <button
-                className="surface-2 group rounded-[1.25rem] p-3 text-left transition hover:-translate-y-1 hover:shadow-xl disabled:opacity-60 sm:rounded-[1.5rem] sm:p-5"
-                disabled={openMutation.isPending}
-                key={cardKey}
+                className="surface-2 flex w-full items-center gap-3 rounded-2xl px-4 py-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg"
+                key={chapter.id?.trim() ? chapter.id : (chapter.chapter_id ?? index)}
                 onClick={() => {
-                  setOpeningKey(cardKey)
-                  openMutation.mutate(resource)
+                  setSelectedChapter({
+                    id: academicChapterPrimaryId(chapter),
+                    altId: academicChapterAltId(chapter),
+                    name,
+                    fromList: true,
+                  })
+                  setMessage('')
                 }}
                 type="button"
               >
-                {resource.icon_url ? (
-                  <img alt="" className="h-10 w-10 object-contain sm:h-12 sm:w-12" src={resource.icon_url} />
-                ) : (
-                  <span className="grid h-10 w-10 place-items-center rounded-2xl bg-sky-500/12 text-[#0284C7] sm:h-12 sm:w-12">
-                    <FileText />
-                  </span>
-                )}
-                <span className="mt-3 line-clamp-3 block text-[13px] font-extrabold leading-snug sm:mt-4 sm:text-base">
-                  {resource.title || tr(language, 'PDF Notes', 'পিডিএফ নোট')}
-                </span>
-                <span className="muted mt-2 flex items-center gap-1.5 text-xs font-bold sm:text-sm">
-                  {opening ? (
-                    <>
-                      <Loader2 aria-hidden className="animate-spin" size={14} />
-                      {tr(language, 'Opening…', 'খোলা হচ্ছে…')}
-                    </>
-                  ) : (
-                    tr(language, 'Open PDF', 'PDF খুলুন')
+                <span className="min-w-0 flex-1">
+                  {effectiveNo != null && (
+                    <span className="block text-[11px] font-semibold" style={{ color: accent }}>
+                      {tr(
+                        language,
+                        `Chapter ${effectiveNo}`,
+                        `অধ্যায় ${toLocalizedDigits(effectiveNo, language)}`,
+                      )}
+                    </span>
                   )}
+                  <span className="mt-0.5 line-clamp-2 block text-sm font-bold leading-snug">
+                    {name}
+                  </span>
+                </span>
+                <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full" style={{ ...accentSoft, color: accent }}>
+                  <ChevronRight size={15} />
                 </span>
               </button>
             )
           })}
         </div>
       ) : (
-        <div className="mt-8 text-center">
-          <FileText className="mx-auto text-[#0284C7]" size={36} />
-          <p className="mt-3 font-bold">
-            {tab === 'chapter'
-              ? tr(
-                  language,
-                  'No resources found for this chapter',
-                  'এই অধ্যায়ের জন্য কোনো রিসোর্স পাওয়া যায়নি',
-                )
-              : tr(
-                  language,
-                  'No resources found for this subject',
-                  'এই বিষয়ের জন্য কোনো রিসোর্স পাওয়া যায়নি',
-                )}
-          </p>
-          <button
-            className="ghost-btn mx-auto mt-5 inline-flex items-center gap-2"
-            onClick={() => void (tab === 'chapter' ? chapterQuery.refetch() : subjectQuery.refetch())}
-            type="button"
-          >
-            <RefreshCw size={16} /> {tr(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
-          </button>
-        </div>
+        emptyView(tr(language, 'No chapters found', 'কোনো অধ্যায় পাওয়া যায়নি'), () =>
+          void chaptersQuery.refetch(),
+        )
       )}
 
       {attachments.length > 0 && !showSlideViewer && (
@@ -269,7 +450,16 @@ export default function SmartNotesPanel({
           aria-label={selectedTitle || tr(language, 'Documents', 'ডকুমেন্ট লিস্ট')}
           aria-modal="true"
           className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"
-          onClick={() => { setAttachments([]); setActiveAttachment(null) }}
+          onClick={() => {
+            setAttachments([])
+            setActiveAttachment(null)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              setAttachments([])
+              setActiveAttachment(null)
+            }
+          }}
           role="dialog"
         >
           <div
@@ -277,13 +467,16 @@ export default function SmartNotesPanel({
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3">
-              <h5 className="font-display min-w-0 truncate text-lg font-extrabold">
+              <h5 className="font-display min-w-0 flex-1 truncate text-lg font-extrabold">
                 {selectedTitle || tr(language, 'Documents', 'ডকুমেন্ট লিস্ট')}
               </h5>
               <button
-                aria-label={tr(language, 'Close', 'বন্ধ করুন')}
+                aria-label="Close"
                 className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-slate-500/10 transition hover:bg-slate-500/20"
-                onClick={() => { setAttachments([]); setActiveAttachment(null) }}
+                onClick={() => {
+                  setAttachments([])
+                  setActiveAttachment(null)
+                }}
                 type="button"
               >
                 <X size={18} />
@@ -291,34 +484,30 @@ export default function SmartNotesPanel({
             </div>
             <div className="mt-4 space-y-2.5">
               {attachments.map((attachment, index) => (
-                <div className="flex items-center gap-3 rounded-xl border border-slate-500/15 bg-slate-500/5 p-3" key={attachment.id ?? attachment.url ?? index}>
-                  <button
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    onClick={() => { setActiveAttachment(attachment); setShowSlideViewer(true) }}
-                    type="button"
-                  >
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-red-500/10 text-red-500">
-                      <FileText size={22} />
+                <button
+                  className="flex w-full items-center gap-3 rounded-xl border border-slate-500/15 bg-slate-500/5 p-3 text-left transition hover:bg-slate-500/10"
+                  key={attachment.id ?? attachment.url ?? index}
+                  onClick={() => {
+                    setActiveAttachment(attachment)
+                    setShowSlideViewer(true)
+                  }}
+                  type="button"
+                >
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-red-500/10 text-red-500">
+                    <FileText size={22} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-bold">
+                      {attachment.title ?? tr(language, 'PDF Document', 'পিডিএফ ডকুমেন্ট')}
                     </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-bold">
-                        {attachment.title || tr(language, 'PDF Document', 'পিডিএফ ডকুমেন্ট')}
+                    {attachment.description?.trim() && (
+                      <span className="muted block truncate text-[11px]">
+                        {attachment.description}
                       </span>
-                      {attachment.description?.trim() && (
-                        <span className="muted block truncate text-[11px]">{attachment.description}</span>
-                      )}
-                    </span>
-                    <ChevronRight className="shrink-0 text-[#0284C7]" size={16} />
-                  </button>
-                  <button
-                    aria-label={tr(language, 'Save note', 'নোট সংরক্ষণ করুন')}
-                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sky-500/10 text-[#0284C7] transition hover:bg-sky-500/15"
-                    onClick={() => void saveAttachment(attachment)}
-                    type="button"
-                  >
-                    {(savedQuery.data ?? []).some((item) => item.id === noteSaveId(attachment) || item.id === `note_${attachment.id || attachment.url}`) ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}
-                  </button>
-                </div>
+                    )}
+                  </span>
+                  <ChevronRight className="shrink-0" size={15} style={{ color: accent }} />
+                </button>
               ))}
             </div>
           </div>
@@ -327,21 +516,25 @@ export default function SmartNotesPanel({
       {showSlideViewer && activeAttachment?.url && (
         <SlideViewerDialog
           initialIndex={0}
-          items={[
-            {
-              url: activeAttachment.url,
-              title:
-                activeAttachment.title ??
-                tr(language, 'Smart Note', 'ই-বুক / স্মার্ট নোট'),
-            },
-          ]}
+          items={[{ url: activeAttachment.url, title: viewerTitle }]}
           onClose={() => setShowSlideViewer(false)}
-          title={
-            activeAttachment.title ??
-            tr(language, 'Smart Note', 'ই-বুক / স্মার্ট নোট')
-          }
+          title={viewerTitle}
         />
       )}
     </section>
+  )
+}
+
+function ResourceIcon({ iconUrl }: { iconUrl?: string | null }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  if (!iconUrl?.trim() || failedUrl === iconUrl) return <BookOpen size={28} />
+  return (
+    <img
+      alt=""
+      className="h-8 w-8 object-contain"
+      loading="lazy"
+      onError={() => setFailedUrl(iconUrl)}
+      src={iconUrl}
+    />
   )
 }

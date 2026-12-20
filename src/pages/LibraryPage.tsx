@@ -1,10 +1,13 @@
-// Library list + HTML/PDF reader. Reader controls port
-// ui/screens/LibraryHtmlReaderScreen.kt: Original/Light/Sepia/Dark themes,
-// 75–175% text zoom, loadDataWithBaseURL-equivalent relative-asset base,
-// paragraph read-aloud with highlight, TTS rate cycle
-// (0.75 -> 1 -> 1.25 -> 1.5) and voice choice/test. The book's own
-// window.AndroidApp JS bridge cannot run in a sandboxed srcDoc iframe, so
-// read-aloud is driven from here with the browser speechSynthesis voices.
+// Library list + HTML/PDF reader. Reader ports
+// ui/screens/LibraryHtmlReaderScreen.kt + LibraryVoiceSettingsDialog.kt +
+// tts/OfflineBookTtsManager.kt: Original/Light/Sepia/Dark themes, 75-175%
+// text zoom, loadDataWithBaseURL-equivalent relative-asset base, scroll
+// progress save/restore, paragraph read-aloud with highlight, bottom TTS
+// control bar (prev/play-pause/next/stop, rate cycle 0.75 -> 1 -> 1.25 ->
+// 1.5), voice choice/test dialog, and the book's window.AndroidApp bridge
+// (speak/stop/pause/resume/isSpeaking + onAndroidTtsDone). Offline
+// TTS/downloads are excluded on web: browser speechSynthesis only, so the
+// Android offline/system voice-pack strings become browser-voice strings.
 // Bookmarking saves a NOTE item (web addition; Android reader only had
 // offline save, which is excluded on web) and the reader carries the same
 // student watermark as the lesson player.
@@ -15,24 +18,35 @@ import {
   Bookmark,
   BookmarkCheck,
   BookOpen,
+  Check,
   ChevronRight,
+  CloudOff,
   FileText,
+  GraduationCap,
+  Headphones,
   Library,
+  Mic,
   Pause,
   Play,
   RefreshCw,
   Search,
+  SearchX,
+  SkipBack,
+  SkipForward,
   Square,
   Volume2,
+  X,
 } from 'lucide-react'
 import {
   fetchLibraryFileHtml,
   fetchLibraryIndex,
+  getCachedLibraryIndex,
+  libraryAllFiles,
+  libraryClassTotalFiles,
+  libraryDownloadSubtitle,
   libraryFileProxyUrl,
-  type LibraryChapter,
-  type LibraryClassGroup,
+  librarySubjectTotalFiles,
   type LibraryHtmlFile,
-  type LibrarySubject,
 } from '../lib/library'
 import { tr, usePreferences } from '../lib/preferences'
 import {
@@ -43,11 +57,10 @@ import {
   SAVED_OPEN_EVENT,
   type SavedOpenIntent,
 } from '../lib/savedItems'
-import { recordSavedOrQuizActivity } from '../lib/gamification'
 import SlideViewerDialog from '../components/SlideViewerDialog'
 
 function isPdf(file: LibraryHtmlFile): boolean {
-  return file.fileUrl.toLowerCase().split('?')[0].endsWith('.pdf')
+  return file.fileUrl.toLowerCase().split(/[?#]/)[0].endsWith('.pdf')
 }
 
 type ReaderThemeMode = 'ORIGINAL' | 'LIGHT' | 'SEPIA' | 'DARK'
@@ -78,13 +91,11 @@ function toBengaliDigits(value: number | string): string {
   return String(value).replace(/\d/g, (digit) => '০১২৩৪৫৬৭৮৯'[Number(digit)])
 }
 
-function localizedDigits(value: number | string, language: 'bn' | 'en'): string {
-  return language === 'bn' ? toBengaliDigits(value) : String(value)
-}
-
 // OfflineBookTtsManager.splitByLanguageAndSentences (maxChunkChars 420):
-// Bangla/English word runs, short English runs (<=5 words) merge into
-// Bangla, long runs split at sentence punctuation.
+// Bangla/English word runs seeded by detectDominantLanguage, short English
+// runs (<=5 words) merge into Bangla, long runs sub-split at sentence
+// punctuation (। ? ! . ;) accumulating up to 420 chars, over-long sentences
+// chunked at exactly 420 chars.
 function splitByLanguageAndSentences(
   rawText: string,
   maxChunkChars = 420,
@@ -94,57 +105,104 @@ function splitByLanguageAndSentences(
     .replace(/\s+/g, ' ')
     .trim()
   if (!cleaned) return []
-  const hasBangla = /[\u0980-\u09FF]/.test(cleaned)
-  const subSplit = (text: string, lang: 'bn' | 'en') => {
-    if (text.length <= maxChunkChars) return [{ text, lang }]
-    const sentences = text.match(/[^।?!.;]+[।?!.;]?/g) ?? [text]
-    const chunks: Array<{ text: string; lang: 'bn' | 'en' }> = []
-    let current = ''
-    for (const sentence of sentences) {
-      if (sentence.length > maxChunkChars) {
-        if (current.trim()) chunks.push({ text: current.trim(), lang })
-        current = ''
-        for (let i = 0; i < sentence.length; i += maxChunkChars) {
-          chunks.push({ text: sentence.slice(i, i + maxChunkChars).trim(), lang })
-        }
-      } else if ((current + sentence).length > maxChunkChars) {
-        if (current.trim()) chunks.push({ text: current.trim(), lang })
-        current = sentence
+  const isBanglaChar = (ch: string) => ch >= '\u0980' && ch <= '\u09FF'
+  const hasBangla = [...cleaned].some(isBanglaChar)
+  let mergedRuns: Array<{ text: string; lang: 'bn' | 'en' }>
+  if (!hasBangla) {
+    mergedRuns = [{ text: cleaned, lang: 'en' }]
+  } else {
+    let bnCount = 0
+    let enCount = 0
+    for (const ch of cleaned) {
+      if (isBanglaChar(ch)) bnCount += 1
+      else if (/[A-Za-z]/.test(ch)) enCount += 1
+    }
+    const primaryLang: 'bn' | 'en' = bnCount === 0 && enCount > 0 ? 'en' : 'bn'
+    const rawRuns: Array<{ text: string; lang: 'bn' | 'en' }> = []
+    let currentBuf = ''
+    let currentLang: 'bn' | 'en' = primaryLang
+    for (const word of cleaned.split(' ')) {
+      if (!word) continue
+      const wordLang: 'bn' | 'en' = [...word].some(isBanglaChar)
+        ? 'bn'
+        : /[A-Za-z]/.test(word)
+          ? 'en'
+          : currentLang
+      if (currentBuf && wordLang !== currentLang) {
+        rawRuns.push({ text: currentBuf.trim(), lang: currentLang })
+        currentBuf = ''
+      }
+      currentLang = wordLang
+      currentBuf = currentBuf ? `${currentBuf} ${word}` : word
+    }
+    if (currentBuf) rawRuns.push({ text: currentBuf.trim(), lang: currentLang })
+    const normalized: Array<{ text: string; lang: 'bn' | 'en' }> = []
+    for (const run of rawRuns) {
+      const englishWordCount = run.text
+        .split(' ')
+        .filter((token) => /[A-Za-z]/.test(token)).length
+      const effectiveLang: 'bn' | 'en' =
+        run.lang === 'en' && englishWordCount <= 5 ? 'bn' : run.lang
+      const last = normalized[normalized.length - 1]
+      if (last && last.lang === effectiveLang) {
+        last.text = `${last.text} ${run.text}`.trim()
       } else {
-        current += sentence
+        normalized.push({ text: run.text, lang: effectiveLang })
       }
     }
-    if (current.trim()) chunks.push({ text: current.trim(), lang })
-    return chunks.filter((chunk) => chunk.text)
+    mergedRuns = normalized
   }
-  if (!hasBangla) return subSplit(cleaned, 'en')
-  type Run = { words: string[]; lang: 'bn' | 'en' }
-  const runs: Run[] = []
-  let currentLang: 'bn' | 'en' = 'bn'
-  for (const word of cleaned.split(' ')) {
-    const lang: 'bn' | 'en' = /[\u0980-\u09FF]/.test(word)
-      ? 'bn'
-      : /[A-Za-z]/.test(word)
-        ? 'en'
-        : currentLang
-    currentLang = lang
-    const last = runs[runs.length - 1]
-    if (last && last.lang === lang) last.words.push(word)
-    else runs.push({ words: [word], lang })
+  const finalSegments: Array<{ text: string; lang: 'bn' | 'en' }> = []
+  for (const run of mergedRuns) {
+    if (run.text.length <= maxChunkChars) {
+      finalSegments.push(run)
+      continue
+    }
+    // Kotlin: run.text.split(Regex("(?<=[।?!.;])\\s+")) -- manual scan so
+    // older Safari without regex lookbehind still parses the bundle.
+    const sentences: string[] = []
+    let sentenceStart = 0
+    for (let i = 0; i < run.text.length; i += 1) {
+      if ('।?!.;'.includes(run.text[i]) && /\s/.test(run.text[i + 1] ?? '')) {
+        sentences.push(run.text.slice(sentenceStart, i + 1))
+        let j = i + 1
+        while (j < run.text.length && /\s/.test(run.text[j])) j += 1
+        sentenceStart = j
+        i = j - 1
+      }
+    }
+    sentences.push(run.text.slice(sentenceStart))
+    let acc = ''
+    for (const rawSentence of sentences) {
+      const sentence = rawSentence.trim()
+      if (!sentence) continue
+      if (acc && acc.length + sentence.length + 1 > maxChunkChars) {
+        finalSegments.push({ text: acc.trim(), lang: run.lang })
+        acc = ''
+      }
+      if (sentence.length > maxChunkChars) {
+        if (acc) {
+          finalSegments.push({ text: acc.trim(), lang: run.lang })
+          acc = ''
+        }
+        for (let i = 0; i < sentence.length; i += maxChunkChars) {
+          finalSegments.push({
+            text: sentence.slice(i, i + maxChunkChars).trim(),
+            lang: run.lang,
+          })
+        }
+      } else {
+        acc = acc ? `${acc} ${sentence}` : sentence
+      }
+    }
+    if (acc) finalSegments.push({ text: acc.trim(), lang: run.lang })
   }
-  const merged: Run[] = []
-  for (const run of runs) {
-    const englishWords = run.words.filter((word) => /[A-Za-z]/.test(word)).length
-    const effective =
-      run.lang === 'en' && englishWords <= 5 ? ('bn' as const) : run.lang
-    const last = merged[merged.length - 1]
-    if (last && last.lang === effective) last.words.push(...run.words)
-    else merged.push({ words: [...run.words], lang: effective })
-  }
-  return merged.flatMap((run) => subSplit(run.words.join(' '), run.lang))
+  return finalSegments.filter((segment) => segment.text)
 }
 
-// OfflineBookTtsManager voice scoring.
+// OfflineBookTtsManager voice scoring (Android voice quality and
+// not-installed penalties have no browser equivalent; localService is
+// the offline-voice equivalent).
 function voiceScore(voice: SpeechSynthesisVoice, lang: 'bn' | 'en'): number {
   const voiceLang = voice.lang.toLowerCase()
   if (!voiceLang.startsWith(lang)) return -Infinity
@@ -205,7 +263,7 @@ function Reader({
   watermark: string
   onBack: () => void
 }) {
-  const { language } = usePreferences()
+  const { language, theme: appTheme } = usePreferences()
   const queryClient = useQueryClient()
   const frameRef = useRef<HTMLIFrameElement>(null)
   const pdf = isPdf(file)
@@ -214,14 +272,19 @@ function Reader({
   const [isSaved, setIsSaved] = useState(false)
   const [saveMessage, setSaveMessage] = useState('')
   const [showSlideViewer, setShowSlideViewer] = useState(false)
-  // Android reader theme/zoom are remember-only (not persisted).
+  // Android reader theme/zoom/rate are remember-only (not persisted).
   const [theme, setTheme] = useState<ReaderThemeMode>('ORIGINAL')
   const [textZoom, setTextZoom] = useState(100)
   const [speechRate, setSpeechRate] = useState(1)
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [voiceUri, setVoiceUri] = useState('')
+  const [showTtsControlBar, setShowTtsControlBar] = useState(false)
+  const [showVoiceSettings, setShowVoiceSettings] = useState(false)
   const [speaking, setSpeaking] = useState(false)
   const [paused, setPaused] = useState(false)
+  const [isNativeReading, setIsNativeReading] = useState(false)
+  const [isHtmlDrivenSpeech, setIsHtmlDrivenSpeech] = useState(false)
+  const [testSpeaking, setTestSpeaking] = useState(false)
   const [paragraphIndex, setParagraphIndex] = useState(-1)
   const [paragraphCount, setParagraphCount] = useState(0)
   const [readingLanguage, setReadingLanguage] = useState<'bn' | 'en'>('bn')
@@ -229,11 +292,15 @@ function Reader({
   const generationRef = useRef(0)
   const rateRef = useRef(speechRate)
   const voiceUriRef = useRef(voiceUri)
+  const speakingRef = useRef(false)
+  const pausedRef = useRef(false)
   const ttsNodesRef = useRef<HTMLElement[]>([])
   useEffect(() => {
     rateRef.current = speechRate
     voiceUriRef.current = voiceUri
-  }, [speechRate, voiceUri])
+    speakingRef.current = speaking
+    pausedRef.current = paused
+  }, [speechRate, voiceUri, speaking, paused])
 
   const htmlQuery = useQuery({
     queryKey: ['library-file', file.id, file.fileUrl, file.version],
@@ -263,23 +330,38 @@ function Reader({
     return () => window.speechSynthesis.removeEventListener('voiceschanged', loadVoices)
   }, [])
 
-  const stopSpeech = useCallback(() => {
-    generationRef.current += 1
-    window.speechSynthesis?.cancel()
-    setSpeaking(false)
-    setPaused(false)
-    setParagraphIndex(-1)
+  const clearHighlight = useCallback(() => {
     const doc = frameRef.current?.contentDocument
     doc?.querySelectorAll('.maxbird-tts-hl').forEach((node) => {
       const element = node as HTMLElement
       element.classList.remove('maxbird-tts-hl')
+      element.style.outline = ''
       element.style.backgroundColor = element.getAttribute('data-mb-orig-bg') ?? ''
+      element.style.borderRadius = element.getAttribute('data-mb-orig-radius') ?? ''
     })
   }, [])
 
-  useEffect(() => stopSpeech, [stopSpeech])
+  // OfflineBookTtsManager.stop(): generation-safe (stale onDone never
+  // fires), speaking/paused cleared, paragraph index retained so Play
+  // resumes from the same paragraph like Android.
+  const stopPlayback = useCallback(() => {
+    generationRef.current += 1
+    window.speechSynthesis?.cancel()
+    setSpeaking(false)
+    setPaused(false)
+  }, [])
 
-  // Save scroll ratio on dispose (Android reader onDispose).
+  // Release TTS on exit (Android reader onDispose).
+  useEffect(
+    () => () => {
+      generationRef.current += 1
+      window.speechSynthesis?.cancel()
+    },
+    [],
+  )
+
+  // Save scroll ratio on dispose (Android reader onDispose); the iframe
+  // scroll listener below also saves continuously.
   useEffect(
     () => () => {
       const frame = frameRef.current
@@ -329,112 +411,138 @@ function Reader({
     [],
   )
 
-  const highlightParagraph = useCallback((index: number) => {
-    const doc = frameRef.current?.contentDocument
-    if (!doc) return
-    doc.querySelectorAll('.maxbird-tts-hl').forEach((node) => {
-      const element = node as HTMLElement
-      element.classList.remove('maxbird-tts-hl')
-      element.style.backgroundColor = element.getAttribute('data-mb-orig-bg') ?? ''
-    })
-    const target = index >= 0 ? ttsNodesRef.current[index] : undefined
-    if (!target) return
-    if (!target.hasAttribute('data-mb-orig-bg')) {
-      target.setAttribute('data-mb-orig-bg', target.style.backgroundColor || '')
-    }
-    target.classList.add('maxbird-tts-hl')
-    target.style.backgroundColor = 'rgba(16, 185, 129, 0.22)'
-    target.style.borderRadius = '6px'
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }, [])
+  const bestVoice = useCallback(
+    (lang: 'bn' | 'en'): SpeechSynthesisVoice | undefined =>
+      voices
+        .map((voice) => ({ voice, score: voiceScore(voice, lang) }))
+        .filter((entry) => entry.score > -Infinity)
+        .sort((a, b) => b.score - a.score)[0]?.voice,
+    [voices],
+  )
+  const banglaVoice = bestVoice('bn')
+  const englishVoice = bestVoice('en')
+  // Android engineLabel: Google/Device Offline TTS by offline Bangla
+  // availability. Offline is excluded on web, so browser voices only.
+  const engineLabel = tr(
+    language,
+    'Browser TTS (Bangla + English)',
+    'ব্রাউজার TTS (বাংলা + ইংরেজি)',
+  )
 
+  const highlightParagraph = useCallback(
+    (index: number) => {
+      clearHighlight()
+      const target = index >= 0 ? ttsNodesRef.current[index] : undefined
+      if (!target) return
+      if (!target.hasAttribute('data-mb-orig-bg')) {
+        target.setAttribute('data-mb-orig-bg', target.style.backgroundColor || '')
+        target.setAttribute('data-mb-orig-radius', target.style.borderRadius || '')
+      }
+      target.classList.add('maxbird-tts-hl')
+      target.style.backgroundColor = 'rgba(16, 185, 129, 0.22)'
+      target.style.borderRadius = '6px'
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    },
+    [clearHighlight],
+  )
+
+  const speakParagraphAtRef = useRef<(index: number, generation: number) => void>(
+    () => {},
+  )
   const speakParagraphAt = useCallback(
     (index: number, generation: number) => {
       const paragraphs = paragraphsRef.current
       if (generation !== generationRef.current) return
-      if (index >= paragraphs.length) {
+      if (index < 0 || index >= paragraphs.length) {
         setSpeaking(false)
         setPaused(false)
+        setIsNativeReading(false)
         setParagraphIndex(-1)
         highlightParagraph(-1)
         return
       }
       const text = paragraphs[index]
       const segments = splitByLanguageAndSentences(text)
-      setReadingLanguage(segments[0]?.lang ?? 'bn')
+      const chunks = segments.length ? segments : [{ text, lang: 'bn' as const }]
+      setSpeaking(true)
+      setPaused(false)
+      setIsNativeReading(true)
+      setIsHtmlDrivenSpeech(false)
+      setTestSpeaking(false)
+      setReadingLanguage(chunks[0].lang)
       setParagraphIndex(index)
       highlightParagraph(index)
-      const chunks = segments.length ? segments : [{ text, lang: 'bn' as const }]
       chunks.forEach((chunk, chunkIndex) => {
         const utterance = new SpeechSynthesisUtterance(chunk.text.trim())
-        utterance.lang = chunk.lang === 'bn' ? 'bn-BD' : 'en-US'
+        const voice = pickVoice(chunk.lang)
+        // Android sets the picked voice directly (bn-IN fallback included);
+        // utterance.lang follows it so the browser does not re-pick.
+        utterance.lang = voice?.lang ?? (chunk.lang === 'bn' ? 'bn-BD' : 'en-US')
         utterance.rate = Math.min(Math.max(rateRef.current, 0.6), 2)
         utterance.pitch = 0.98
-        const voice = pickVoice(chunk.lang)
         if (voice) utterance.voice = voice
+        utterance.onstart = () => {
+          if (generation === generationRef.current) setReadingLanguage(chunk.lang)
+        }
         if (chunkIndex === chunks.length - 1) {
-          utterance.onend = () => speakParagraphAt(index + 1, generation)
-          utterance.onerror = () => {
+          const advance = () => {
             if (generation === generationRef.current) {
-              setSpeaking(false)
-              setPaused(false)
+              speakParagraphAtRef.current(index + 1, generation)
             }
           }
+          // Android segment error completes the segment and reading
+          // continues to the next paragraph; it does not stop the book.
+          utterance.onend = advance
+          utterance.onerror = advance
         }
         window.speechSynthesis.speak(utterance)
       })
     },
     [highlightParagraph, pickVoice],
   )
+  useEffect(() => {
+    speakParagraphAtRef.current = speakParagraphAt
+  }, [speakParagraphAt])
 
   const extractParagraphs = useCallback((): string[] => {
     const doc = frameRef.current?.contentDocument
-    if (doc?.body) {
-      // Same selector/filter as Android startNativeReadAloud().
-      const nodes = Array.from(
-        doc.querySelectorAll<HTMLElement>(
-          'h1,h2,h3,h4,p,li,blockquote,td,th,.card-title,.lesson-text',
-        ),
+    if (!doc?.body) return []
+    // Same selector/filter as Android startNativeReadAloud().
+    const nodes = Array.from(
+      doc.querySelectorAll<HTMLElement>(
+        'h1,h2,h3,h4,p,li,blockquote,td,th,.card-title,.lesson-text',
+      ),
+    )
+    const filtered = nodes.filter((element) => {
+      const view = doc.defaultView
+      if (view) {
+        const style = view.getComputedStyle(element)
+        if (style.display === 'none' || style.visibility === 'hidden') return false
+      }
+      if (element.closest('button, nav, script, style, .no-tts')) return false
+      const text = element.innerText?.replace(/\s+/g, ' ').trim() ?? ''
+      if (text.length < 3) return false
+      return !nodes.some(
+        (other) =>
+          other !== element &&
+          element.contains(other) &&
+          (other.innerText?.trim().length ?? 0) > 3,
       )
-      const filtered = nodes.filter((element) => {
-        const view = doc.defaultView
-        if (view) {
-          const style = view.getComputedStyle(element)
-          if (style.display === 'none' || style.visibility === 'hidden') return false
-        }
-        if (element.closest('button, nav, script, style, .no-tts')) return false
-        const text = element.innerText?.replace(/\s+/g, ' ').trim() ?? ''
-        if (text.length < 3) return false
-        return !nodes.some(
-          (other) =>
-            other !== element &&
-            element.contains(other) &&
-            (other.innerText?.trim().length ?? 0) > 3,
-        )
-      })
-      ttsNodesRef.current = filtered
-      return filtered.map((element) => element.innerText.replace(/\s+/g, ' ').trim())
-    }
-    if (!htmlQuery.data) return []
-    const parsed = new DOMParser().parseFromString(htmlQuery.data, 'text/html')
-    parsed.querySelectorAll('script, style, nav, header, footer').forEach((node) => node.remove())
-    const text = parsed.body.textContent?.replace(/\s+/g, ' ').trim() ?? ''
-    return text ? [text] : []
-  }, [htmlQuery.data])
+    })
+    ttsNodesRef.current = filtered
+    return filtered.map((element) => element.innerText.replace(/\s+/g, ' ').trim())
+  }, [])
 
-  const toggleSpeech = () => {
+  const startNativeReadAloud = () => {
     if (!('speechSynthesis' in window)) return
-    if (speaking && !paused) {
-      window.speechSynthesis.pause()
-      setPaused(true)
+    setShowTtsControlBar(true)
+    let paragraphs: string[]
+    try {
+      paragraphs = extractParagraphs()
+    } catch {
+      setSaveMessage(tr(language, 'Unable to process text', 'টেক্সট প্রসেস করা যায়নি'))
       return
     }
-    if (speaking && paused) {
-      window.speechSynthesis.resume()
-      setPaused(false)
-      return
-    }
-    const paragraphs = extractParagraphs()
     if (!paragraphs.length) {
       setSaveMessage(
         tr(language, 'No readable text found on this page', 'এই পাতায় পড়ার মতো লেখা পাওয়া যায়নি'),
@@ -445,14 +553,46 @@ function Reader({
     setParagraphCount(paragraphs.length)
     generationRef.current += 1
     window.speechSynthesis.cancel()
-    setSpeaking(true)
-    setPaused(false)
     speakParagraphAt(
-      paragraphIndex >= 0 && paragraphIndex < paragraphs.length
-        ? paragraphIndex
-        : 0,
+      paragraphIndex >= 0 && paragraphIndex < paragraphs.length ? paragraphIndex : 0,
       generationRef.current,
     )
+  }
+
+  // Android reader-options Audio action: toggles the TTS bar, starting
+  // native read-aloud when opening it idle, stopping speech when closing.
+  const toggleReadAloud = () => {
+    if (!showTtsControlBar) {
+      setShowTtsControlBar(true)
+      if (!speaking && !isHtmlDrivenSpeech) startNativeReadAloud()
+    } else {
+      if (speaking && !paused) {
+        setIsNativeReading(false)
+        stopPlayback()
+        clearHighlight()
+      }
+      setShowTtsControlBar(false)
+    }
+  }
+
+  const playPause = () => {
+    if (speaking && !paused) {
+      // Browser pause holds the exact position; Android pause snapshots
+      // the segment and resume re-speaks it from its start.
+      window.speechSynthesis.pause()
+      setPaused(true)
+    } else if (paused) {
+      window.speechSynthesis.resume()
+      setPaused(false)
+    } else {
+      startNativeReadAloud()
+    }
+  }
+
+  const skipParagraph = (nextIndex: number) => {
+    generationRef.current += 1
+    window.speechSynthesis.cancel()
+    speakParagraphAt(nextIndex, generationRef.current)
   }
 
   const cycleSpeechRate = () => {
@@ -461,33 +601,50 @@ function Reader({
       speechRate < 0.9 ? 1 : speechRate < 1.15 ? 1.25 : speechRate < 1.4 ? 1.5 : 0.75
     setSpeechRate(next)
     rateRef.current = next
-    if (speaking && paragraphIndex >= 0) {
-      // Browser utterances cannot change rate mid-speech; restart the
-      // current paragraph at the new rate.
+    if (isNativeReading && paragraphIndex >= 0 && paragraphIndex < paragraphsRef.current.length) {
+      // Browser utterances cannot change rate mid-speech; Android likewise
+      // restarts the current paragraph at the new rate.
       generationRef.current += 1
       window.speechSynthesis.cancel()
-      setPaused(false)
       speakParagraphAt(paragraphIndex, generationRef.current)
     }
   }
 
   const testVoice = (lang: 'bn' | 'en') => {
     if (!('speechSynthesis' in window)) return
-    if (window.speechSynthesis.speaking) {
-      stopSpeech()
+    if (testSpeaking || window.speechSynthesis.speaking) {
+      // Android preview uses its own TTS manager; the browser has one
+      // shared speechSynthesis queue, so testing stops current speech.
+      setIsNativeReading(false)
+      setIsHtmlDrivenSpeech(false)
+      setTestSpeaking(false)
+      stopPlayback()
+      clearHighlight()
       return
     }
     const utterance = new SpeechSynthesisUtterance(
       lang === 'bn'
         ? 'স্বাগতম! এটি আপনার অফলাইন বাংলা ভয়েস রিডার।'
-        : 'Welcome! This is your offline English voice reader.',
+        : 'Welcome! This is your English voice reader.',
     )
-    utterance.lang = lang === 'bn' ? 'bn-BD' : 'en-US'
+    const voice = pickVoice(lang)
+    utterance.lang = voice?.lang ?? (lang === 'bn' ? 'bn-BD' : 'en-US')
     utterance.rate = Math.min(Math.max(speechRate, 0.6), 2)
     utterance.pitch = 0.98
-    const voice = pickVoice(lang)
     if (voice) utterance.voice = voice
+    utterance.onstart = () => setTestSpeaking(true)
+    utterance.onend = () => setTestSpeaking(false)
+    utterance.onerror = () => setTestSpeaking(false)
+    setTestSpeaking(true)
     window.speechSynthesis.speak(utterance)
+  }
+
+  const closeVoiceSettings = () => {
+    if (testSpeaking) {
+      setTestSpeaking(false)
+      stopPlayback()
+    }
+    setShowVoiceSettings(false)
   }
 
   const toggleBookmark = async () => {
@@ -506,7 +663,6 @@ function Reader({
       timestamp: Date.now(),
     })
     setIsSaved(nowSaved)
-    if (nowSaved) recordSavedOrQuizActivity()
     setSaveMessage(
       nowSaved
         ? tr(language, 'Item saved', 'আইটেমটি সংরক্ষিত হয়েছে')
@@ -519,6 +675,7 @@ function Reader({
     ])
   }
 
+  // Android containerBg / WebView background by reader theme + app theme.
   const containerBg =
     theme === 'DARK'
       ? '#0B1220'
@@ -526,14 +683,28 @@ function Reader({
         ? '#FBF4E4'
         : theme === 'LIGHT'
           ? '#FFFFFF'
-          : undefined
+          : appTheme === 'dark'
+            ? '#0B1220'
+            : '#0F172A'
+  const frameBg =
+    theme === 'ORIGINAL' && appTheme !== 'dark' ? '#FFFFFF' : containerBg
+  const audioActive = speaking || showTtsControlBar
+  const ttsStatus = paused
+    ? tr(language, 'Paused', 'পজ করা')
+    : speaking && isNativeReading && paragraphCount > 0
+      ? language === 'bn'
+        ? `পড়া হচ্ছে (${toBengaliDigits(paragraphIndex + 1)}/${toBengaliDigits(paragraphCount)}) • ${readingLanguage === 'en' ? 'English' : 'বাংলা'}`
+        : `Reading (${paragraphIndex + 1}/${paragraphCount}) • ${readingLanguage === 'en' ? 'English' : 'Bangla'}`
+      : speaking
+        ? `${engineLabel} • ${readingLanguage === 'en' ? 'English' : tr(language, 'Bangla', 'বাংলা')}`
+        : engineLabel
 
   return (
     <section className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <button className="ghost-btn inline-flex items-center gap-2" onClick={onBack} type="button">
           <ArrowLeft size={18} />
-          {tr(language, 'Back to library', 'লাইব্রেরিতে ফিরুন')}
+          {tr(language, 'Back', 'পেছনে')}
         </button>
         <span className="flex-1" />
         <button
@@ -558,28 +729,48 @@ function Reader({
         )}
         {!pdf && (
           <>
-            <button className="primary-btn inline-flex items-center gap-2" onClick={toggleSpeech} type="button">
-              {speaking && !paused ? <Pause size={18} /> : speaking ? <Play size={18} /> : <Volume2 size={18} />}
-              {speaking && !paused
-                ? tr(language, 'Pause voice', 'ভয়েস থামান')
-                : speaking
-                  ? tr(language, 'Resume voice', 'ভয়েস চালু করুন')
-                  : tr(language, 'Listen', 'শুনুন')}
+            <button
+              aria-pressed={audioActive}
+              className={`inline-flex items-center gap-2 rounded-full px-5 py-3 font-extrabold transition hover:-translate-y-0.5 ${audioActive ? 'bg-emerald-500 text-white' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'}`}
+              onClick={toggleReadAloud}
+              type="button"
+            >
+              {speaking && !paused ? <Volume2 size={18} /> : <Headphones size={18} />}
+              {audioActive
+                ? tr(language, 'Stop Audio', 'অডিও বন্ধ')
+                : tr(language, 'Read Aloud', 'অডিও রিডার')}
             </button>
-            {speaking && (
-              <button aria-label={tr(language, 'Stop voice', 'ভয়েস বন্ধ করুন')} className="ghost-btn" onClick={stopSpeech} type="button">
-                <Square size={17} />
-              </button>
-            )}
+            <button
+              className="inline-flex items-center gap-2 rounded-full bg-violet-500/15 px-5 py-3 font-extrabold text-violet-600 transition hover:-translate-y-0.5 dark:text-violet-400"
+              onClick={() => {
+                if ('speechSynthesis' in window) {
+                  setVoices(window.speechSynthesis.getVoices())
+                }
+                setShowVoiceSettings(true)
+              }}
+              type="button"
+            >
+              <Mic size={18} />
+              {tr(language, 'Voice', 'ভয়েস')}
+            </button>
           </>
         )}
       </div>
 
       <div className="surface rounded-[2rem] p-6 shadow-sm">
         <p className="text-sm font-extrabold uppercase tracking-wide text-[#0284C7]">
-          {[file.classTitle, file.subjectTitle, file.chapterTitle].filter(Boolean).join(' • ')}
+          {[
+            file.classTitle,
+            file.subjectTitle,
+            file.chapterTitle,
+            tr(language, 'Online', 'অনলাইন'),
+          ]
+            .filter(Boolean)
+            .join(' • ')}
         </p>
-        <h2 className="font-display mt-2 text-3xl font-extrabold">{file.title}</h2>
+        <h2 className="font-display mt-2 text-3xl font-extrabold">
+          {file.title || tr(language, 'Book', 'বই')}
+        </h2>
         {file.description && <p className="muted mt-2">{file.description}</p>}
         {saveMessage && (
           <p className="mt-3 rounded-2xl bg-sky-500/10 px-4 py-2 text-sm font-bold text-[#0369A1] dark:text-sky-300">
@@ -588,128 +779,60 @@ function Reader({
         )}
 
         {!pdf && (
-          <div className="mt-5 space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="muted text-sm font-extrabold">{tr(language, 'Theme', 'পড়ার থিম')}</span>
-              {READER_THEMES.map((entry) => (
-                <button
-                  aria-pressed={theme === entry.id}
-                  className={`rounded-full px-4 py-2 text-sm font-extrabold ${theme === entry.id ? 'bg-emerald-500 text-white' : 'bg-sky-500/10 text-[#0284C7]'}`}
-                  key={entry.id}
-                  onClick={() => setTheme(entry.id)}
-                  type="button"
-                >
-                  {language === 'bn' ? entry.bn : entry.en}
-                </button>
-              ))}
-              <span className="mx-1 hidden h-6 w-px bg-slate-500/20 sm:block" />
-              <span className="muted text-sm font-extrabold">{tr(language, 'Text Size', 'লেখার সাইজ')}</span>
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            <span className="muted text-sm font-extrabold">{tr(language, 'Theme', 'পড়ার থিম')}</span>
+            {READER_THEMES.map((entry) => (
               <button
-                aria-label={tr(language, 'Decrease text size', 'লেখা ছোট করুন')}
-                className="rounded-xl bg-sky-500/10 px-3.5 py-2 text-sm font-extrabold text-[#0284C7]"
-                onClick={() => setTextZoom((current) => Math.max(current - 10, 75))}
+                aria-pressed={theme === entry.id}
+                className={`rounded-full px-4 py-2 text-sm font-extrabold ${theme === entry.id ? 'bg-emerald-500 text-white' : 'bg-sky-500/10 text-[#0284C7]'}`}
+                key={entry.id}
+                onClick={() => setTheme(entry.id)}
                 type="button"
               >
-                A-
+                {language === 'bn' ? entry.bn : entry.en}
               </button>
-              <span className="min-w-12 text-center text-sm font-extrabold">
-                {language === 'bn' ? `${toBengaliDigits(textZoom)}%` : `${textZoom}%`}
-              </span>
+            ))}
+            <span className="mx-1 hidden h-6 w-px bg-slate-500/20 sm:block" />
+            <span className="muted text-sm font-extrabold">{tr(language, 'Text Size', 'লেখার সাইজ')}</span>
+            <button
+              aria-label={tr(language, 'Decrease text size', 'লেখা ছোট করুন')}
+              className="rounded-xl bg-sky-500/10 px-3.5 py-2 text-sm font-extrabold text-[#0284C7]"
+              onClick={() => setTextZoom((current) => Math.max(current - 10, 75))}
+              type="button"
+            >
+              A-
+            </button>
+            <span className="min-w-12 text-center text-sm font-extrabold">
+              {language === 'bn' ? `${toBengaliDigits(textZoom)}%` : `${textZoom}%`}
+            </span>
+            <button
+              aria-label={tr(language, 'Increase text size', 'লেখা বড় করুন')}
+              className="rounded-xl bg-sky-500/10 px-3.5 py-2 text-sm font-extrabold text-[#0284C7]"
+              onClick={() => setTextZoom((current) => Math.min(current + 10, 175))}
+              type="button"
+            >
+              A+
+            </button>
+            {textZoom !== 100 && (
               <button
-                aria-label={tr(language, 'Increase text size', 'লেখা বড় করুন')}
-                className="rounded-xl bg-sky-500/10 px-3.5 py-2 text-sm font-extrabold text-[#0284C7]"
-                onClick={() => setTextZoom((current) => Math.min(current + 10, 175))}
+                className="text-sm font-extrabold text-emerald-500"
+                onClick={() => setTextZoom(100)}
                 type="button"
               >
-                A+
+                {tr(language, 'Reset', 'রিসেট')}
               </button>
-              {textZoom !== 100 && (
-                <button
-                  className="text-sm font-extrabold text-emerald-500"
-                  onClick={() => setTextZoom(100)}
-                  type="button"
-                >
-                  {tr(language, 'Reset', 'রিসেট')}
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="muted text-sm font-extrabold">{tr(language, 'Voice', 'ভয়েস')}</span>
-              <select
-                aria-label={tr(language, 'Voice', 'ভয়েস')}
-                className="surface-2 max-w-56 rounded-full px-3 py-2 text-sm font-bold outline-none"
-                onChange={(event) => setVoiceUri(event.target.value)}
-                value={voiceUri}
-              >
-                <option value="">{tr(language, 'Automatic (Bangla/English)', 'স্বয়ংক্রিয় (বাংলা/ইংরেজি)')}</option>
-                {voices.map((voice) => (
-                  <option key={voice.voiceURI} value={voice.voiceURI}>
-                    {voice.name} ({voice.lang})
-                  </option>
-                ))}
-              </select>
-              <button
-                aria-label={tr(language, 'Speech rate', 'ভয়েসের গতি')}
-                className="rounded-full bg-sky-500/10 px-4 py-2 text-sm font-extrabold text-[#0284C7]"
-                onClick={cycleSpeechRate}
-                type="button"
-              >
-                {`${Number(speechRate.toPrecision(2))}x`}
-              </button>
-              <button className="ghost-btn !px-4 !py-2 text-sm" onClick={() => testVoice('bn')} type="button">
-                {tr(language, 'Test Bangla voice', 'বাংলা ভয়েস টেস্ট')}
-              </button>
-              <button className="ghost-btn !px-4 !py-2 text-sm" onClick={() => testVoice('en')} type="button">
-                {tr(language, 'Test English voice', 'ইংরেজি ভয়েস টেস্ট')}
-              </button>
-              {speaking && (
-                <>
-                  <button
-                    className="ghost-btn !px-3 !py-2 text-sm disabled:opacity-40"
-                    disabled={paragraphIndex <= 0}
-                    onClick={() => {
-                      generationRef.current += 1
-                      window.speechSynthesis.cancel()
-                      setPaused(false)
-                      speakParagraphAt(paragraphIndex - 1, generationRef.current)
-                    }}
-                    type="button"
-                  >
-                    {tr(language, 'Previous', 'আগেরটি')}
-                  </button>
-                  <button
-                    className="ghost-btn !px-3 !py-2 text-sm disabled:opacity-40"
-                    disabled={paragraphIndex >= paragraphCount - 1}
-                    onClick={() => {
-                      generationRef.current += 1
-                      window.speechSynthesis.cancel()
-                      setPaused(false)
-                      speakParagraphAt(paragraphIndex + 1, generationRef.current)
-                    }}
-                    type="button"
-                  >
-                    {tr(language, 'Next', 'পরেরটি')}
-                  </button>
-                </>
-              )}
-              {speaking && paragraphIndex >= 0 && (
-                <span className="text-sm font-extrabold text-emerald-500">
-                  {paused
-                    ? tr(language, 'Paused', 'পজ করা')
-                    : language === 'bn'
-                      ? `পড়া হচ্ছে (${toBengaliDigits(paragraphIndex + 1)}/${toBengaliDigits(paragraphCount)}) • ${readingLanguage === 'en' ? 'ইংরেজি' : 'বাংলা'}`
-                      : `Reading (${paragraphIndex + 1}/${paragraphCount}) • ${readingLanguage === 'en' ? 'English' : 'Bangla'}`}
-                </span>
-              )}
-            </div>
+            )}
           </div>
         )}
       </div>
 
       <div
-        className="relative overflow-hidden rounded-[2rem] border border-slate-500/15 shadow-xl"
-        style={containerBg ? { background: containerBg } : undefined}
+        className="relative overflow-hidden rounded-[2rem] border border-slate-500/15 shadow-xl transition-[padding] duration-300"
+        style={{
+          background: containerBg,
+          // Android pads the WebView by 108dp while the TTS bar is shown.
+          paddingBottom: showTtsControlBar && !pdf ? 118 : 0,
+        }}
       >
         {pdf ? (
           <iframe
@@ -718,66 +841,132 @@ function Reader({
             title={file.title}
           />
         ) : htmlQuery.isLoading ? (
-          <div className="surface p-10 text-center font-bold">
-            {tr(language, 'Loading book…', 'বই লোড হচ্ছে…')}
+          <div className="grid min-h-[50vh] place-items-center p-10">
+            <div className="flex flex-col items-center gap-2.5 text-center">
+              <RefreshCw className="animate-spin text-emerald-500" size={28} />
+              <p
+                className={`text-sm font-bold ${theme === 'LIGHT' || theme === 'SEPIA' ? 'text-slate-700' : 'text-white/85'}`}
+              >
+                {tr(language, 'Opening book...', 'বইটি খোলা হচ্ছে...')}
+              </p>
+            </div>
           </div>
         ) : htmlQuery.isError ? (
-          <div className="surface p-8 text-center font-bold text-rose-500">
-            {htmlQuery.error instanceof Error
-              ? htmlQuery.error.message
-              : tr(language, 'Failed to load book', 'বইটি লোড করা যায়নি')}
+          <div className="grid min-h-[50vh] place-items-center p-7">
+            <div className="flex flex-col items-center gap-3 text-center">
+              <CloudOff className="text-rose-500" size={48} />
+              <p
+                className={`max-w-xl text-sm font-bold ${theme === 'LIGHT' || theme === 'SEPIA' ? 'text-slate-600' : 'text-slate-300'}`}
+              >
+                {htmlQuery.error instanceof Error && htmlQuery.error.message
+                  ? htmlQuery.error.message
+                  : tr(language, 'Unable to load book online.', 'অনলাইন থেকে বইটি লোড করা যায়নি।')}
+              </p>
+              <button
+                className="rounded-xl bg-emerald-500 px-5 py-2.5 font-extrabold text-white transition hover:-translate-y-0.5"
+                onClick={() => void htmlQuery.refetch()}
+                type="button"
+              >
+                {tr(language, 'Try Again', 'আবার চেষ্টা করুন')}
+              </button>
+            </div>
           </div>
         ) : (
           <iframe
-            className="h-[78vh] w-full bg-white"
+            className="h-[78vh] w-full"
             onLoad={() => {
               const frame = frameRef.current
               const doc = frame?.contentDocument
               if (!frame || !doc) return
               applyReaderStyle()
-              // window.AndroidApp bridge (LibraryHtmlReaderScreen).
+              // window.AndroidApp bridge (LibraryHtmlReaderScreen): books
+              // calling speak(text[, rate]) / stop() get onAndroidTtsDone()
+              // only on natural completion or segment error, never after
+              // stop() (generation guard).
               const frameWindow = frame.contentWindow as unknown as Record<
                 string,
                 unknown
               > | null
               if (frameWindow) {
+                const notifyDone = () => {
+                  const done = frameWindow.onAndroidTtsDone
+                  if (typeof done === 'function') (done as () => void)()
+                }
                 frameWindow.AndroidApp = {
                   speak: (text: string, rate?: number) => {
                     if (!('speechSynthesis' in window)) return
+                    const safeText = String(text ?? '').trim()
+                    if (!safeText) {
+                      notifyDone()
+                      return
+                    }
+                    const segments = splitByLanguageAndSentences(safeText)
+                    if (!segments.length) {
+                      notifyDone()
+                      return
+                    }
                     generationRef.current += 1
                     const generation = generationRef.current
                     window.speechSynthesis.cancel()
-                    const segments = splitByLanguageAndSentences(String(text ?? ''))
-                    if (!segments.length) {
-                      const done = frameWindow.onAndroidTtsDone
-                      if (typeof done === 'function') (done as () => void)()
-                      return
-                    }
+                    // speak(text) uses the current reader rate; an explicit
+                    // invalid rate falls back to 1.0 (Android bridge).
                     const effectiveRate =
-                      rate == null || Number.isNaN(rate) || rate <= 0
-                        ? 1
-                        : Math.min(Math.max(rate, 0.6), 2)
+                      rate === undefined
+                        ? rateRef.current
+                        : Number.isNaN(rate) || rate <= 0
+                          ? 1
+                          : Math.min(Math.max(rate, 0.6), 2)
+                    setIsHtmlDrivenSpeech(true)
+                    setIsNativeReading(false)
+                    setTestSpeaking(false)
+                    setSpeaking(true)
+                    setPaused(false)
+                    setReadingLanguage(segments[0].lang)
                     segments.forEach((segment, segmentIndex) => {
                       const utterance = new SpeechSynthesisUtterance(segment.text)
-                      utterance.lang = segment.lang === 'bn' ? 'bn-BD' : 'en-US'
-                      utterance.rate = effectiveRate
-                      utterance.pitch = 0.98
                       const voice = pickVoice(segment.lang)
+                      utterance.lang =
+                        voice?.lang ?? (segment.lang === 'bn' ? 'bn-BD' : 'en-US')
+                      utterance.rate = Math.min(Math.max(effectiveRate, 0.6), 2)
+                      utterance.pitch = 0.98
                       if (voice) utterance.voice = voice
-                      if (segmentIndex === segments.length - 1) {
-                        utterance.onend = () => {
-                          if (generation !== generationRef.current) return
-                          const done = frameWindow.onAndroidTtsDone
-                          if (typeof done === 'function') (done as () => void)()
+                      utterance.onstart = () => {
+                        if (generation === generationRef.current) {
+                          setReadingLanguage(segment.lang)
                         }
+                      }
+                      if (segmentIndex === segments.length - 1) {
+                        const finish = () => {
+                          if (generation !== generationRef.current) return
+                          setSpeaking(false)
+                          setPaused(false)
+                          setIsHtmlDrivenSpeech(false)
+                          notifyDone()
+                        }
+                        utterance.onend = finish
+                        utterance.onerror = finish
                       }
                       window.speechSynthesis.speak(utterance)
                     })
                   },
-                  stop: () => stopSpeech(),
-                  pause: () => window.speechSynthesis?.pause(),
-                  resume: () => window.speechSynthesis?.resume(),
-                  isSpeaking: () => Boolean(window.speechSynthesis?.speaking),
+                  stop: () => {
+                    setIsHtmlDrivenSpeech(false)
+                    stopPlayback()
+                  },
+                  pause: () => {
+                    if (speakingRef.current && !pausedRef.current) {
+                      window.speechSynthesis?.pause()
+                      setPaused(true)
+                    }
+                  },
+                  resume: () => {
+                    if (pausedRef.current) {
+                      window.speechSynthesis?.resume()
+                      setPaused(false)
+                    }
+                  },
+                  // Android isSpeaking is false while paused.
+                  isSpeaking: () => speakingRef.current && !pausedRef.current,
                 }
               }
               const saved = Number(localStorage.getItem(`html_scroll_pos_${file.id}`) ?? 0)
@@ -787,20 +976,25 @@ function Reader({
                   frame.contentWindow?.scrollTo(0, maxScroll * Math.min(1, Math.max(0, saved)))
                 }, 250)
               }
-              frame.contentWindow?.addEventListener('scroll', () => {
-                const currentMax = Math.max(
-                  1,
-                  doc.documentElement.scrollHeight - frame.clientHeight,
-                )
-                localStorage.setItem(
-                  `html_scroll_pos_${file.id}`,
-                  String((frame.contentWindow?.scrollY ?? 0) / currentMax),
-                )
-              })
+              frame.contentWindow?.addEventListener(
+                'scroll',
+                () => {
+                  const currentMax = Math.max(
+                    1,
+                    doc.documentElement.scrollHeight - frame.clientHeight,
+                  )
+                  localStorage.setItem(
+                    `html_scroll_pos_${file.id}`,
+                    String((frame.contentWindow?.scrollY ?? 0) / currentMax),
+                  )
+                },
+                { passive: true },
+              )
             }}
             ref={frameRef}
             sandbox="allow-same-origin allow-scripts"
             srcDoc={readerHtml}
+            style={{ background: frameBg }}
             title={file.title}
           />
         )}
@@ -809,7 +1003,202 @@ function Reader({
             {watermark}
           </div>
         )}
+
+        {/* Bottom floating TTS audio player bar (Android reader). */}
+        {showTtsControlBar && !pdf && (
+          <div className="surface absolute inset-x-3 bottom-2.5 z-20 rounded-[22px] !border-emerald-500/45 px-3.5 py-2.5 shadow-2xl">
+            <div className="flex items-center gap-2">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${speaking && !paused ? 'bg-emerald-500' : 'bg-amber-500'}`}
+              />
+              <p className="min-w-0 flex-1 truncate text-xs font-extrabold">{ttsStatus}</p>
+              <button
+                aria-label={tr(language, 'Speech rate', 'ভয়েসের গতি')}
+                className="shrink-0 rounded-lg bg-emerald-500/15 px-2 py-1 text-xs font-extrabold text-emerald-500"
+                onClick={cycleSpeechRate}
+                type="button"
+              >
+                {/* Android String.format("%.2g", rate): 1.0x, 1.3x for 1.25. */}
+                {`${speechRate.toPrecision(2)}x`}
+              </button>
+              <button
+                aria-label={tr(language, 'Close', 'বন্ধ করুন')}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-full transition hover:bg-slate-500/15"
+                onClick={() => {
+                  setIsNativeReading(false)
+                  stopPlayback()
+                  clearHighlight()
+                  setShowTtsControlBar(false)
+                }}
+                type="button"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="mt-1 flex items-center justify-evenly">
+              <button
+                aria-label={tr(language, 'Previous', 'আগের')}
+                className="grid h-11 w-11 place-items-center rounded-full transition hover:bg-slate-500/15 disabled:opacity-40"
+                disabled={paragraphCount === 0 || paragraphIndex <= 0}
+                onClick={() => {
+                  if (paragraphIndex > 0) skipParagraph(paragraphIndex - 1)
+                }}
+                type="button"
+              >
+                <SkipBack size={22} />
+              </button>
+              <button
+                aria-label={
+                  speaking && !paused
+                    ? tr(language, 'Pause', 'পজ')
+                    : tr(language, 'Play', 'চালু')
+                }
+                className="grid h-[46px] w-[46px] place-items-center rounded-full bg-emerald-500 text-white shadow-lg shadow-emerald-500/30 transition hover:-translate-y-0.5"
+                onClick={playPause}
+                type="button"
+              >
+                {speaking && !paused ? <Pause size={26} /> : <Play size={26} />}
+              </button>
+              <button
+                aria-label={tr(language, 'Next', 'পরের')}
+                className="grid h-11 w-11 place-items-center rounded-full transition hover:bg-slate-500/15 disabled:opacity-40"
+                disabled={paragraphCount === 0 || paragraphIndex >= paragraphCount - 1}
+                onClick={() => {
+                  if (paragraphIndex < paragraphCount - 1) {
+                    skipParagraph(paragraphIndex + 1)
+                  }
+                }}
+                type="button"
+              >
+                <SkipForward size={22} />
+              </button>
+              <button
+                aria-label={tr(language, 'Stop', 'থামান')}
+                className="grid h-11 w-11 place-items-center rounded-full text-rose-500 transition hover:bg-rose-500/10"
+                onClick={() => {
+                  setIsNativeReading(false)
+                  setIsHtmlDrivenSpeech(false)
+                  setTestSpeaking(false)
+                  stopPlayback()
+                  clearHighlight()
+                }}
+                type="button"
+              >
+                <Square size={22} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Voice settings dialog (LibraryVoiceSettingsDialog, browser voices;
+          Android offline/system voice-pack download is excluded on web). */}
+      {showVoiceSettings && (
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"
+          onClick={closeVoiceSettings}
+          role="dialog"
+        >
+          <div
+            className="surface max-h-[90vh] w-full max-w-md overflow-y-auto rounded-[24px] p-6 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-emerald-500/15 text-emerald-500">
+                <Mic size={22} />
+              </span>
+              <div className="min-w-0">
+                <h3 className="truncate text-base font-extrabold">
+                  {tr(language, 'Voice', 'ভয়েস')}
+                </h3>
+                <p className="muted truncate text-xs font-bold">
+                  {tr(language, 'Browser TTS', 'ব্রাউজার TTS')}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3">
+                <p className="flex items-center gap-1.5 text-sm font-extrabold">
+                  <Check className="shrink-0 text-emerald-500" size={16} />
+                  {engineLabel}
+                </p>
+                <p className="muted mt-1 text-xs leading-5">
+                  {banglaVoice
+                    ? tr(
+                        language,
+                        'Bangla & English voices are ready for book reading.',
+                        'বাংলা ও ইংরেজি ভয়েস প্রস্তুত। বই শুনে পড়তে পারবেন।',
+                      )
+                    : tr(
+                        language,
+                        'No Bangla voice was found in this browser. Bangla reading may use the default voice.',
+                        'এই ব্রাউজারে বাংলা ভয়েস পাওয়া যায়নি। বাংলা পড়ায় ডিফল্ট ভয়েস ব্যবহৃত হতে পারে।',
+                      )}
+                </p>
+                {(banglaVoice || englishVoice) && (
+                  <p className="muted mt-1 truncate text-xs font-bold">
+                    {[banglaVoice?.name, englishVoice?.name].filter(Boolean).join(' • ')}
+                  </p>
+                )}
+              </div>
+
+              <label className="block">
+                <span className="muted text-xs font-extrabold">
+                  {tr(language, 'Voice', 'ভয়েস')}
+                </span>
+                <select
+                  aria-label={tr(language, 'Voice', 'ভয়েস')}
+                  className="surface-2 mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm font-bold outline-none"
+                  onChange={(event) => setVoiceUri(event.target.value)}
+                  value={voiceUri}
+                >
+                  <option value="">
+                    {tr(language, 'Automatic (Bangla/English)', 'স্বয়ংক্রিয় (বাংলা/ইংরেজি)')}
+                  </option>
+                  {voices.map((voice) => (
+                    <option key={voice.voiceURI} value={voice.voiceURI}>
+                      {voice.name} ({voice.lang})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="flex gap-2">
+                <button
+                  className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 px-2.5 py-2 text-xs font-extrabold text-emerald-700 dark:text-emerald-300"
+                  onClick={() => testVoice('bn')}
+                  type="button"
+                >
+                  {testSpeaking ? <Square size={16} /> : <Volume2 size={16} />}
+                  {testSpeaking
+                    ? tr(language, 'Stop', 'থামান')
+                    : tr(language, 'Bangla Test', 'বাংলা টেস্ট')}
+                </button>
+                <button
+                  className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500/15 px-2.5 py-2 text-xs font-extrabold text-sky-700 dark:text-sky-300"
+                  onClick={() => testVoice('en')}
+                  type="button"
+                >
+                  <Play size={16} />
+                  English Test
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end">
+              <button
+                className="rounded-xl bg-emerald-500 px-5 py-2.5 font-extrabold text-white transition hover:-translate-y-0.5"
+                onClick={closeVoiceSettings}
+                type="button"
+              >
+                {tr(language, 'Done', 'ঠিক আছে')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showSlideViewer && (
         <SlideViewerDialog
@@ -833,13 +1222,121 @@ function Reader({
   )
 }
 
+
+// LibraryScreen.kt list helpers: class palette, safe accent parsing,
+// AppFileDownloadManager.formatFileSize, InfoMiniPill, breadcrumb chip
+// and LibraryEmptyStateView.
+const CLASS_PALETTE = ['#10B981', '#0284C7', '#8B5CF6', '#F59E0B', '#EC4899', '#06B6D4']
+
+function safeAccentColor(hex: string, fallback: string): string {
+  const clean = hex.trim().startsWith('#') ? hex.trim() : `#${hex.trim()}`
+  return /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(clean) ? clean.slice(0, 7) : fallback
+}
+
+function formatLibraryFileSize(bytes: number, language: 'bn' | 'en'): string {
+  if (bytes <= 0) return language === 'bn' ? 'HTML বই' : 'Book'
+  const kb = bytes / 1024
+  const mb = kb / 1024
+  const gb = mb / 1024
+  const formatted =
+    gb >= 1
+      ? `${gb.toFixed(2)} GB`
+      : mb >= 1
+        ? `${mb.toFixed(1)} MB`
+        : `${Math.max(kb, 1).toFixed(0)} KB`
+  if (language !== 'bn') return formatted
+  return toBengaliDigits(formatted)
+    .replace('GB', 'জিবি')
+    .replace('MB', 'মেগাবাইট')
+    .replace('KB', 'কেবি')
+}
+
+function InfoPill({ text, color }: { text: string; color?: string }) {
+  return (
+    <span
+      className="rounded-md px-1.5 py-0.5 text-[10.5px] font-bold"
+      style={
+        color
+          ? { background: `${color}24`, color }
+          : { background: 'rgb(100 116 139 / 0.14)' }
+      }
+    >
+      {text}
+    </span>
+  )
+}
+
+function BreadcrumbChip({
+  label,
+  active,
+  onClick,
+}: {
+  label: string
+  active: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      aria-current={active ? 'page' : undefined}
+      className={`max-w-[10.625rem] shrink-0 truncate rounded-[0.625rem] px-2.5 py-1.5 text-[11.5px] ${
+        active
+          ? 'bg-emerald-500/15 font-bold text-emerald-600 dark:text-emerald-400'
+          : 'bg-slate-500/10 font-medium'
+      }`}
+      disabled={active}
+      onClick={onClick}
+      type="button"
+    >
+      {label}
+    </button>
+  )
+}
+
+function LibraryEmptyState({
+  icon,
+  title,
+  subtitle,
+  actionLabel,
+  onAction,
+}: {
+  icon: React.ReactNode
+  title: string
+  subtitle: string
+  actionLabel: string
+  onAction: () => void
+}) {
+  return (
+    <div className="surface rounded-[2rem] px-7 py-10 text-center shadow-sm">
+      <span className="mx-auto grid h-[4.5rem] w-[4.5rem] place-items-center rounded-full bg-emerald-500/14 text-emerald-500">
+        {icon}
+      </span>
+      <h3 className="font-display mt-4 text-[17px] font-extrabold">{title}</h3>
+      <p className="muted mx-auto mt-2 max-w-xl break-words text-[13px] leading-[19px]">
+        {subtitle}
+      </p>
+      <button
+        className="mt-5 min-h-[2.875rem] rounded-[0.875rem] bg-emerald-500 px-5 py-2.5 font-bold text-white transition hover:-translate-y-0.5"
+        onClick={onAction}
+        type="button"
+      >
+        {actionLabel}
+      </button>
+    </div>
+  )
+}
+
 export default function LibraryPage() {
   const { language } = usePreferences()
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
-  const [selectedClass, setSelectedClass] = useState<LibraryClassGroup | null>(null)
-  const [selectedSubject, setSelectedSubject] = useState<LibrarySubject | null>(null)
-  const [selectedChapter, setSelectedChapter] = useState<LibraryChapter | null>(null)
+  // LibraryViewModel keeps selection as IDs and re-resolves them against
+  // the latest index (LibraryUiState.activeNavLevel), so a refresh or
+  // language change never leaves a stale class/subject/chapter snapshot.
+  const [selectedClassId, setSelectedClassId] = useState<string | null>(null)
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null)
+  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null)
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const [refreshError, setRefreshError] = useState<string | null>(null)
   const [selectedFile, setSelectedFile] = useState<LibraryHtmlFile | null>(null)
   const [activeSlide, setActiveSlide] = useState<{ url: string; title: string } | null>(null)
   const watermark = useWatermark()
@@ -869,15 +1366,14 @@ export default function LibraryPage() {
   const libraryQuery = useQuery({
     queryKey: ['library-index', language],
     queryFn: () => fetchLibraryIndex(false, language),
+    // ViewModel init seeds the cached index instantly (offline snapshot),
+    // then loadLibrary(forceRefresh = false) fetches fresh data.
+    initialData: () => getCachedLibraryIndex(language) ?? undefined,
+    initialDataUpdatedAt: 0,
   })
 
   const allFiles = useMemo(
-    () =>
-      (libraryQuery.data?.index.classes ?? []).flatMap((classGroup) =>
-        classGroup.subjects.flatMap((subject) =>
-          subject.chapters.flatMap((chapter) => chapter.files),
-        ),
-      ),
+    () => (libraryQuery.data ? libraryAllFiles(libraryQuery.data.index) : []),
     [libraryQuery.data],
   )
   const searchResults = useMemo(() => {
@@ -890,6 +1386,23 @@ export default function LibraryPage() {
     )
   }, [allFiles, search])
 
+  if (selectedFile && isPdf(selectedFile)) {
+    return (
+      <SlideViewerDialog
+        items={[
+          {
+            url: libraryFileProxyUrl(selectedFile.fileUrl),
+            title: selectedFile.title,
+            downloadId: selectedFile.id,
+            saveUrl: selectedFile.fileUrl,
+          },
+        ]}
+        onClose={() => setSelectedFile(null)}
+        title={selectedFile.title}
+        watermark={watermark}
+      />
+    )
+  }
   if (selectedFile) {
     return (
       <Reader
@@ -901,250 +1414,523 @@ export default function LibraryPage() {
   }
 
   const classes = libraryQuery.data?.index.classes ?? []
+  const selectedClass = classes.find((classGroup) => classGroup.id === selectedClassId) ?? null
+  const selectedSubject =
+    selectedClass?.subjects.find((subject) => subject.id === selectedSubjectId) ?? null
+  const selectedChapter =
+    selectedSubject?.chapters.find((chapter) => chapter.id === selectedChapterId) ?? null
+  const offline = libraryQuery.data?.offline ?? false
+  const query = search.trim()
+  const showSearch = classes.length > 0 || search.length > 0
+
+  // LibraryViewModel.navigateBack(): one level up, handled internally.
+  const navigateBack = () => {
+    if (selectedChapterId) setSelectedChapterId(null)
+    else if (selectedSubjectId) setSelectedSubjectId(null)
+    else if (selectedClassId) setSelectedClassId(null)
+  }
+  const jumpToRoot = () => {
+    setSelectedClassId(null)
+    setSelectedSubjectId(null)
+    setSelectedChapterId(null)
+  }
+  const refreshLibrary = () => {
+    // loadLibrary(forceRefresh = true): clear error, mark refreshing,
+    // keep the current index on failure.
+    setRefreshError(null)
+    setIsRefreshing(true)
+    void fetchLibraryIndex(true, language)
+      .then((result) => queryClient.setQueryData(['library-index', language], result))
+      .catch((error: unknown) =>
+        setRefreshError(
+          error instanceof Error
+            ? error.message
+            : tr(language, 'Could not load library.', 'লাইব্রেরি লোড করা যায়নি।'),
+        ),
+      )
+      .finally(() => setIsRefreshing(false))
+  }
+
+  const headerTitle = selectedChapter
+    ? selectedChapter.title
+    : selectedSubject
+      ? selectedSubject.title
+      : selectedClass
+        ? selectedClass.title
+        : tr(language, 'Library', 'লাইব্রেরি')
+  const headerSub = selectedChapter
+    ? `${selectedSubject?.title ?? ''} • ${tr(language, 'Lessons', 'পাঠ')}`
+    : selectedSubject
+      ? `${selectedClass?.title ?? ''} • ${tr(language, 'Chapters', 'অধ্যায়')}`
+      : selectedClass
+        ? tr(language, 'Select Subject', 'বিষয় নির্বাচন করুন')
+        : offline
+          ? tr(language, 'Cached • Pull to refresh', 'ক্যাশ • নিচে টেনে রিফ্রেশ করুন')
+          : tr(language, 'Interactive Books', 'ইন্টারেক্টিভ বই')
+
+  const fileCard = (file: LibraryHtmlFile, showBreadcrumbSubtitle: boolean) => (
+    <button
+      className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.125rem] p-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl sm:gap-4 sm:p-5"
+      key={file.id}
+      onClick={() => setSelectedFile(file)}
+      type="button"
+    >
+      <span className="grid h-12 w-12 shrink-0 place-items-center rounded-[0.8125rem] bg-sky-500/12 text-[#0284C7]">
+        <FileText size={24} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="rounded-md bg-sky-500/14 px-1.5 py-0.5 text-[10.5px] font-bold text-[#0284C7]">
+            {tr(language, 'Online', 'অনলাইন')}
+          </span>
+          <span className="muted text-[11px] font-semibold">
+            • {formatLibraryFileSize(file.fileSizeBytes, language)}
+          </span>
+        </span>
+        <span className="mt-1 line-clamp-2 block break-words text-[14.5px] font-bold leading-snug">
+          {file.title}
+        </span>
+        {(showBreadcrumbSubtitle ? libraryDownloadSubtitle(file) : file.description) && (
+          <span className="muted mt-0.5 block truncate text-[11.5px]">
+            {showBreadcrumbSubtitle ? libraryDownloadSubtitle(file) : file.description}
+          </span>
+        )}
+      </span>
+      <ChevronRight className="shrink-0 text-[#0284C7]" size={22} />
+    </button>
+  )
+
   return (
     <>
-    <section className="space-y-6">
-      <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#8B5CF6] p-7 text-white shadow-2xl shadow-sky-950/20 sm:p-10">
-        <div className="absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/15 blur-3xl" />
-        <div className="relative flex flex-wrap items-end justify-between gap-5">
-          <div>
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-bold">
-              <Library size={17} />
-              {localizedDigits(allFiles.length, language)} {tr(language, 'books and lessons', 'বই ও পাঠ')}
-            </div>
-            <h2 className="font-display text-4xl font-extrabold">
-              {tr(language, 'MaxBird Library', 'MaxBird লাইব্রেরি')}
-            </h2>
-            <p className="mt-2 max-w-2xl text-white/80">
-              {tr(
-                language,
-                'Read HTML books and PDFs, search instantly, and listen with voice.',
-                'HTML বই ও PDF পড়ুন, দ্রুত খুঁজুন এবং ভয়েসে শুনুন।',
-              )}
-            </p>
-            {libraryQuery.data?.offline && (
-              <p className="mt-3 font-bold text-amber-200">
-                {tr(language, 'Showing offline cached library', 'অফলাইন ক্যাশ থেকে লাইব্রেরি দেখানো হচ্ছে')}
-              </p>
-            )}
-          </div>
-          <button
-            className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-3 font-extrabold text-[#0369A1] shadow-lg transition hover:-translate-y-0.5"
-            onClick={() =>
-              void fetchLibraryIndex(true, language).then((result) =>
-                queryClient.setQueryData(['library-index', language], result),
-              )
-            }
-            type="button"
-          >
-            <RefreshCw className={libraryQuery.isFetching ? 'animate-spin' : ''} size={18} />
-            {tr(language, 'Refresh', 'রিফ্রেশ')}
-          </button>
-        </div>
-      </div>
-
-      <label className="surface flex items-center gap-3 rounded-full px-5 py-4 shadow-sm">
-        <Search className="muted shrink-0" size={20} />
-        <input
-          className="min-w-0 flex-1 bg-transparent font-semibold outline-none"
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder={tr(language, 'Search books, subjects or chapters…', 'বই, বিষয় বা অধ্যায় খুঁজুন…')}
-          value={search}
-        />
-      </label>
-
-      {libraryQuery.isLoading && (
-        <div className="surface rounded-[2rem] p-10 text-center font-bold">
-          {tr(language, 'Loading library…', 'লাইব্রেরি লোড হচ্ছে…')}
-        </div>
-      )}
-      {libraryQuery.isError && (
-        <div className="surface rounded-[2rem] p-8 text-center">
-          <BookOpen className="mx-auto text-[#0284C7]" size={38} />
-          <p className="mx-auto mt-4 max-w-xl font-bold text-rose-500">
-            {libraryQuery.error instanceof Error
-              ? libraryQuery.error.message
-              : tr(language, 'Could not load library.', 'লাইব্রেরি লোড করা যায়নি।')}
-          </p>
-        </div>
-      )}
-
-      {search.trim() ? (
-        <div className="grid gap-4 md:grid-cols-2">
-          {searchResults.map((file) => (
+      <section className="min-w-0 space-y-4 sm:space-y-5">
+        {/* LibraryTopHeader: back replaces the library icon below root,
+            title/subtitle follow the active drill-down level. */}
+        <div className="flex min-w-0 items-center gap-3">
+          {selectedClass ? (
             <button
-              className="surface flex items-start gap-4 rounded-[1.5rem] p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
-              key={file.id}
-              onClick={() => setSelectedFile(file)}
+              aria-label={tr(language, 'Back', 'পেছনে')}
+              className="ghost-btn grid h-11 w-11 shrink-0 place-items-center !rounded-[0.875rem] !p-0"
+              onClick={navigateBack}
               type="button"
             >
-              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sky-500/12 text-[#0284C7]">
-                <FileText />
-              </span>
-              <span className="min-w-0">
-                <span className="block font-extrabold">{file.title}</span>
-                <span className="muted mt-1 block text-sm">
-                  {[file.classTitle, file.subjectTitle, file.chapterTitle].filter(Boolean).join(' • ')}
-                </span>
-              </span>
+              <ArrowLeft size={20} />
             </button>
-          ))}
-          {!searchResults.length && !libraryQuery.isLoading && (
-            <div className="surface rounded-[2rem] p-8 text-center font-bold md:col-span-2">
-              {tr(language, 'No matching book found.', 'মিল আছে এমন বই পাওয়া যায়নি।')}
-            </div>
+          ) : (
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[0.875rem] bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-600/25">
+              <BookOpen size={23} />
+            </span>
           )}
-        </div>
-      ) : !selectedClass ? (
-        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-          {classes.map((classGroup) => {
-            const chapterCount = classGroup.subjects.reduce(
-              (total, subject) => total + subject.chapters.length,
-              0,
-            )
-            const fileCount = classGroup.subjects.reduce(
-              (total, subject) =>
-                total + subject.chapters.reduce((sum, chapter) => sum + chapter.files.length, 0),
-              0,
-            )
-            return (
-              <button
-                className="surface group overflow-hidden rounded-[2rem] text-left shadow-sm transition hover:-translate-y-1 hover:shadow-2xl"
-                key={classGroup.id}
-                onClick={() => { setSelectedClass(classGroup); setSelectedSubject(null); setSelectedChapter(null); setSearch('') }}
-                type="button"
-              >
-                <div
-                  className="h-36 p-6 text-white"
-                  style={{
-                    background: classGroup.colorHex
-                      ? `linear-gradient(135deg, ${classGroup.colorHex}, #0284C7)`
-                      : 'linear-gradient(135deg, #0369A1, #8B5CF6)',
-                  }}
-                >
-                  {classGroup.badge && (
-                    <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-extrabold">
-                      {classGroup.badge}
-                    </span>
-                  )}
-                  <h3 className="font-display mt-4 text-2xl font-extrabold">{classGroup.title}</h3>
-                  {classGroup.subtitle && <p className="mt-1 text-white/80">{classGroup.subtitle}</p>}
-                </div>
-                <div className="flex items-center justify-between p-5 font-bold">
-                  <span>
-                    {classGroup.subjects.length} {tr(language, 'subjects', 'বিষয়')} • {chapterCount}{' '}
-                    {tr(language, 'chapters', 'অধ্যায়')} • {fileCount} {tr(language, 'files', 'ফাইল')}
-                  </span>
-                  <ChevronRight className="transition group-hover:translate-x-1" />
-                </div>
-              </button>
-            )
-          })}
-        </div>
-      ) : !selectedSubject ? (
-        <div className="space-y-5">
-          <button className="ghost-btn inline-flex items-center gap-2" onClick={() => setSelectedClass(null)} type="button">
-            <ArrowLeft size={18} /> {tr(language, 'All classes', 'সব শ্রেণি')}
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display truncate text-[19px] font-extrabold leading-tight sm:text-2xl">
+              {headerTitle}
+            </h2>
+            <p className="muted truncate text-[11.5px] font-semibold sm:text-[13px]">
+              {headerSub}
+            </p>
+          </div>
+          <button
+            className="inline-flex shrink-0 items-center gap-2 rounded-[0.875rem] bg-emerald-500/12 px-3 py-2.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-500/30 transition hover:-translate-y-0.5 dark:text-emerald-300 sm:px-4 sm:text-sm"
+            disabled={isRefreshing}
+            onClick={refreshLibrary}
+            type="button"
+          >
+            <RefreshCw
+              className={isRefreshing || libraryQuery.isFetching ? 'animate-spin' : ''}
+              size={16}
+            />
+            <span className="hidden sm:inline">{tr(language, 'Refresh', 'রিফ্রেশ')}</span>
           </button>
-          <h3 className="font-display text-3xl font-extrabold">{selectedClass.title}</h3>
-          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-            {selectedClass.subjects.map((subject) => (
+        </div>
+
+        {/* LibraryBreadcrumbRow: Library > class > subject > chapter,
+            each earlier chip jumps straight to that level. */}
+        {selectedClass && (
+          <nav
+            aria-label={tr(language, 'Library', 'লাইব্রেরি')}
+            className="flex min-w-0 items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            <BreadcrumbChip
+              active={false}
+              label={tr(language, 'Library', 'লাইব্রেরি')}
+              onClick={jumpToRoot}
+            />
+            <ChevronRight className="shrink-0 opacity-50" size={16} />
+            <BreadcrumbChip
+              active={!selectedSubject}
+              label={selectedClass.title}
+              onClick={() => {
+                setSelectedSubjectId(null)
+                setSelectedChapterId(null)
+              }}
+            />
+            {selectedSubject && (
+              <>
+                <ChevronRight className="shrink-0 opacity-50" size={16} />
+                <BreadcrumbChip
+                  active={!selectedChapter}
+                  label={selectedSubject.title}
+                  onClick={() => setSelectedChapterId(null)}
+                />
+              </>
+            )}
+            {selectedChapter && (
+              <>
+                <ChevronRight className="shrink-0 opacity-50" size={16} />
+                <BreadcrumbChip active label={selectedChapter.title} onClick={() => undefined} />
+              </>
+            )}
+          </nav>
+        )}
+
+        {/* LibrarySearchBar: global across all levels, clear button. */}
+        {showSearch && (
+          <label className="surface flex min-w-0 items-center gap-3 rounded-2xl px-4 py-3.5 shadow-sm ring-emerald-500/40 focus-within:ring-2 sm:px-5">
+            <Search className="shrink-0 text-emerald-500" size={20} />
+            <input
+              aria-label={tr(language, 'Search books, chapters...', 'বই, অধ্যায় বা পাঠ খুঁজুন...')}
+              className="min-w-0 flex-1 bg-transparent text-sm font-semibold outline-none"
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={tr(language, 'Search books, chapters...', 'বই, অধ্যায় বা পাঠ খুঁজুন...')}
+              value={search}
+            />
+            {search.length > 0 && (
               <button
-                className="surface group overflow-hidden rounded-[2rem] text-left shadow-sm transition hover:-translate-y-1 hover:shadow-2xl"
-                key={subject.id}
-                onClick={() => { setSelectedSubject(subject); setSelectedChapter(null); setSearch('') }}
+                aria-label="Clear search"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-full transition hover:bg-slate-500/10"
+                onClick={() => setSearch('')}
                 type="button"
               >
-                {subject.coverUrl ? (
-                  <img alt="" className="h-44 w-full object-cover" src={subject.coverUrl} />
-                ) : (
-                  <div
-                    className="grid h-44 place-items-center text-white"
-                    style={{
-                      background: subject.colorHex
-                        ? `linear-gradient(135deg, ${subject.colorHex}, #00B4D8)`
-                        : 'linear-gradient(135deg, #0284C7, #10B981)',
-                    }}
-                  >
-                    <BookOpen size={48} />
-                  </div>
+                <X size={18} />
+              </button>
+            )}
+          </label>
+        )}
+
+        {refreshError && classes.length > 0 && (
+          <p className="rounded-2xl bg-rose-500/10 px-4 py-3 text-sm font-bold text-rose-500">
+            {refreshError}
+          </p>
+        )}
+
+        {libraryQuery.isLoading && !libraryQuery.data ? (
+          <div className="surface rounded-[2rem] p-10 text-center">
+            <div className="mx-auto h-9 w-9 animate-spin rounded-full border-[3px] border-emerald-500/25 border-t-emerald-500" />
+            <p className="muted mt-4 text-sm font-semibold">
+              {tr(language, 'Loading library...', 'লাইব্রেরি লোড হচ্ছে...')}
+            </p>
+          </div>
+        ) : query ? (
+          searchResults.length === 0 ? (
+            <LibraryEmptyState
+              actionLabel={tr(language, 'Clear Search', 'সার্চ মুছুন')}
+              icon={<SearchX size={36} />}
+              onAction={() => setSearch('')}
+              subtitle={tr(
+                language,
+                `No matches for "${query}".`,
+                `"${query}" নামে কোনো পাঠ পাওয়া যায়নি।`,
+              )}
+              title={tr(language, 'No Books Found', 'কোনো বই পাওয়া যায়নি')}
+            />
+          ) : (
+            <div className="space-y-3">
+              <h3 className="muted text-[13px] font-bold">
+                {tr(
+                  language,
+                  `Results (${searchResults.length})`,
+                  `ফলাফল (${toBengaliDigits(searchResults.length)})`,
                 )}
-                <div className="p-5">
-                  <h4 className="font-display text-xl font-extrabold">{subject.title}</h4>
-                  {subject.subtitle && <p className="muted mt-1">{subject.subtitle}</p>}
-                  <p className="muted mt-3 text-sm font-bold">
-                    {subject.chapters.length} {tr(language, 'chapters', 'অধ্যায়')}
+              </h3>
+              <div className="grid min-w-0 gap-3 md:grid-cols-2">
+                {searchResults.map((file) => fileCard(file, true))}
+              </div>
+            </div>
+          )
+        ) : classes.length === 0 ? (
+          <LibraryEmptyState
+            actionLabel={tr(language, 'Try Again', 'আবার চেষ্টা করুন')}
+            icon={<BookOpen size={36} />}
+            onAction={refreshLibrary}
+            subtitle={
+              refreshError ??
+              (libraryQuery.error instanceof Error
+                ? libraryQuery.error.message
+                : tr(
+                    language,
+                    'Uploaded books and chapters will appear here. Pull down to refresh.',
+                    'নতুন বই ও অধ্যায় যুক্ত হলে এখানে দেখাবে। নিচে টেনে রিফ্রেশ করুন।',
+                  ))
+            }
+            title={tr(language, 'Library is Empty', 'লাইব্রেরি এখনো খালি')}
+          />
+        ) : !selectedClass ? (
+          <div className="space-y-3 sm:space-y-4">
+            {/* LibraryHeroBanner counts (offline/saved excluded on web). */}
+            <div className="overflow-hidden rounded-[1.375rem] border border-emerald-500/30 bg-gradient-to-br from-emerald-50 via-sky-50 to-teal-50 p-4 dark:from-[#072924] dark:via-[#0D2036] dark:to-[#071B26] sm:p-5">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-[0.9375rem] bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
+                  <BookOpen size={26} />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="font-display truncate text-[15px] font-extrabold text-emerald-950 dark:text-white sm:text-lg">
+                    {tr(language, 'Interactive Books', 'ইন্টারেক্টিভ বই')}
+                  </h3>
+                  <p className="truncate text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-200 sm:text-[13px]">
+                    {tr(
+                      language,
+                      `${classes.length} classes • ${allFiles.length} lessons`,
+                      `${toBengaliDigits(classes.length)} শ্রেণী • ${toBengaliDigits(allFiles.length)} পাঠ`,
+                    )}
                   </p>
                 </div>
-              </button>
-            ))}
+              </div>
+            </div>
+            <h3 className="pt-1 text-[15px] font-extrabold">
+              {tr(language, 'Classes', 'শ্রেণীসমূহ')}
+            </h3>
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
+              {classes.map((classGroup, classIndex) => {
+                const accent = safeAccentColor(
+                  classGroup.colorHex,
+                  CLASS_PALETTE[classIndex % CLASS_PALETTE.length],
+                )
+                return (
+                  <button
+                    className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.25rem] p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl"
+                    key={classGroup.id}
+                    onClick={() => {
+                      setSelectedClassId(classGroup.id)
+                      setSelectedSubjectId(null)
+                      setSelectedChapterId(null)
+                      setSearch('')
+                    }}
+                    style={{ border: `1px solid ${accent}40` }}
+                    type="button"
+                  >
+                    <span
+                      className="grid h-[3.375rem] w-[3.375rem] shrink-0 place-items-center rounded-2xl text-white"
+                      style={{
+                        background: `linear-gradient(135deg, ${accent}, ${accent}B8)`,
+                      }}
+                    >
+                      <GraduationCap size={28} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="min-w-0 truncate text-base font-extrabold">
+                          {classGroup.title}
+                        </span>
+                        {classGroup.badge && (
+                          <span
+                            className="shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-bold"
+                            style={{ background: `${accent}26`, color: accent }}
+                          >
+                            {classGroup.badge}
+                          </span>
+                        )}
+                      </span>
+                      {classGroup.subtitle && (
+                        <span className="muted mt-0.5 block truncate text-xs">
+                          {classGroup.subtitle}
+                        </span>
+                      )}
+                      <span className="mt-1.5 flex flex-wrap gap-2">
+                        <InfoPill
+                          color={accent}
+                          text={tr(
+                            language,
+                            `${classGroup.subjects.length} Subjects`,
+                            `${toBengaliDigits(classGroup.subjects.length)} বিষয়`,
+                          )}
+                        />
+                        <InfoPill
+                          text={tr(
+                            language,
+                            `${libraryClassTotalFiles(classGroup)} Lessons`,
+                            `${toBengaliDigits(libraryClassTotalFiles(classGroup))} পাঠ`,
+                          )}
+                        />
+                      </span>
+                    </span>
+                    <ChevronRight className="shrink-0" size={24} style={{ color: accent }} />
+                  </button>
+                )
+              })}
+            </div>
           </div>
-        </div>
-      ) : !selectedChapter ? (
-        <div className="space-y-5">
-          <button className="ghost-btn inline-flex items-center gap-2" onClick={() => setSelectedSubject(null)} type="button">
-            <ArrowLeft size={18} /> {selectedClass.title}
-          </button>
-          <h3 className="font-display text-3xl font-extrabold">{selectedSubject.title}</h3>
+        ) : !selectedSubject ? (
+          selectedClass.subjects.length === 0 ? (
+            <LibraryEmptyState
+              actionLabel={tr(language, 'Go Back', 'পেছনে যান')}
+              icon={<Library size={36} />}
+              onAction={navigateBack}
+              subtitle={tr(
+                language,
+                'Subjects will appear here once added.',
+                'নতুন বিষয় যুক্ত হলে এখানে দেখাবে।',
+              )}
+              title={tr(language, 'No Subjects Yet', 'কোনো বিষয় নেই')}
+            />
+          ) : (
+            <div className="space-y-3">
+              <h3 className="text-sm font-extrabold">
+                {tr(
+                  language,
+                  `Subjects (${selectedClass.subjects.length})`,
+                  `বিষয়সমূহ (${toBengaliDigits(selectedClass.subjects.length)})`,
+                )}
+              </h3>
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
+                {selectedClass.subjects.map((subject, subjectIndex) => {
+                  const accent = safeAccentColor(
+                    subject.colorHex,
+                    CLASS_PALETTE[(subjectIndex + 1) % CLASS_PALETTE.length],
+                  )
+                  return (
+                    <button
+                      className="surface flex w-full min-w-0 items-center gap-3.5 rounded-[1.125rem] p-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl sm:p-4"
+                      key={subject.id}
+                      onClick={() => {
+                        setSelectedSubjectId(subject.id)
+                        setSelectedChapterId(null)
+                        setSearch('')
+                      }}
+                      style={{ border: `1px solid ${accent}40` }}
+                      type="button"
+                    >
+                      <span
+                        className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-[0.875rem]"
+                        style={{ background: `${accent}24`, color: accent }}
+                      >
+                        {subject.coverUrl ? (
+                          <img
+                            alt={subject.title}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                            src={subject.coverUrl}
+                          />
+                        ) : (
+                          <Library size={28} />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="line-clamp-2 break-words text-[15.5px] font-bold leading-snug">
+                          {subject.title}
+                        </span>
+                        {subject.subtitle && (
+                          <span className="muted mt-0.5 block truncate text-xs">
+                            {subject.subtitle}
+                          </span>
+                        )}
+                        <span className="mt-1.5 flex flex-wrap gap-2">
+                          <InfoPill
+                            color={accent}
+                            text={tr(
+                              language,
+                              `${subject.chapters.length} Chapters`,
+                              `${toBengaliDigits(subject.chapters.length)} অধ্যায়`,
+                            )}
+                          />
+                          <InfoPill
+                            text={tr(
+                              language,
+                              `${librarySubjectTotalFiles(subject)} Files`,
+                              `${toBengaliDigits(librarySubjectTotalFiles(subject))} ফাইল`,
+                            )}
+                          />
+                        </span>
+                      </span>
+                      <ChevronRight className="shrink-0" size={22} style={{ color: accent }} />
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        ) : !selectedChapter ? (
+          selectedSubject.chapters.length === 0 ? (
+            <LibraryEmptyState
+              actionLabel={tr(language, 'Go Back', 'পেছনে যান')}
+              icon={<BookOpen size={36} />}
+              onAction={navigateBack}
+              subtitle={tr(
+                language,
+                'Chapters will appear here once added.',
+                'নতুন অধ্যায় যুক্ত হলে এখানে দেখাবে।',
+              )}
+              title={tr(language, 'No Chapters Yet', 'কোনো অধ্যায় নেই')}
+            />
+          ) : (
+            <div className="space-y-3">
+              <h3 className="text-sm font-extrabold">
+                {tr(
+                  language,
+                  `Chapters (${selectedSubject.chapters.length})`,
+                  `অধ্যায় (${toBengaliDigits(selectedSubject.chapters.length)})`,
+                )}
+              </h3>
+              <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+                {selectedSubject.chapters.map((chapter) => (
+                  <button
+                    className="surface flex w-full min-w-0 items-center gap-3 rounded-[1.125rem] p-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl sm:p-4"
+                    key={chapter.id}
+                    onClick={() => {
+                      setSelectedChapterId(chapter.id)
+                      setSearch('')
+                    }}
+                    type="button"
+                  >
+                    <span className="grid h-[2.875rem] w-[2.875rem] shrink-0 place-items-center rounded-[0.8125rem] bg-sky-500/12 font-display text-[17px] font-extrabold text-[#0284C7]">
+                      {toBengaliDigits(Math.max(chapter.chapterNumber, 1))}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="line-clamp-2 break-words text-[14.5px] font-bold leading-snug">
+                        {chapter.title}
+                      </span>
+                      <span className="mt-1.5 flex flex-wrap gap-2">
+                        <InfoPill
+                          color="#0284C7"
+                          text={tr(
+                            language,
+                            `${chapter.files.length} Lessons`,
+                            `${toBengaliDigits(chapter.files.length)} টি পাঠ`,
+                          )}
+                        />
+                      </span>
+                    </span>
+                    <ChevronRight className="shrink-0 text-[#0284C7]" size={22} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
+        ) : selectedChapter.files.length === 0 ? (
+          <LibraryEmptyState
+            actionLabel={tr(language, 'Go Back', 'পেছনে যান')}
+            icon={<FileText size={36} />}
+            onAction={navigateBack}
+            subtitle={tr(
+              language,
+              'Interactive lessons will appear here once uploaded.',
+              'নতুন পাঠ যুক্ত হলে এখানে দেখতে পাবেন।',
+            )}
+            title={tr(language, 'No Lessons Yet', 'কোনো পাঠ নেই')}
+          />
+        ) : (
           <div className="space-y-3">
-            {selectedSubject.chapters.map((chapter) => (
-              <button
-                className="surface flex w-full items-center gap-4 rounded-[1.5rem] p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl"
-                key={chapter.id}
-                onClick={() => { setSelectedChapter(chapter); setSearch('') }}
-                type="button"
-              >
-                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-sky-500/12 font-display font-extrabold text-[#0284C7]">
-                  {localizedDigits(chapter.chapterNumber, language)}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-extrabold">{chapter.title}</span>
-                  {chapter.subtitle && <span className="muted block text-sm">{chapter.subtitle}</span>}
-                  <span className="muted text-sm">
-                    {chapter.files.length} {tr(language, 'files', 'ফাইল')}
-                  </span>
-                </span>
-                <ChevronRight />
-              </button>
-            ))}
+            <h3 className="text-sm font-extrabold">
+              {tr(
+                language,
+                `Lessons (${selectedChapter.files.length})`,
+                `পাঠসমূহ (${toBengaliDigits(selectedChapter.files.length)})`,
+              )}
+            </h3>
+            <div className="grid min-w-0 gap-3 md:grid-cols-2">
+              {selectedChapter.files.map((file) => fileCard(file, false))}
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className="space-y-5">
-          <button className="ghost-btn inline-flex items-center gap-2" onClick={() => setSelectedChapter(null)} type="button">
-            <ArrowLeft size={18} /> {selectedSubject.title}
-          </button>
-          <h3 className="font-display text-3xl font-extrabold">{selectedChapter.title}</h3>
-          <div className="grid gap-4 md:grid-cols-2">
-            {selectedChapter.files.map((file) => (
-              <button
-                className="surface flex items-start gap-4 rounded-[1.5rem] p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
-                key={file.id}
-                onClick={() => setSelectedFile(file)}
-                type="button"
-              >
-                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-[#0284C7] to-[#8B5CF6] text-white">
-                  <FileText />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-extrabold">{file.title}</span>
-                  {file.description && <span className="muted mt-1 block text-sm">{file.description}</span>}
-                  <span className="muted mt-2 block text-xs font-bold">
-                    {file.fileSizeBytes > 0
-                      ? `${localizedDigits(
-                          (file.fileSizeBytes / 1024 / 1024).toFixed(2),
-                          language,
-                        )} MB`
-                      : tr(language, 'Book', 'HTML বই')}
-                  </span>
-                </span>
-                <ChevronRight className="shrink-0" />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </section>
+        )}
+      </section>
       {activeSlide && (
         <SlideViewerDialog
           items={[{ url: activeSlide.url, title: activeSlide.title }]}

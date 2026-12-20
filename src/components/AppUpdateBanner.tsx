@@ -18,6 +18,7 @@ export default function AppUpdateBanner() {
     queryFn: () => fetchLatestAppUpdate(language),
     refetchInterval: 12 * 60_000,
     staleTime: 12 * 60_000,
+    refetchOnWindowFocus: true,
   })
   const info = updateQuery.data
   if (!info) return null
@@ -25,21 +26,34 @@ export default function AppUpdateBanner() {
   if (info.isKillSwitchActive) {
     return (
       <div className="mb-6 rounded-[1.5rem] border border-amber-500/40 bg-amber-500/12 p-5" role="alert">
-        <p className="font-display inline-flex items-center gap-2 text-lg font-extrabold text-amber-700 dark:text-amber-300">
+        <p className="mb-2 inline-flex rounded-full bg-amber-500/20 px-3 py-1 text-xs font-extrabold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+          {tr(language, 'System Maintenance', 'সিস্টেম মেইনটেন্যান্স চলছে')}
+        </p>
+        <p className="font-display flex items-center gap-2 text-lg font-extrabold text-amber-700 dark:text-amber-300">
           <TriangleAlert size={20} /> {info.killSwitchTitle}
         </p>
         <p className="mt-1 font-semibold">{info.killSwitchMessage}</p>
         {info.estimatedBackTime && (
           <p className="mt-2 text-sm font-bold">
-            {tr(language, 'Estimated back time', 'ফিরে আসার সম্ভাব্য সময়')}: {info.estimatedBackTime}
+            {tr(language, `Estimated return: ${info.estimatedBackTime}`, `সম্ভাব্য চালুর সময়: ${info.estimatedBackTime}`)}
           </p>
         )}
+        <button
+          className="ghost-btn mt-4 !w-auto px-5"
+          disabled={updateQuery.isFetching}
+          onClick={() => void updateQuery.refetch()}
+          type="button"
+        >
+          {updateQuery.isFetching
+            ? tr(language, 'Checking server...', 'সার্ভার চেক করা হচ্ছে...')
+            : tr(language, 'Try Again', 'পুনরায় চেষ্টা')}
+        </button>
       </div>
     )
   }
 
   const downloadUrl = safeDownloadUrl(info.downloadUrl)
-  const versionKey = `${info.versionCode}:${info.versionName}`
+  const versionKey = `${info.versionCode}:${info.versionName}:${info.title}:${info.changelog}:${info.downloadUrl}:${info.buttonText}`
   if (!downloadUrl || dismissed === versionKey) return null
 
   return (
@@ -53,7 +67,7 @@ export default function AppUpdateBanner() {
           {info.versionName && (
             <span className="ml-2 rounded-full bg-sky-500/12 px-2 py-1 text-xs font-extrabold text-[#0284C7]">
               v{info.versionName.replace(/^v/i, '')}
-              {info.fileSizeMb ? ` • ${info.fileSizeMb} MB` : ''}
+              {info.versionCode ? ` (${info.versionCode})` : ''}{info.fileSizeMb ? ` • ${Number(info.fileSizeMb.toFixed(1))} MB` : ''}
             </span>
           )}
         </p>
@@ -62,7 +76,10 @@ export default function AppUpdateBanner() {
             language,
             'Get the MaxBird Android app for the full mobile experience. You can keep using the website.',
             'সম্পূর্ণ মোবাইল অভিজ্ঞতার জন্য MaxBird Android অ্যাপটি নিন। ওয়েবসাইটও ব্যবহার চালিয়ে যেতে পারবেন।',
-          )}{' '}
+          )}
+        </p>
+        <p className="muted mt-2 text-sm font-semibold">
+          <span className="font-extrabold">{tr(language, "What's New:", 'নতুন পরিবর্তনসমূহ:')}</span>{' '}
           {info.changelog}
         </p>
       </div>

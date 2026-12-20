@@ -65,7 +65,7 @@ function initialHeaderWallpaper(): HeaderWallpaperConfig {
     dimOpacity: (() => {
       const raw = localStorage.getItem('header_wallpaper_dim')
       const parsed = raw === null ? NaN : Number(raw)
-      return Number.isFinite(parsed) ? parsed : 0.25
+      return Number.isFinite(parsed) ? Math.min(0.8, Math.max(0.1, parsed)) : 0.25
     })(),
     customThemeCode: localStorage.getItem('header_wallpaper_custom_code'),
   }
@@ -107,7 +107,7 @@ export const usePreferences = create<PreferencesState>((set, get) => ({
     if (config.customTitle) localStorage.setItem('header_wallpaper_custom_title', config.customTitle)
     else localStorage.removeItem('header_wallpaper_custom_title')
     localStorage.setItem('header_wallpaper_anim_enabled', String(config.isAnimationEnabled))
-    localStorage.setItem('header_wallpaper_dim', String(config.dimOpacity))
+    localStorage.setItem('header_wallpaper_dim', String(Math.min(0.8, Math.max(0.1, config.dimOpacity))))
     if (config.customThemeCode) localStorage.setItem('header_wallpaper_custom_code', config.customThemeCode)
     else localStorage.removeItem('header_wallpaper_custom_code')
     set({ headerWallpaper: config })

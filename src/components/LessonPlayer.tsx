@@ -49,7 +49,7 @@ import {
 } from '../lib/lessons'
 import { toLocalizedDigits } from '../lib/courses'
 import { tr, usePreferences, type AppLanguage } from '../lib/preferences'
-import { recordLessonActivity, recordSavedOrQuizActivity } from '../lib/gamification'
+import { recordLessonActivity } from '../lib/gamification'
 import { buildClassContentJson, isSavedItem, toggleSavedItem } from '../lib/savedItems'
 import SlideViewerDialog, { type SlideViewerItem } from './SlideViewerDialog'
 import AmbientAudioVisualizer from './AmbientAudioVisualizer'
@@ -115,6 +115,131 @@ function formatTime(seconds: number, language: AppLanguage): string {
 function formatSpeed(speed: number): string {
   // PlayerControlsOverlay: "%.2f" with a trailing ".00" removed.
   return `${speed.toFixed(2).replace(/\.00$/, '')}x`
+}
+
+// LessonPlayerUtils.kt date helpers. Android parses the first 19 chars
+// ("yyyy-MM-dd'T'HH:mm:ss") as UTC, then renders in Asia/Dhaka; any
+// trailing offset/fraction is ignored, exactly like SimpleDateFormat.
+function parseLessonUtcMs(raw: string | null | undefined): number | null {
+  if (!raw?.trim()) return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/.exec(
+    raw.slice(0, 19),
+  )
+  if (!match) return null
+  const [, year, month, day, hour, minute, second] = match.map(Number)
+  const date = new Date(Date.UTC(2000, month - 1, day, hour, minute, second))
+  date.setUTCFullYear(year)
+  return date.getTime()
+}
+
+function dhakaPart(
+  ms: number,
+  language: AppLanguage,
+  options: Intl.DateTimeFormatOptions,
+  type: Intl.DateTimeFormatPartTypes,
+): string {
+  const locale = language === 'bn' ? 'bn-BD' : 'en-US'
+  return (
+    new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Dhaka', ...options })
+      .formatToParts(new Date(ms))
+      .find((part) => part.type === type)?.value ?? ''
+  )
+}
+
+function dhakaTime(ms: number, lowerCaseAmPm: boolean): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Dhaka',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(new Date(ms))
+  const get = (type: string) =>
+    parts.find((part) => part.type === type)?.value ?? ''
+  const amPm = lowerCaseAmPm ? get('dayPeriod').toLowerCase() : get('dayPeriod')
+  return `${get('hour')}:${get('minute')} ${amPm}`
+}
+
+// formatBanglaDateTime: blank -> fixed fallback, unparseable -> raw string.
+function formatBanglaDateTime(
+  raw: string | null | undefined,
+  language: AppLanguage,
+): string {
+  if (!raw?.trim()) {
+    return tr(language, '1 Sep 2026 • 5:00 pm', '১ সেপ্টেম্বর ২০২৬ • ৫:০০ pm')
+  }
+  const ms = parseLessonUtcMs(raw)
+  if (ms === null) return raw
+  const day = dhakaPart(ms, 'en', { day: 'numeric' }, 'day')
+  const month = dhakaPart(ms, language, { month: 'long' }, 'month')
+  const year = dhakaPart(ms, 'en', { year: 'numeric' }, 'year')
+  return toLocalizedDigits(
+    `${day} ${month} ${year} • ${dhakaTime(ms, true)}`,
+    language,
+  )
+}
+
+// formatLessonDateDetailed: "EEEE, dd MMMM yyyy" in Asia/Dhaka.
+function formatLessonDateDetailed(
+  raw: string | null | undefined,
+  language: AppLanguage,
+): string {
+  if (!raw?.trim()) return tr(language, 'Coming soon', 'শীঘ্রই আসছে')
+  const ms = parseLessonUtcMs(raw)
+  if (ms === null) return raw
+  const weekday = dhakaPart(ms, language, { weekday: 'long' }, 'weekday')
+  const day = dhakaPart(ms, 'en', { day: '2-digit' }, 'day')
+  const month = dhakaPart(ms, language, { month: 'long' }, 'month')
+  const year = dhakaPart(ms, 'en', { year: 'numeric' }, 'year')
+  return toLocalizedDigits(`${weekday}, ${day} ${month} ${year}`, language)
+}
+
+// formatLessonTimeRange: "hh:mm a - hh:mm a" (AM/PM not lowercased here).
+function formatLessonTimeRange(
+  startRaw: string | null | undefined,
+  endRaw: string | null | undefined,
+  language: AppLanguage,
+): string {
+  if (!startRaw?.trim()) return ''
+  const startMs = parseLessonUtcMs(startRaw)
+  if (startMs === null) return ''
+  const start = toLocalizedDigits(dhakaTime(startMs, false), language)
+  if (!endRaw?.trim()) return start
+  const endMs = parseLessonUtcMs(endRaw)
+  if (endMs === null) return ''
+  return `${start} - ${toLocalizedDigits(dhakaTime(endMs, false), language)}`
+}
+
+// calculateTimeDifference: ms until start, never negative.
+function calculateTimeDifferenceMs(
+  raw: string | null | undefined,
+  nowMs: number,
+): number {
+  const startMs = parseLessonUtcMs(raw)
+  if (startMs === null) return 0
+  const diff = startMs - nowMs
+  return diff > 0 ? diff : 0
+}
+
+// PipHelper.kt web equivalent: Document Picture-in-Picture (custom
+// -10s / play-pause / +10s controls, 16:9) where available, falling back
+// to the standard video PiP (whose OS controls are wired through the
+// Media Session handlers below) and then Safari's presentation mode.
+// Android setAutoEnterEnabled(false): PiP is only entered from the button.
+interface DocumentPictureInPicture {
+  requestWindow(options?: {
+    width?: number
+    height?: number
+  }): Promise<Window>
+  readonly window: Window | null
+}
+
+function getDocumentPictureInPicture(): DocumentPictureInPicture | null {
+  if (typeof window === 'undefined') return null
+  return (
+    (window as Window & {
+      documentPictureInPicture?: DocumentPictureInPicture
+    }).documentPictureInPicture ?? null
+  )
 }
 
 function md5Hex(input: string): string {
@@ -502,6 +627,8 @@ export default function LessonPlayer({
   const queryClient = useQueryClient()
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const videoAnchorRef = useRef<HTMLSpanElement>(null)
+  const docPipWindowRef = useRef<Window | null>(null)
   const hlsRef = useRef<Hls | null>(null)
 
   const [playing, setPlaying] = useState(false)
@@ -992,8 +1119,8 @@ export default function LessonPlayer({
     if (!video) return
     const totalDurationMs = Math.round((video.duration || duration || 0) * 1000)
     const lastPositionMs = Math.round(video.currentTime * 1000)
-    // Android caller saves only when position > 2000ms.
-    if (lastPositionMs <= 2000) return
+    // VideoProgressManager.saveProgress: returns only when positionMs < 2000.
+    if (!videoKey.trim() || lastPositionMs < 2000) return
     const isCompleted =
       totalDurationMs > 0 &&
       (lastPositionMs >= totalDurationMs * 0.8 ||
@@ -1028,11 +1155,10 @@ export default function LessonPlayer({
       lessonJson: JSON.stringify(lesson),
       lastPositionMs,
       totalDurationMs,
-      // Web Home/Courses consumers read percentage as 0..100 (Android
-      // Room stores a 0..1 fraction).
+      // VideoPlaybackProgressEntity.percentage: 0..1 fraction, coerced.
       percentage:
         totalDurationMs > 0
-          ? Math.min(100, Math.max(0, (lastPositionMs / totalDurationMs) * 100))
+          ? Math.min(1, Math.max(0, lastPositionMs / totalDurationMs))
           : 0,
       isCompleted,
       lastWatchedTimestamp: Date.now(),
@@ -1081,7 +1207,11 @@ export default function LessonPlayer({
       if (!video) return
       if (document.visibilityState === 'hidden') {
         void saveProgressRef.current()
-        if (!audioOnlyRef.current && !document.pictureInPictureElement) {
+        if (
+          !audioOnlyRef.current &&
+          !document.pictureInPictureElement &&
+          !docPipWindowRef.current
+        ) {
           wasPlayingBeforeHiddenRef.current = !video.paused
           video.pause()
         }
@@ -1131,19 +1261,35 @@ export default function LessonPlayer({
       }
       showControls()
     }
-    const onPipChange = () => {
-      setIsPip(Boolean(document.pictureInPictureElement))
-    }
     document.addEventListener('fullscreenchange', onFullscreenChange)
-    document.addEventListener('enterpictureinpicture', onPipChange)
-    document.addEventListener('leavepictureinpicture', onPipChange)
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange)
-      document.removeEventListener('enterpictureinpicture', onPipChange)
-      document.removeEventListener('leavepictureinpicture', onPipChange)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    const onEnter = () => setIsPip(true)
+    const onLeave = () => {
+      if (!docPipWindowRef.current) setIsPip(false)
+    }
+    const onWebkitMode = () => {
+      const mode = (
+        video as HTMLVideoElement & { webkitPresentationMode?: string }
+      ).webkitPresentationMode
+      setIsPip(mode === 'picture-in-picture')
+    }
+    video.addEventListener('enterpictureinpicture', onEnter)
+    video.addEventListener('leavepictureinpicture', onLeave)
+    video.addEventListener('webkitpresentationmodechanged', onWebkitMode)
+    return () => {
+      video.removeEventListener('enterpictureinpicture', onEnter)
+      video.removeEventListener('leavepictureinpicture', onLeave)
+      video.removeEventListener('webkitpresentationmodechanged', onWebkitMode)
+    }
+  }, [activeStreamUrl])
 
   const togglePlay = async () => {
     const video = videoRef.current
@@ -1315,22 +1461,163 @@ export default function LessonPlayer({
     }
   }
 
+  // PipHelper RemoteActions, in order: Rewind 10s, Play/Pause, Forward 10s.
+  const pipSeekBy = (seconds: number) => {
+    const video = videoRef.current
+    if (!video) return
+    if (seconds < 0) {
+      seekTo(Math.max(0, video.currentTime + seconds))
+    } else if (Number.isFinite(video.duration) && video.duration > 0) {
+      seekTo(Math.min(video.duration, video.currentTime + seconds))
+    } else {
+      seekTo(video.currentTime + seconds)
+    }
+  }
+
+  const pipTogglePlay = () => {
+    const video = videoRef.current
+    if (!video) return
+    if (video.paused || video.ended) {
+      wantPlayRef.current = true
+      if (video.ended) video.currentTime = 0
+      void video.play().catch(() => undefined)
+    } else {
+      wantPlayRef.current = false
+      video.pause()
+    }
+  }
+
+  const enterDocumentPip = async (video: HTMLVideoElement): Promise<boolean> => {
+    const docPip = getDocumentPictureInPicture()
+    if (!docPip) return false
+    let pipWindow: Window
+    try {
+      // 16:9 video area plus the control bar below it.
+      pipWindow = await docPip.requestWindow({ width: 480, height: 322 })
+    } catch {
+      return false
+    }
+    docPipWindowRef.current = pipWindow
+    const pipDocument = pipWindow.document
+    pipDocument.title =
+      lesson.title ?? tr(language, 'Class Lecture', 'ক্লাস লেকচার')
+    pipDocument.body.style.cssText =
+      'margin:0;background:#000;display:flex;flex-direction:column;height:100vh;font-family:system-ui,sans-serif'
+    const stage = pipDocument.createElement('div')
+    stage.style.cssText = 'flex:1;min-height:0;display:flex;background:#000'
+    const bar = pipDocument.createElement('div')
+    bar.style.cssText =
+      'display:flex;align-items:center;justify-content:center;gap:12px;padding:8px 12px;background:#0F172A'
+    const makeButton = (label: string, title: string, onClick: () => void) => {
+      const button = pipDocument.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.title = title
+      button.setAttribute('aria-label', title)
+      button.style.cssText =
+        'min-width:56px;height:36px;padding:0 14px;border:0;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;font-size:14px;font-weight:700;cursor:pointer'
+      button.addEventListener('click', onClick)
+      return button
+    }
+    const ten = toLocalizedDigits(SEEK_STEP_SECONDS, language)
+    const rewindButton = makeButton(
+      `\u21ba ${ten}`,
+      tr(language, 'Rewind 10s', '১০ সেকেন্ড পেছনে'),
+      () => pipSeekBy(-SEEK_STEP_SECONDS),
+    )
+    const playButton = makeButton('', '', pipTogglePlay)
+    const syncPlayButton = () => {
+      const isPlayingNow = !video.paused && !video.ended
+      playButton.textContent = isPlayingNow ? '\u275a\u275a' : '\u25b6'
+      const title = isPlayingNow
+        ? tr(language, 'Pause', 'পজ')
+        : tr(language, 'Play', 'প্লে')
+      playButton.title = title
+      playButton.setAttribute('aria-label', title)
+    }
+    const forwardButton = makeButton(
+      `${ten} \u21bb`,
+      tr(language, 'Forward 10s', '১০ সেকেন্ড সামনে'),
+      () => pipSeekBy(SEEK_STEP_SECONDS),
+    )
+    bar.append(rewindButton, playButton, forwardButton)
+    pipDocument.body.append(stage, bar)
+
+    const savedStyle = {
+      position: video.style.position,
+      width: video.style.width,
+      height: video.style.height,
+      objectFit: video.style.objectFit,
+      backgroundColor: video.style.backgroundColor,
+    }
+    video.style.position = 'static'
+    video.style.width = '100%'
+    video.style.height = '100%'
+    video.style.objectFit = 'contain'
+    video.style.backgroundColor = '#000'
+    stage.append(video)
+    syncPlayButton()
+    video.addEventListener('play', syncPlayButton)
+    video.addEventListener('pause', syncPlayButton)
+    video.addEventListener('ended', syncPlayButton)
+    setIsPip(true)
+
+    pipWindow.addEventListener(
+      'pagehide',
+      () => {
+        video.removeEventListener('play', syncPlayButton)
+        video.removeEventListener('pause', syncPlayButton)
+        video.removeEventListener('ended', syncPlayButton)
+        video.style.position = savedStyle.position
+        video.style.width = savedStyle.width
+        video.style.height = savedStyle.height
+        video.style.objectFit = savedStyle.objectFit
+        video.style.backgroundColor = savedStyle.backgroundColor
+        const anchor = videoAnchorRef.current
+        if (anchor?.parentNode) {
+          anchor.parentNode.insertBefore(video, anchor.nextSibling)
+        }
+        if (docPipWindowRef.current === pipWindow) {
+          docPipWindowRef.current = null
+        }
+        setIsPip(Boolean(document.pictureInPictureElement))
+      },
+      { once: true },
+    )
+    return true
+  }
+
   const togglePip = async () => {
     const video = videoRef.current
     if (!video) return
     showControls()
     try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture()
+      if (docPipWindowRef.current) {
+        docPipWindowRef.current.close()
         return
       }
-      if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
-        await video.requestPictureInPicture()
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture()
         return
       }
       const webkitVideo = video as HTMLVideoElement & {
         webkitSetPresentationMode?: (mode: string) => void
         webkitSupportsPresentationMode?: (mode: string) => boolean
+        webkitPresentationMode?: string
+      }
+      if (webkitVideo.webkitPresentationMode === 'picture-in-picture') {
+        webkitVideo.webkitSetPresentationMode?.('inline')
+        return
+      }
+      // Android onPipEntered exits fullscreen; web PiP cannot be entered
+      // reliably from fullscreen, so exit first.
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => undefined)
+      }
+      if (await enterDocumentPip(video)) return
+      if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
+        await video.requestPictureInPicture()
+        return
       }
       if (webkitVideo.webkitSupportsPresentationMode?.('picture-in-picture')) {
         webkitVideo.webkitSetPresentationMode?.('picture-in-picture')
@@ -1347,6 +1634,108 @@ export default function LessonPlayer({
       )
     }
   }
+
+  // Close Document PiP when the stream goes away or the player unmounts;
+  // its pagehide handler moves the video back to its anchor.
+  useEffect(() => {
+    if (!activeStreamUrl) docPipWindowRef.current?.close()
+  }, [activeStreamUrl])
+  useEffect(
+    () => () => {
+      docPipWindowRef.current?.close()
+    },
+    [],
+  )
+
+  // Media Session: the standard-PiP / OS equivalent of PipHelper's
+  // RemoteActions (rewind 10s, play/pause, forward 10s) plus title.
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return
+    const session = navigator.mediaSession
+    const teacher = lesson.live_class?.teacher ?? lesson.live_class?.instructor
+    const artist = teacher ? teacherDisplayName(teacher, language) : ''
+    const album = lesson.subject_name ?? lesson.live_class?.subject_name ?? ''
+    try {
+      session.metadata = new MediaMetadata({
+        title: lesson.title ?? tr(language, 'Class Lecture', 'ক্লাস লেকচার'),
+        artist: artist || album || undefined,
+        album: album || undefined,
+      })
+    } catch {
+      // Metadata is best-effort.
+    }
+    session.playbackState = playing ? 'playing' : 'paused'
+    const handlers: Array<[MediaSessionAction, MediaSessionActionHandler]> = [
+      [
+        'play',
+        () => {
+          const video = videoRef.current
+          if (!video || (!video.paused && !video.ended)) return
+          wantPlayRef.current = true
+          if (video.ended) video.currentTime = 0
+          void video.play().catch(() => undefined)
+        },
+      ],
+      [
+        'pause',
+        () => {
+          wantPlayRef.current = false
+          videoRef.current?.pause()
+        },
+      ],
+      ['seekbackward', () => pipSeekBy(-SEEK_STEP_SECONDS)],
+      ['seekforward', () => pipSeekBy(SEEK_STEP_SECONDS)],
+      [
+        'seekto',
+        (details) => {
+          if (details.seekTime != null) seekTo(details.seekTime)
+        },
+      ],
+    ]
+    for (const [action, handler] of handlers) {
+      try {
+        session.setActionHandler(action, handler)
+      } catch {
+        // Unsupported action in this browser.
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lesson, language, playing])
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return
+    if (!Number.isFinite(duration) || duration <= 0) return
+    try {
+      navigator.mediaSession.setPositionState({
+        duration,
+        playbackRate: speed,
+        position: Math.min(Math.max(currentTime, 0), duration),
+      })
+    } catch {
+      // Position state is best-effort.
+    }
+  }, [currentTime, duration, speed])
+  useEffect(
+    () => () => {
+      if (!('mediaSession' in navigator)) return
+      const session = navigator.mediaSession
+      for (const action of [
+        'play',
+        'pause',
+        'seekbackward',
+        'seekforward',
+        'seekto',
+      ] as MediaSessionAction[]) {
+        try {
+          session.setActionHandler(action, null)
+        } catch {
+          // Ignore.
+        }
+      }
+      session.metadata = null
+      session.playbackState = 'none'
+    },
+    [],
+  )
 
   const cycleResizeMode = () => {
     const next: ResizeMode =
@@ -1637,7 +2026,6 @@ export default function LessonPlayer({
       timestamp: Date.now(),
     })
     setIsSaved(nowSaved)
-    if (nowSaved) recordSavedOrQuizActivity()
     setSaveMessage(
       nowSaved
         ? tr(language, 'Class saved', 'ক্লাসটি সফলভাবে সংরক্ষিত হয়েছে')
@@ -1672,10 +2060,17 @@ export default function LessonPlayer({
     .map((topic) => topic.title ?? topic.name ?? topic.description)
     .filter((title): title is string => Boolean(title?.trim()))
   const lessonDateRaw = lesson.live_class?.start_time ?? lesson.start_time
-  const lessonDate = lessonDateRaw ? new Date(lessonDateRaw) : null
-  const startMs = Date.parse(lesson.live_class?.start_time ?? lesson.start_time ?? '')
-  const endMs = Date.parse(lesson.live_class?.end_time ?? lesson.end_time ?? '')
-  const nowMs = Date.now()
+  const startMs = parseLessonUtcMs(lessonDateRaw) ?? Number.NaN
+  const endMs =
+    parseLessonUtcMs(lesson.live_class?.end_time ?? lesson.end_time) ??
+    Number.NaN
+  // UpcomingCountdownPlayerHeader ticks every second.
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    if (activeStreamUrl || !Number.isFinite(startMs)) return
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [activeStreamUrl, startMs])
   const isUpcomingLesson = Number.isFinite(startMs) && nowMs < startMs - 5 * 60 * 1000
   const isProcessingLesson =
     !activeStreamUrl && Number.isFinite(endMs) && nowMs >= endMs
@@ -1684,15 +2079,53 @@ export default function LessonPlayer({
     : isProcessingLesson
       ? tr(language, 'Processing Recording', 'রেকর্ড প্রসেসিং হচ্ছে')
       : tr(language, 'Recording link unavailable', 'এই ক্লাসের রেকর্ডিং লিংক পাওয়া যায়নি')
+  const countdownMs = calculateTimeDifferenceMs(lessonDateRaw, nowMs)
+  const countdownTotalSeconds = Math.floor(countdownMs / 1000)
+  const countdownTiles = [
+    {
+      value: Math.floor(countdownTotalSeconds / 86400),
+      label: tr(language, 'Days', 'দিন'),
+      show: countdownTotalSeconds >= 86400,
+    },
+    {
+      value: Math.floor((countdownTotalSeconds % 86400) / 3600),
+      label: tr(language, 'Hrs', 'ঘণ্টা'),
+      show: true,
+    },
+    {
+      value: Math.floor((countdownTotalSeconds % 3600) / 60),
+      label: tr(language, 'Min', 'মিনিট'),
+      show: true,
+    },
+    {
+      value: countdownTotalSeconds % 60,
+      label: tr(language, 'Sec', 'সেকেন্ড'),
+      show: true,
+    },
+  ].filter((tile) => tile.show)
   const placeholderBody = isUpcomingLesson
-    ? `${tr(language, 'Scheduled:', 'নির্ধারিত সময়:')} ${new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-GB', { timeZone: 'Asia/Dhaka', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(startMs))}`
+    ? tr(language, 'Scheduled: ', 'নির্ধারিত সময়: ') +
+      [
+        formatLessonDateDetailed(lessonDateRaw, language),
+        formatLessonTimeRange(
+          lessonDateRaw,
+          lesson.end_time ?? lesson.live_class?.end_time,
+          language,
+        ),
+      ]
+        .filter((part) => part.trim())
+        .join(' • ')
     : isProcessingLesson
       ? tr(language, 'Recordings are usually added within 1 hour after the live class ends.', 'লাইভ ক্লাস শেষের ১ ঘণ্টার মধ্যে সাধারণত রেকর্ডিং যোগ হয়।')
       : tr(language, 'The recording link for this class is not available yet. Please check again later.', 'এই ক্লাসের রেকর্ডিং লিংক এখনো পাওয়া যায়নি। পরে আবার দেখুন।')
   const pipSupported =
     typeof document !== 'undefined' &&
-    (document.pictureInPictureEnabled ||
-      typeof HTMLVideoElement !== 'undefined')
+    (getDocumentPictureInPicture() !== null ||
+      (document.pictureInPictureEnabled &&
+        typeof HTMLVideoElement !== 'undefined' &&
+        'requestPictureInPicture' in HTMLVideoElement.prototype) ||
+      (typeof HTMLVideoElement !== 'undefined' &&
+        'webkitSetPresentationMode' in HTMLVideoElement.prototype))
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -1712,7 +2145,9 @@ export default function LessonPlayer({
         tabIndex={0}
       >
         {activeStreamUrl ? (
-          <video
+          <>
+            <span aria-hidden="true" hidden ref={videoAnchorRef} />
+            <video
             className={`absolute inset-0 h-full w-full bg-black ${
               resizeMode === 'fit'
                 ? 'object-contain'
@@ -1751,15 +2186,44 @@ export default function LessonPlayer({
             playsInline
             preload="auto"
             ref={videoRef}
-            style={{ filter: `brightness(${brightness})`, transform: manualZoom > 1 ? `scale(${manualZoom})` : undefined }}
-          />
+              style={{ filter: `brightness(${brightness})`, transform: manualZoom > 1 ? `scale(${manualZoom})` : undefined }}
+            />
+          </>
         ) : (
           <div className="absolute inset-0 grid place-items-center p-6 text-center text-white sm:p-8">
             <div>
               <p className="font-display text-xl font-extrabold sm:text-2xl">
                 {placeholderTitle}
               </p>
-              <p className="mt-2 text-sm text-white/70 sm:text-base">
+              {isUpcomingLesson && (
+                <>
+                  <p className="mt-3 flex items-center justify-center gap-1.5 text-[13px] font-bold text-slate-200">
+                    <CalendarClock className="text-[#38BDF8]" size={15} />
+                    {tr(language, 'Live class starts in', 'লাইভ ক্লাস শুরু হতে বাকি')}
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap items-start justify-center gap-1.5">
+                    {countdownTiles.map((tile, index) => (
+                      <span className="flex items-start gap-1.5" key={tile.label}>
+                        {index > 0 && (
+                          <span className="pt-1.5 text-base font-bold text-slate-500">:</span>
+                        )}
+                        <span className="flex w-11 flex-col items-center rounded-[10px] border border-[#38BDF8]/35 bg-[#1E293B]/90 px-1 py-1.5">
+                          <span className="text-[15px] font-extrabold leading-tight text-white">
+                            {toLocalizedDigits(
+                              String(tile.value).padStart(2, '0'),
+                              language,
+                            )}
+                          </span>
+                          <span className="text-[8.5px] font-medium text-slate-400">
+                            {tile.label}
+                          </span>
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
+              <p className="mx-auto mt-2 max-w-full text-sm text-white/70 [overflow-wrap:anywhere] sm:text-base">
                 {placeholderBody}
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -1966,7 +2430,7 @@ export default function LessonPlayer({
                   </button>
                 )}
                 <p className="min-w-0 truncate text-[13px] font-bold leading-tight sm:text-[15px]">
-                  {lesson.title || tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
+                  {lesson.title ?? tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
                 </p>
               </div>
               <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:justify-end">
@@ -2484,7 +2948,7 @@ export default function LessonPlayer({
         </div>
         <div className="mt-3 flex items-start gap-3">
           <h3 className="font-display min-w-0 flex-1 text-xl font-extrabold leading-snug sm:text-2xl">
-            {lesson.title?.trim() || tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
+            {lesson.title ?? tr(language, 'Class Lecture', 'ক্লাস লেকচার')}
           </h3>
           <button
             aria-label={isSaved ? tr(language, 'Remove bookmark', 'সংরক্ষণ থেকে সরান') : tr(language, 'Save class', 'ক্লাস সংরক্ষণ করুন')}
@@ -2496,12 +2960,12 @@ export default function LessonPlayer({
             {isSaved ? <Bookmark className="fill-amber-500" size={21} /> : <Bookmark size={21} />}
           </button>
         </div>
-        {lessonDate && Number.isFinite(lessonDate.getTime()) && (
-          <p className="muted mt-2 flex items-center gap-1.5 text-sm font-semibold">
-            <CalendarClock size={16} />
-            {new Intl.DateTimeFormat(language === 'bn' ? 'bn-BD' : 'en-GB', { timeZone: 'Asia/Dhaka', dateStyle: 'medium', timeStyle: 'short' }).format(lessonDate)}
-          </p>
-        )}
+        <p className="muted mt-2 flex items-center gap-1.5 text-[13px] font-medium">
+          <CalendarClock className="shrink-0" size={15} />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {formatBanglaDateTime(lessonDateRaw, language)}
+          </span>
+        </p>
         {saveMessage && (
           <p className="mt-3 rounded-2xl bg-sky-500/10 px-4 py-2 text-sm font-bold text-[#0369A1] dark:text-sky-300">{saveMessage}</p>
         )}

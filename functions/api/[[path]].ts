@@ -1076,7 +1076,7 @@ async function handleLibrary(
         }
       } catch {
         lastError =
-          'No internet connection. You can still read your downloaded books offline.'
+          'No internet connection. Showing the last loaded library list.'
         lastStatus = 502
       }
     }
