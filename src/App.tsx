@@ -96,7 +96,7 @@ function errorMessage(error: unknown, language: 'bn' | 'en'): string {
   return tr(language, 'Network error. Please try again.', 'নেটওয়ার্ক সমস্যা হয়েছে, আবার চেষ্টা করুন।')
 }
 
-const MAXBIRD_LOGO_URL = '/logo.png'
+const MAXBIRD_LOGO_URL = 'https://maxbird.pages.dev/logo.png'
 
 function BrandLogo({ sizeClass, iconSize }: { sizeClass: string; iconSize: number }) {
   const [failed, setFailed] = useState(false)

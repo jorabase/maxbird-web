@@ -16,13 +16,13 @@
   ],
   "icons": [
     {
-      "src": "/logo.png",
+      "src": "https://maxbird.pages.dev/logo.png",
       "sizes": "432x432",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/logo.png",
+      "src": "https://maxbird.pages.dev/logo.png",
       "sizes": "432x432",
       "type": "image/png",
       "purpose": "maskable"

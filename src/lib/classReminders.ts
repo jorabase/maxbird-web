@@ -205,7 +205,7 @@ async function showReminderNotification(
   const options = {
     body,
     tag,
-    icon: icon?.trim() ? icon : '/logo.png',
+    icon: icon?.trim() ? icon : 'https://maxbird.pages.dev/logo.png',
     vibrate: [0, 300, 200, 300],
     data: lessonUrl ? { url: lessonUrl } : undefined,
   } as NotificationOptions & { vibrate: number[] }

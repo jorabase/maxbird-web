@@ -58,7 +58,7 @@ export function SplashOverlay({ onDone }: { onDone: () => void }) {
       <div className="splash-ring" aria-hidden="true" />
       <div className="relative -mt-12 flex flex-col items-center px-8 text-center">
         <div className="splash-logo grid h-[92px] w-[92px] overflow-hidden place-items-center rounded-full border border-white/85 bg-white text-[#0284C7] shadow-[0_20px_50px_rgb(56_189_248/.45)]">
-          {logoFailed ? <GraduationCap size={52} strokeWidth={1.8} /> : <img alt="MaxBird" className="h-full w-full object-cover" decoding="async" onError={() => setLogoFailed(true)} src="/logo.png" />}
+          {logoFailed ? <GraduationCap size={52} strokeWidth={1.8} /> : <img alt="MaxBird" className="h-full w-full object-cover" decoding="async" onError={() => setLogoFailed(true)} src="https://maxbird.pages.dev/logo.png" />}
         </div>
         <div className="splash-title mt-7 font-display text-[34px] font-bold leading-none tracking-[1.2px]">
           <span className="text-[#F8FAFC]">Max</span>
