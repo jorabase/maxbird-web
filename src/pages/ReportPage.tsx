@@ -1,3 +1,4 @@
+import { getActiveProgramId } from '../lib/activeProgram'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -82,7 +83,7 @@ export default function ReportPage({
   const { language } = usePreferences()
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<'overview' | 'leaderboard'>('overview')
-  const [selectedProgramId, setSelectedProgramId] = useState('')
+  const [selectedProgramId, setSelectedProgramId] = useState(() => getActiveProgramId() ?? '')
   const [selectedPhaseId, setSelectedPhaseId] = useState('')
   const [selectedSubjectId, setSelectedSubjectId] = useState('ALL')
   const [metric, setMetric] = useState('class_completion')

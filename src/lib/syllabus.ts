@@ -2,6 +2,7 @@
 // Class filtering, group matching, batch default, mutation order and strings match Android.
 // Fresh ChangeSyllabus tokens are stored by the Pages Function in HttpOnly cookies.
 import { ApiError, shikhoApi } from './api'
+import { clearActiveProgram } from './activeProgram'
 import { extractPassingYear, formatSyllabusBatchId } from './courses'
 
 export interface StudyGroupItem {
@@ -381,7 +382,7 @@ export async function applySyllabusChange(input: {
     passingYear: passingYear || null,
   }
   localStorage.setItem('maxbird_academic_info', JSON.stringify(result))
-  localStorage.removeItem('maxbird_active_program_id')
+  clearActiveProgram()
   return result
 }
 

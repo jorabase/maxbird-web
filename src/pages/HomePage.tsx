@@ -58,6 +58,14 @@ import {
   saveSubjectFilter,
 } from '../lib/subjectPriority'
 import { fetchWeeklyRoutine, sortRoutineLessons } from '../lib/routine'
+import {
+  clearActiveProgram,
+  getActiveProgramId,
+  getActiveProgramTitleBn,
+  getSavedPhaseIdForProgram,
+  saveActiveProgramFromHome,
+  saveActiveProgramPhaseId,
+} from '../lib/activeProgram'
 import type { LessonOpenContext } from '../lib/deepLinks'
 import { tr, usePreferences } from '../lib/preferences'
 import LiveHeaderBackground from '../components/LiveHeaderBackground'
@@ -194,7 +202,8 @@ export default function HomePage({
   onShowRoutineChange: (show: boolean) => void
 }) {
   const { language, headerWallpaper } = usePreferences()
-  const [selectedProgramId, setSelectedProgramId] = useState('')
+  const [selectedProgramId, setSelectedProgramId] = useState(() => getActiveProgramId() ?? '')
+  const [savedProgramTitleBn, setSavedProgramTitleBn] = useState(() => getActiveProgramTitleBn())
   const [subjectSelectionOverride, setSubjectSelectionOverride] = useState<{ programId: string; codes: Set<string> } | null>(null)
   const [showSubjectFilter, setShowSubjectFilter] = useState(false)
   const [isSavingSubjectFilter, setIsSavingSubjectFilter] = useState(false)
@@ -300,18 +309,57 @@ export default function HomePage({
     return { activePrograms: active, lockedCount: combined.length - active.length }
   }, [commerceQuery.data, programsQuery.data])
 
+  // HomeViewModel.fetchAcademicPrograms: saved id -> in-memory id ->
+  // saved title_bn -> first unlocked program.
   const selectedProgram =
-    activePrograms.find((program) => program.id === selectedProgramId) ?? activePrograms[0]
+    activePrograms.find((program) => program.id === selectedProgramId) ??
+    activePrograms.find(
+      (program) => savedProgramTitleBn?.trim() && program.title_bn === savedProgramTitleBn,
+    ) ??
+    activePrograms[0]
+  useEffect(() => {
+    if (!programsQuery.isSuccess || !commerceQuery.isSuccess) return
+    if (selectedProgram) {
+      // Android re-saves the resolved active program (phase cleared only
+      // when the program actually changed).
+      if (getActiveProgramId() !== selectedProgram.id) {
+        saveActiveProgramFromHome(selectedProgram)
+        setSavedProgramTitleBn(selectedProgram.title_bn ?? null)
+      }
+    } else if (lockedCount > 0) {
+      clearActiveProgram()
+      setSavedProgramTitleBn(null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [programsQuery.isSuccess, commerceQuery.isSuccess, selectedProgram?.id, lockedCount])
+
   const phasesQuery = useQuery({
     queryKey: ['program-phases', selectedProgram?.id],
     enabled: Boolean(selectedProgram?.id),
     queryFn: () => fetchProgramPhases(selectedProgram!.id),
   })
-  const effectivePhaseId =
-    resolveCurrentPhase(phasesQuery.data ?? [])?.id ?? ''
+  const phasesSettled = phasesQuery.isSuccess || phasesQuery.isError
+  const effectivePhaseId = phasesQuery.data?.length
+    ? (resolveCurrentPhase(
+        phasesQuery.data,
+        selectedProgram ? getSavedPhaseIdForProgram(selectedProgram.id) : null,
+      )?.id ?? '')
+    : ''
+  // HomeViewModel.fetchWeeklyRoutine saves the resolved phase for the
+  // active program once phases load.
+  useEffect(() => {
+    if (
+      selectedProgram &&
+      effectivePhaseId &&
+      getActiveProgramId() === selectedProgram.id &&
+      getSavedPhaseIdForProgram(selectedProgram.id) !== effectivePhaseId
+    ) {
+      saveActiveProgramPhaseId(effectivePhaseId)
+    }
+  }, [selectedProgram, effectivePhaseId])
   const prioritySubjectsQuery = useQuery({
     queryKey: ['priority-subjects', selectedProgram?.id, effectivePhaseId],
-    enabled: Boolean(selectedProgram?.id),
+    enabled: Boolean(selectedProgram?.id && phasesSettled),
     queryFn: () => fetchPrioritySubjects({ program: selectedProgram!, phaseId: effectivePhaseId || null }),
   })
   const courseSubjects = prioritySubjectsQuery.data ?? selectedProgram?.subjects?.map((subject) => ({
@@ -325,7 +373,9 @@ export default function HomePage({
         : new Set<string>()
   const routineQuery = useQuery({
     queryKey: ['home-weekly-routine', selectedProgram?.id, effectivePhaseId],
-    enabled: Boolean(selectedProgram?.id),
+    // Android resolves the phase first, then fetches lessons; firing with
+    // a blank/stale phase cached an empty routine after a course switch.
+    enabled: Boolean(selectedProgram?.id && phasesSettled),
     queryFn: () => fetchWeeklyRoutine(selectedProgram!.id, effectivePhaseId || null),
   })
   const routineLessons = useMemo(() => {
@@ -616,6 +666,7 @@ export default function HomePage({
         {showRoutine && selectedProgram && (
           <div className="mb-5">
             <MonthlyRoutinePanel
+              key={selectedProgram.id}
               courseSubjects={courseSubjects}
               onClose={() => onShowRoutineChange(false)}
               onOpenLesson={openExactLesson}
@@ -880,7 +931,16 @@ export default function HomePage({
                       aria-pressed={selected}
                       className={`home5-sheet-row ${selected ? 'is-active' : ''}`}
                       key={program.id}
-                      onClick={() => { setSelectedProgramId(program.id); setShowCourseSwitcher(false) }}
+                      onClick={() => {
+                        // HomeViewModel.switchActiveCourse: save active
+                        // program (old phase cleared on change), reset
+                        // routine/subjects for the new course.
+                        saveActiveProgramFromHome(program)
+                        setSavedProgramTitleBn(program.title_bn ?? null)
+                        setSubjectSelectionOverride(null)
+                        setSelectedProgramId(program.id)
+                        setShowCourseSwitcher(false)
+                      }}
                       type="button"
                     >
                       <span

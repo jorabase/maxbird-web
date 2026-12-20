@@ -33,6 +33,7 @@ import {
   resolveCurrentPhase,
 } from '../lib/courses'
 import { fetchWeeklyRoutine } from '../lib/routine'
+import { getActiveProgramId, getActiveProgramTitleBn, getSavedPhaseIdForProgram } from '../lib/activeProgram'
 import {
   LEAD_TIME_OPTIONS,
   cleanupLegacyCustomAlarms,
@@ -137,8 +138,16 @@ export default function NotificationSettingsPanel({
       ...enrolled,
       ...other.filter((program) => !enrolled.some((item) => item.id === program.id)),
     ] as EnrolledProgram[]
-    return combined.find((program) =>
+    const unlocked = combined.filter((program) =>
       isCourseActivelyUnlocked(commerceQuery.data, program.id, program.title_bn),
+    )
+    // Reminders follow the Home-saved active program, not the first one.
+    return (
+      unlocked.find((program) => program.id === getActiveProgramId()) ??
+      unlocked.find(
+        (program) => getActiveProgramTitleBn()?.trim() && program.title_bn === getActiveProgramTitleBn(),
+      ) ??
+      unlocked[0]
     )
   }, [commerceQuery.data, programsQuery.data])
   const phasesQuery = useQuery({
@@ -146,10 +155,15 @@ export default function NotificationSettingsPanel({
     enabled: Boolean(activeProgram?.id),
     queryFn: () => fetchProgramPhases(activeProgram!.id),
   })
-  const effectivePhaseId = resolveCurrentPhase(phasesQuery.data ?? [])?.id ?? ''
+  const effectivePhaseId = phasesQuery.data?.length
+    ? (resolveCurrentPhase(
+        phasesQuery.data,
+        activeProgram ? getSavedPhaseIdForProgram(activeProgram.id) : null,
+      )?.id ?? '')
+    : ''
   const routineQuery = useQuery({
     queryKey: ['home-weekly-routine', activeProgram?.id, effectivePhaseId],
-    enabled: Boolean(activeProgram?.id),
+    enabled: Boolean(activeProgram?.id && (phasesQuery.isSuccess || phasesQuery.isError)),
     queryFn: () => fetchWeeklyRoutine(activeProgram!.id, effectivePhaseId || null),
   })
   const reminders = useMemo(
