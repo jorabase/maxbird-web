@@ -6,6 +6,7 @@ import {
   Bookmark,
   BookOpen,
   Check,
+  Link2,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -675,6 +676,7 @@ export default function LessonPlayer({
   const [isSaved, setIsSaved] = useState(false)
   const [canDownloadVideo, setCanDownloadVideo] = useState(false)
   const [downloadHint, setDownloadHint] = useState('')
+  const [showVideoLink, setShowVideoLink] = useState(false)
   useEffect(() => {
     let cancelled = false
     void checkDeviceAccess()
@@ -3059,6 +3061,18 @@ export default function LessonPlayer({
           <div className="flex shrink-0 items-center gap-2">
             {canDownloadVideo && Boolean(videoUrl) && (
               <button
+                aria-label={tr(language, 'Video link', 'ভিডিও লিংক')}
+                aria-pressed={showVideoLink}
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-500/12 text-sky-600 transition hover:bg-sky-500/20 dark:text-sky-400"
+                onClick={() => setShowVideoLink((value) => !value)}
+                title={tr(language, 'Video link', 'ভিডিও লিংক')}
+                type="button"
+              >
+                <Link2 size={20} />
+              </button>
+            )}
+            {canDownloadVideo && Boolean(videoUrl) && (
+              <button
                 aria-label={tr(language, 'Download video', 'ভিডিও ডাউনলোড করুন')}
                 className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-emerald-500/12 text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
                 onClick={handleVideoDownload}
@@ -3079,6 +3093,33 @@ export default function LessonPlayer({
             </button>
           </div>
         </div>
+        {canDownloadVideo && showVideoLink && videoUrl && (
+          <div className="mt-3 flex items-center gap-2">
+            <input
+              aria-label={tr(language, 'Direct video link', 'সরাসরি ভিডিও লিংক')}
+              className="min-w-0 flex-1 rounded-xl border border-slate-500/20 bg-slate-500/5 px-3 py-2.5 text-xs outline-none"
+              onFocus={(event) => event.target.select()}
+              readOnly
+              value={videoUrl}
+            />
+            <button
+              className="shrink-0 rounded-xl bg-sky-600 px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-sky-500"
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(videoUrl)
+                  .then(() =>
+                    setDownloadHint(
+                      tr(language, 'Video link copied!', 'ভিডিও লিংক কপি করা হয়েছে!'),
+                    ),
+                  )
+                  .catch(() => setDownloadHint(videoUrl))
+              }}
+              type="button"
+            >
+              {tr(language, 'Copy', 'কপি')}
+            </button>
+          </div>
+        )}
         {downloadHint && (
           <p className="mt-2 rounded-xl bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300" role="status">
             {downloadHint}

@@ -911,7 +911,7 @@ export default function SlideViewerDialog({
   }
 
   const copyLink = async () => {
-    setShowShareSheet(false)
+    // Keep the sheet open so the direct link stays readable in the field.
     if (!canShare) return
     if (!remoteCandidateUrl) {
       setMessage(
@@ -1518,6 +1518,24 @@ export default function SlideViewerDialog({
                 </span>
               </span>
             </button>
+            {remoteCandidateUrl && (
+              <div className="mt-3 flex items-center gap-2">
+                <input
+                  aria-label={tr(language, 'Direct PDF link', 'সরাসরি পিডিএফ লিংক')}
+                  className="min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-900 px-3 py-2.5 text-xs text-white/85 outline-none"
+                  onFocus={(event) => event.target.select()}
+                  readOnly
+                  value={remoteCandidateUrl}
+                />
+                <button
+                  className="shrink-0 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-400"
+                  onClick={() => void copyLink()}
+                  type="button"
+                >
+                  {tr(language, 'Copy', 'কপি')}
+                </button>
+              </div>
+            )}
             <button
               className="mt-3 flex w-full items-center gap-3.5 rounded-2xl border border-white/10 bg-slate-800 p-4 text-left"
               onClick={() => void copyLink()}

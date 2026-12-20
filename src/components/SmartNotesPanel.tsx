@@ -5,12 +5,20 @@ import {
   ArrowLeft,
   BookOpen,
   ChevronRight,
+  Download,
   FileText,
+  Share2,
   Loader2,
   RefreshCw,
   X,
 } from 'lucide-react'
 import SlideViewerDialog from './SlideViewerDialog'
+import {
+  downloadAllAsZip,
+  downloadUrlFile,
+  safeFileName,
+  useCanViewProfiles,
+} from '../lib/gatedDownload'
 import { tr, usePreferences } from '../lib/preferences'
 import {
   academicChapterAltId,
@@ -111,6 +119,10 @@ export default function SmartNotesPanel({
   const [activeFromChapter, setActiveFromChapter] = useState(false)
   const [showSlideViewer, setShowSlideViewer] = useState(false)
   const [message, setMessage] = useState('')
+  // Download/share-link icons only for can_view_profiles (same gate as
+  // the PDF viewer's share sheet).
+  const canViewProfiles = useCanViewProfiles()
+  const [zipping, setZipping] = useState(false)
 
   // Android Toasts are transient.
   useEffect(() => {
@@ -220,10 +232,10 @@ export default function SmartNotesPanel({
           : `${resource.title ?? 'resource'}-${index}`
         const opening = openMutation.isPending && openingKey === cardKey
         return (
+          <div className="relative" key={cardKey}>
           <button
-            className="mb3-card surface-2 group relative overflow-hidden rounded-2xl px-2 py-4 text-center shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-wait sm:rounded-[1.25rem] sm:px-3 sm:py-5"
+            className="mb3-card surface-2 group relative w-full overflow-hidden rounded-2xl px-2 py-4 text-center shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-wait sm:rounded-[1.25rem] sm:px-3 sm:py-5"
             disabled={opening}
-            key={cardKey}
             onClick={() => {
               // Android card click returns early only when id is null.
               if (resource.id == null) return
@@ -244,6 +256,29 @@ export default function SmartNotesPanel({
               </span>
             )}
           </button>
+          {canViewProfiles && resource.directAttachment?.url?.trim() && (
+            <span className="absolute right-1.5 top-1.5 flex gap-1">
+              <button
+                aria-label={tr(language, 'Download PDF', 'পিডিএফ ডাউনলোড করুন')}
+                className="grid h-8 w-8 place-items-center rounded-full bg-emerald-500/15 text-emerald-600 backdrop-blur transition hover:bg-emerald-500/25 dark:text-emerald-400"
+                onClick={() => downloadAttachment(resource.directAttachment!)}
+                title={tr(language, 'Download PDF', 'পিডিএফ ডাউনলোড করুন')}
+                type="button"
+              >
+                <Download size={15} />
+              </button>
+              <button
+                aria-label={tr(language, 'Copy PDF link', 'পিডিএফ লিংক কপি করুন')}
+                className="grid h-8 w-8 place-items-center rounded-full bg-sky-500/15 text-sky-600 backdrop-blur transition hover:bg-sky-500/25 dark:text-sky-400"
+                onClick={() => void shareAttachment(resource.directAttachment!)}
+                title={tr(language, 'Copy PDF link', 'পিডিএফ লিংক কপি করুন')}
+                type="button"
+              >
+                <Share2 size={15} />
+              </button>
+            </span>
+          )}
+          </div>
         )
       })}
     </div>
@@ -290,6 +325,49 @@ export default function SmartNotesPanel({
       ))}
     </div>
   )
+
+  const pdfFileName = (attachment: SmartNoteAttachment) => {
+    const name = safeFileName(attachment.title ?? '', 'maxbird-document')
+    return name.toLowerCase().endsWith('.pdf') ? name : `${name}.pdf`
+  }
+  const downloadAttachment = (attachment: SmartNoteAttachment) => {
+    if (!canViewProfiles || !attachment.url?.trim()) return
+    void downloadUrlFile(attachment.url, pdfFileName(attachment))
+    setMessage(tr(language, 'Download started!', 'ডাউনলোড শুরু হয়েছে!'))
+  }
+  const shareAttachment = async (attachment: SmartNoteAttachment) => {
+    if (!canViewProfiles || !attachment.url?.trim()) return
+    try {
+      await navigator.clipboard.writeText(attachment.url)
+      setMessage(tr(language, 'PDF link copied to clipboard!', 'পিডিএফ লিংক কপি করা হয়েছে!'))
+    } catch {
+      setMessage(attachment.url)
+    }
+  }
+  const downloadAllAttachments = async () => {
+    if (!canViewProfiles || zipping) return
+    const files = attachments
+      .filter((attachment) => attachment.url?.trim())
+      .map((attachment) => ({ url: attachment.url!, fileName: pdfFileName(attachment) }))
+    if (!files.length) return
+    setZipping(true)
+    setMessage(tr(language, 'Preparing ZIP...', 'ZIP তৈরি হচ্ছে...'))
+    try {
+      const zipName = `${safeFileName(selectedTitle || subjectTitle, 'maxbird-notes')}.zip`
+      const { included, failed } = await downloadAllAsZip(files, zipName)
+      setMessage(
+        included
+          ? tr(
+              language,
+              failed ? `ZIP downloaded (${included} files, ${failed} failed)` : 'ZIP download started!',
+              failed ? `ZIP ডাউনলোড হয়েছে (${included}টি ফাইল, ${failed}টি ব্যর্থ)` : 'ZIP ডাউনলোড শুরু হয়েছে!',
+            )
+          : tr(language, 'Download failed', 'ডাউনলোড ব্যর্থ হয়েছে'),
+      )
+    } finally {
+      setZipping(false)
+    }
+  }
 
   // SlideViewerDialog title: attachment.title ?: Smart Note (subject
   // screen) / chapterName (chapter screen). This exact title feeds the
@@ -484,11 +562,26 @@ export default function SmartNotesPanel({
                 <X size={18} />
               </button>
             </div>
+            {canViewProfiles && attachments.length > 1 && (
+              <button
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white transition disabled:opacity-50"
+                disabled={zipping}
+                onClick={() => void downloadAllAttachments()}
+                style={{ backgroundColor: accent }}
+                type="button"
+              >
+                {zipping ? <Loader2 aria-hidden className="animate-spin" size={16} /> : <Download size={16} />}
+                {tr(language, 'Download All (ZIP)', 'সব ডাউনলোড করুন (ZIP)')}
+              </button>
+            )}
             <div className="mt-4 space-y-2.5">
               {attachments.map((attachment, index) => (
-                <button
-                  className="mb3-option flex w-full items-center gap-3 rounded-xl border border-slate-500/15 bg-slate-500/5 p-3 text-left transition hover:bg-slate-500/10"
+                <div
+                  className="mb3-option flex w-full items-center gap-2 rounded-xl border border-slate-500/15 bg-slate-500/5 p-3 transition hover:bg-slate-500/10"
                   key={attachment.id ?? attachment.url ?? index}
+                >
+                <button
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   onClick={() => {
                     setActiveAttachment(attachment)
                     setShowSlideViewer(true)
@@ -510,6 +603,29 @@ export default function SmartNotesPanel({
                   </span>
                   <ChevronRight className="shrink-0" size={15} style={{ color: accent }} />
                 </button>
+                {canViewProfiles && attachment.url?.trim() && (
+                  <>
+                    <button
+                      aria-label={tr(language, 'Download PDF', 'পিডিএফ ডাউনলোড করুন')}
+                      className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-500/12 text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
+                      onClick={() => downloadAttachment(attachment)}
+                      title={tr(language, 'Download PDF', 'পিডিএফ ডাউনলোড করুন')}
+                      type="button"
+                    >
+                      <Download size={17} />
+                    </button>
+                    <button
+                      aria-label={tr(language, 'Copy PDF link', 'পিডিএফ লিংক কপি করুন')}
+                      className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sky-500/12 text-sky-600 transition hover:bg-sky-500/20 dark:text-sky-400"
+                      onClick={() => void shareAttachment(attachment)}
+                      title={tr(language, 'Copy PDF link', 'পিডিএফ লিংক কপি করুন')}
+                      type="button"
+                    >
+                      <Share2 size={17} />
+                    </button>
+                  </>
+                )}
+                </div>
               ))}
             </div>
           </div>

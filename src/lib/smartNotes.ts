@@ -1,6 +1,7 @@
 // Ported from MaxBirdN SmartNotesRepository.kt and SmartNotesViewModel.kt.
 // GraphQL operations, variables, fallback order and PDF filtering match Android.
 import { shikhoApi } from './api'
+import { getActiveProgramId } from './activeProgram'
 import type { AcademicChapter } from './courses'
 import {
   attachmentDisplayTitle,
@@ -482,11 +483,29 @@ export async function loadSubjectSmartNotes(input: {
   phaseId?: string | null
   programId: string
 }): Promise<SmartNoteResource[]> {
+  // Android initialize(): programId falls back to the saved active
+  // program when the caller passes none (lesson entry can omit it);
+  // a blank module_id made attachmentList return nothing, which
+  // surfaced as "Could not load subject resources".
+  const programId = input.programId.trim() ? input.programId : (getActiveProgramId() ?? '')
   const rawResources = await listSubjectTaggableResources(input.subjectCode, input.phaseId)
-  return filterResourcesWithPdf({
+  const filtered = await filterResourcesWithPdf({
     subjectCode: input.subjectCode,
     phaseId: input.phaseId,
-    programId: input.programId,
+    programId,
+    chapterIds: [],
+    isSubjectSpecific: true,
+    resources: rawResources,
+  })
+  if (filtered.length || !input.phaseId?.trim()) return filtered
+  // A stale/other-phase id (e.g. Model Test phase) can empty the
+  // attachment check even though the resources exist; Android's
+  // repository falls back without phase_id, so retry the filter the
+  // same way before giving up.
+  return filterResourcesWithPdf({
+    subjectCode: input.subjectCode,
+    phaseId: null,
+    programId,
     chapterIds: [],
     isSubjectSpecific: true,
     resources: rawResources,
