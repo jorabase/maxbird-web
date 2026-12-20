@@ -89,3 +89,16 @@ test('Core modules keep strict Android logic invariants (Quiz, LiveClass, ModelT
   assert.match(chapterExam, /startPracticeQuizSession/)
   assert.match(chapterExam, /submitPracticeQuizSession/)
 })
+
+test('Modals/sheets render via ModalPortal to body (viewport-fixed)', () => {
+  const portal = read('src/components/ModalPortal.tsx')
+  assert.match(portal, /createPortal\(children, document\.body\)/)
+  assert.match(portal, /document\.body\.style\.overflow = 'hidden'/)
+  const home = read('src/pages/HomePage.tsx')
+  assert.match(home, /<ModalPortal>\s*<div className="home5-sheet-backdrop"/)
+  const css = read('src/index.css')
+  assert.doesNotMatch(css, /\.home5\{[^}]*\bboth\b/)
+  for (const f of ['src/components/SubjectFilterDialog.tsx','src/components/CourseCommercePanel.tsx','src/pages/SettingsPage.tsx','src/components/SlideViewerDialog.tsx','src/components/ModelTestPanel.tsx','src/components/PracticeQuizPanel.tsx']) {
+    assert.match(read(f), /<ModalPortal>/, f)
+  }
+})

@@ -1,4 +1,5 @@
 // Practice Quiz flow ported screen-for-screen from MaxBirdN:
+import { ModalPortal } from './ModalPortal'
 // PracticeQuizChapterSelectionScreen -> PracticeQuizCountSelectionScreen
 // (+ Quiz Summary bottom sheet) -> PracticeQuizPlayerScreen ->
 // PracticeQuizResultScreen -> PracticeQuizFeedbackScreen. Each stage
@@ -232,6 +233,7 @@ function DialogShell({
     return () => window.removeEventListener('keydown', onKey)
   }, [onDismiss])
   return (
+    <ModalPortal>
     <div
       aria-labelledby={labelledBy}
       aria-modal="true"
@@ -246,6 +248,7 @@ function DialogShell({
         {children}
       </div>
     </div>
+    </ModalPortal>
   )
 }
 
@@ -2004,6 +2007,7 @@ export default function PracticeQuizPanel({
         </div>
 
         {showSummarySheet && (
+          <ModalPortal>
           <div
             aria-labelledby="quiz-summary-title"
             aria-modal="true"
@@ -2133,6 +2137,7 @@ export default function PracticeQuizPanel({
               </div>
             </div>
           </div>
+          </ModalPortal>
         )}
       </section>
     )

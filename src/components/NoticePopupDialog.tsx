@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ModalPortal } from './ModalPortal'
 import {
   Check,
   ChevronLeft,
@@ -104,6 +105,7 @@ export default function NoticePopupDialog({
     'relative block aspect-[16/9] w-full select-none overflow-hidden rounded-[20px] border border-white/[0.12] bg-[#0B1528] shadow-lg'
 
   return (
+    <ModalPortal>
     <div
       aria-label={tr(language, 'Notice', 'বিশেষ নোটিশ')}
       aria-modal="true"
@@ -111,7 +113,7 @@ export default function NoticePopupDialog({
       role="dialog"
     >
       <div
-        className="relative max-h-[92vh] w-[92vw] max-w-[520px] overflow-y-auto rounded-[28px] border border-[#38BDF8]/40 bg-[linear-gradient(to_bottom,#131F36,#0A1222,#070D19)] p-[18px] shadow-2xl shadow-sky-500/25 outline-none"
+        className="relative max-h-[92dvh] w-[92vw] max-w-[520px] overflow-y-auto rounded-[28px] border border-[#38BDF8]/40 bg-[linear-gradient(to_bottom,#131F36,#0A1222,#070D19)] p-[18px] shadow-2xl shadow-sky-500/25 outline-none"
         ref={dialogRef}
         tabIndex={-1}
       >
@@ -255,5 +257,6 @@ export default function NoticePopupDialog({
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

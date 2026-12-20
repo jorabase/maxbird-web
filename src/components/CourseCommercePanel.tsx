@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ModalPortal } from './ModalPortal'
 import {
   CheckCircle2,
   CircleAlert,
@@ -256,6 +257,7 @@ export default function CourseCommercePanel({
             : tr(language, 'Active', 'সক্রিয়')
 
   return (
+    <ModalPortal>
     <div
       className="fixed inset-0 z-50 grid place-items-end bg-slate-950/60 p-0 backdrop-blur-sm sm:place-items-center sm:p-6"
       onMouseDown={(event) => {
@@ -934,6 +936,7 @@ export default function CourseCommercePanel({
       </section>
 
       {confirmAccess && (
+        <ModalPortal>
         <div
           className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/70 p-4"
           onMouseDown={(event) => {
@@ -995,7 +998,9 @@ export default function CourseCommercePanel({
             </button>
           </section>
         </div>
+        </ModalPortal>
       )}
     </div>
+    </ModalPortal>
   )
 }

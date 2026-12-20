@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ModalPortal } from './ModalPortal'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   ArrowRight,
@@ -195,6 +196,7 @@ function MonthYearPickerDialog({
   }, [onDismiss])
 
   return (
+    <ModalPortal>
     <div
       className="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 p-4 backdrop-blur-sm"
       onClick={onDismiss}
@@ -274,6 +276,7 @@ function MonthYearPickerDialog({
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }
 

@@ -1,4 +1,5 @@
 // Ported from MaxBirdN liveclass/LiveClassPage.kt + LivePlayer.kt +
+import { ModalPortal } from './ModalPortal'
 // poll/LivePollComponents.kt. Student join only; no profile/syllabus/settings
 // writes happen on load or join. Explicit student actions only: chat (when
 // server permission is supplied), hand raise and manual poll answers.
@@ -1693,8 +1694,9 @@ function ViewMessagesDialog({
     ],
   ]
   return (
+    <ModalPortal>
     <div className="fixed inset-0 z-[75] grid place-items-center bg-slate-950/80 p-3 backdrop-blur sm:p-6">
-      <div className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-[1.75rem] bg-[#0B1426] ring-1 ring-white/15">
+      <div className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-[1.75rem] bg-[#0B1426] ring-1 ring-white/15">
         <div className="flex items-start justify-between gap-4 p-6 pb-4">
           <div>
             <h4 className="font-display text-2xl font-extrabold">
@@ -1869,6 +1871,7 @@ function ViewMessagesDialog({
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }
 
@@ -1884,8 +1887,9 @@ function PreviousPollsDialog({
   onSelect: (pollId: string) => void
 }) {
   return (
+    <ModalPortal>
     <div className="fixed inset-0 z-[75] grid place-items-center bg-slate-950/80 p-3 backdrop-blur sm:p-6">
-      <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-[1.75rem] bg-[#0B1426] p-6 ring-1 ring-white/15">
+      <div className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-[1.75rem] bg-[#0B1426] p-6 ring-1 ring-white/15">
         <div className="flex items-center justify-between gap-4">
           <h4 className="font-display text-2xl font-extrabold">
             {tr(language, 'All Polls & Quizzes', 'সকল পোল ও কুইজ')}
@@ -1943,6 +1947,7 @@ function PreviousPollsDialog({
         )}
       </div>
     </div>
+    </ModalPortal>
   )
 }
 
@@ -2045,8 +2050,9 @@ function PollDialog({
     : 0
 
   return (
+    <ModalPortal>
     <div className="fixed inset-0 z-[76] grid place-items-center bg-slate-950/80 p-3 backdrop-blur sm:p-6">
-      <div className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-[1.75rem] bg-[#0B1426] p-6 ring-1 ring-white/15 sm:p-8">
+      <div className="max-h-[94dvh] w-full max-w-3xl overflow-y-auto rounded-[1.75rem] bg-[#0B1426] p-6 ring-1 ring-white/15 sm:p-8">
         <div className="flex items-start justify-between gap-4">
           <div>
             <span className="inline-flex items-center gap-2">
@@ -2288,5 +2294,6 @@ function PollDialog({
         )}
       </div>
     </div>
+    </ModalPortal>
   )
 }

@@ -1,4 +1,5 @@
 // Ported from MaxBirdN HeaderWallpaperSettingsScreen.kt + ThemeCodeStudioDialog:
+import { ModalPortal } from './ModalPortal'
 // live preview, Auto-Daily card, gallery photo + dark overlay, imported custom
 // codes (apply/copy/delete), Live Motion switch, category chips, 7 interactive
 // themes, and the Import/Create theme-code studio with sample codes.
@@ -587,6 +588,7 @@ function ThemeCodeStudioDialog({
   )
 
   return (
+    <ModalPortal>
     <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-4" role="dialog" aria-modal="true">
       <div className="surface w-full max-w-2xl rounded-[2rem] p-6 shadow-2xl sm:p-8">
         <div className="flex items-start justify-between gap-4">
@@ -730,5 +732,6 @@ function ThemeCodeStudioDialog({
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

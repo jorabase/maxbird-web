@@ -1,4 +1,5 @@
 // Student profile detail dialog, adapted from ReportCardScreen.kt
+import { ModalPortal } from './ModalPortal'
 // StudentProfileDetailDialog. Rendered ONLY behind the server-verified
 // can_view_profiles permission (checked by the caller and re-checked here).
 // Shows real server profile fields when GetProfile returns them, otherwise
@@ -171,6 +172,7 @@ export default function StudentProfileDialog({
   )
 
   return (
+    <ModalPortal>
     <div
       className="fixed inset-0 z-[100] grid place-items-center overflow-y-auto bg-slate-950/60 p-3 sm:p-4"
       onClick={onClose}
@@ -178,7 +180,7 @@ export default function StudentProfileDialog({
       aria-modal="true"
     >
       <div
-        className="surface max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-[2rem] p-5 shadow-2xl sm:p-7"
+        className="surface max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-[2rem] p-5 shadow-2xl sm:p-7"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
@@ -339,6 +341,7 @@ export default function StudentProfileDialog({
       </div>
 
       {showImage && avatar && (
+        <ModalPortal>
         <div
           className="fixed inset-0 z-[110] grid place-items-center bg-slate-950/90 p-4"
           onClick={(event) => {
@@ -349,7 +352,7 @@ export default function StudentProfileDialog({
           aria-modal="true"
         >
           <div className="max-h-full text-center" onClick={(event) => event.stopPropagation()}>
-            <img decoding="async" alt={name} className="mx-auto max-h-[78vh] max-w-full rounded-3xl object-contain" src={avatar} />
+            <img decoding="async" alt={name} className="mx-auto max-h-[78dvh] max-w-full rounded-3xl object-contain" src={avatar} />
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               <a
                 className="flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 font-extrabold text-white transition hover:bg-white/25"
@@ -380,7 +383,9 @@ export default function StudentProfileDialog({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
+    </ModalPortal>
   )
 }

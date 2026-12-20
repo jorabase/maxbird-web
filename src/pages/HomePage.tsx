@@ -37,6 +37,7 @@ import {
   resolveHomePhase,
 } from '../lib/courses'
 import { db } from '../lib/db'
+import { ModalPortal } from '../components/ModalPortal'
 import {
   isLessonExam,
   isLessonLiveClass,
@@ -930,6 +931,7 @@ export default function HomePage({
           precedence Free > Trial Ended > Enrolled > Free Trial > Program,
           radio always visible, Browse only in the empty state. */}
       {showCourseSwitcher && (
+        <ModalPortal>
         <div className="home5-sheet-backdrop" role="presentation" onClick={() => setShowCourseSwitcher(false)}>
           <div
             aria-label={tr(language, 'Switch Course', 'কোর্স সুইচ করো')}
@@ -979,7 +981,7 @@ export default function HomePage({
                 </button>
               </div>
             ) : (
-              <div className="mt-4 max-h-[60vh] space-y-2 overflow-y-auto pr-1">
+              <div className="mt-4 max-h-[60dvh] space-y-2 overflow-y-auto pr-1">
                 {activePrograms.map((program) => {
                   const selected = program.id === selectedProgram?.id
                   const badge = programBadge(program, language)
@@ -1028,12 +1030,14 @@ export default function HomePage({
             )}
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* HomeFeatureSubjectPickerSheet: exact mode strings/subject rows.
           Selection opens that subject in Courses, where the chapter-level
           Practice Quiz / Animated Lessons panels live on web. */}
       {featurePickerMode && (
+        <ModalPortal>
         <div className="home5-sheet-backdrop" role="presentation" onClick={() => setFeaturePickerMode(null)}>
           <div
             aria-label={featurePickerMode === 'practice_quiz' ? tr(language, 'Practice Quiz', 'প্র্যাকটিস কুইজ') : tr(language, 'Animated Lessons', 'অ্যানিমেটেড লেসনস')}
@@ -1056,7 +1060,7 @@ export default function HomePage({
                 </p>
               </div>
             </div>
-            <div className="mt-5 max-h-[55vh] space-y-2 overflow-y-auto pr-1">
+            <div className="mt-5 max-h-[55dvh] space-y-2 overflow-y-auto pr-1">
               {(prioritySubjectsQuery.isLoading && courseSubjects.length === 0) ? (
                 <p className="muted py-8 text-center text-sm font-bold">{tr(language, 'Loading subjects...', 'বিষয়সমূহ লোড হচ্ছে...')}</p>
               ) : courseSubjects.length === 0 ? (
@@ -1109,6 +1113,7 @@ export default function HomePage({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {showNoticePopup && noticePopups.length > 0 && (

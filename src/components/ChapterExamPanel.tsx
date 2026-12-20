@@ -1,4 +1,5 @@
 // Chapter exam ported stage-for-stage from MaxBirdN ChapterExamScreen.kt +
+import { ModalPortal } from './ModalPortal'
 // ChapterExamViewModel.kt: INTRO (bottom sheet) -> RULES -> QUESTIONS ->
 // SUBMITTING -> PERFORMANCE -> SOLUTIONS. Each stage replaces the previous
 // view like Android navigation; nothing stacks. Strings, timer (60s per
@@ -727,6 +728,7 @@ export default function ChapterExamPanel({
           )}
         </div>
         {showExitDialog && (
+          <ModalPortal>
           <div
             aria-labelledby="exam-exit-title"
             aria-modal="true"
@@ -773,6 +775,7 @@ export default function ChapterExamPanel({
               </div>
             </div>
           </div>
+          </ModalPortal>
         )}
       </section>
     )
@@ -1188,6 +1191,7 @@ export default function ChapterExamPanel({
         </div>
       )}
       {showGridDialog && (
+        <ModalPortal>
         <div
           aria-labelledby="exam-grid-title"
           aria-modal="true"
@@ -1232,6 +1236,7 @@ export default function ChapterExamPanel({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </section>
   )

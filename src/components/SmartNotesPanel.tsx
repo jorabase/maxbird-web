@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ModalPortal } from './ModalPortal'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -446,6 +447,7 @@ export default function SmartNotesPanel({
       )}
 
       {attachments.length > 0 && !showSlideViewer && (
+        <ModalPortal>
         <div
           aria-label={selectedTitle || tr(language, 'Documents', 'ডকুমেন্ট লিস্ট')}
           aria-modal="true"
@@ -512,6 +514,7 @@ export default function SmartNotesPanel({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
       {showSlideViewer && activeAttachment?.url && (
         <SlideViewerDialog

@@ -301,8 +301,8 @@ body { font-size:15px; line-height:22px; letter-spacing:.15px; }
 @keyframes auth-pulse{from{opacity:.45}to{opacity:1}}
 @keyframes auth-enter-down{from{opacity:0;transform:translateY(-40px)}to{opacity:1;transform:none}}
 @keyframes auth-enter-up{from{opacity:0;transform:translateY(60px)}to{opacity:1;transform:none}}
-.auth-enter-down{animation:auth-enter-down .7s cubic-bezier(.2,.7,.2,1) both}
-.auth-enter-up{animation:auth-enter-up .8s .15s cubic-bezier(.2,.7,.2,1) both}
+.auth-enter-down{animation:auth-enter-down .7s cubic-bezier(.2,.7,.2,1) backwards}
+.auth-enter-up{animation:auth-enter-up .8s .15s cubic-bezier(.2,.7,.2,1) backwards}
 @keyframes auth-float{from{transform:translateY(-6px)}to{transform:translateY(6px)}}
 .auth-logo-float{animation:auth-float 2.4s ease-in-out infinite alternate}
 .auth-spinner{width:22px;height:22px;border-radius:999px;border:2.5px solid rgb(255 255 255/.35);border-top-color:#fff;animation:auth-spin .7s linear infinite;display:inline-block}
@@ -332,7 +332,7 @@ body { font-size:15px; line-height:22px; letter-spacing:.15px; }
 
 /* DeviceAccessGate (Round 3B) — unique gateb-* names, appended at end. */
 @keyframes gateb-card-in { from { opacity: 0; transform: scale(.96) translateY(8px); } to { opacity: 1; transform: none; } }
-.gateb-card { animation: gateb-card-in .32s cubic-bezier(.2,.7,.2,1) both; }
+.gateb-card { animation: gateb-card-in .32s cubic-bezier(.2,.7,.2,1) backwards; }
 .gateb-lang-btn { font-weight: 800; min-width: 64px; }
 .gateb-device-chip { cursor: pointer; transition: transform .16s ease, border-color .16s ease; }
 .gateb-device-chip:hover { transform: translateY(-1px); border-color: rgb(52 211 153 / .55); }
@@ -354,7 +354,7 @@ body { font-size:15px; line-height:22px; letter-spacing:.15px; }
 
 /* Round 5A Home: HomeHeaderComponent + ContinueLearningCard +
    CourseProgressSection + HomeBottomFeaturesSection (home5-* only). */
-.home5{animation:home5-in .55s cubic-bezier(.2,.7,.2,1) both}
+.home5{animation:home5-in .55s cubic-bezier(.2,.7,.2,1) backwards}
 @keyframes home5-in{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
 .home5-header{isolation:isolate}
 .home5-greeting{background:linear-gradient(90deg,#7DD3FC,#38BDF8,#818CF8,#38BDF8);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:home5-hue 3.5s ease-in-out infinite alternate;text-shadow:none}

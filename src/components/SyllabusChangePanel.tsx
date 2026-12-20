@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ModalPortal } from './ModalPortal'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -509,6 +510,7 @@ export default function SyllabusChangePanel({
       </div>
 
       {showConfirm && (
+        <ModalPortal>
         <div
           className="fixed inset-0 z-50 grid place-items-end bg-slate-950/60 backdrop-blur-sm sm:place-items-center sm:p-4"
           onClick={() => setShowConfirm(false)}
@@ -570,6 +572,7 @@ export default function SyllabusChangePanel({
             </button>
           </div>
         </div>
+        </ModalPortal>
       )}
     </section>
   )

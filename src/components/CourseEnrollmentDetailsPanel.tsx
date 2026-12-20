@@ -1,4 +1,5 @@
 import { Suspense, lazy, useMemo, useState } from 'react'
+import { ModalPortal } from './ModalPortal'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -144,6 +145,7 @@ export default function CourseEnrollmentDetailsPanel({
   const snapshot = detailsQuery.data?.snapshot
 
   return (
+    <ModalPortal>
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--canvas)] text-[var(--text)]">
       <div className="mx-auto w-full min-w-0 max-w-3xl px-3 py-5 sm:px-6 sm:py-6">
         <div className="flex items-center gap-3">
@@ -251,6 +253,7 @@ export default function CourseEnrollmentDetailsPanel({
         </Suspense>
       )}
     </div>
+    </ModalPortal>
   )
 }
 

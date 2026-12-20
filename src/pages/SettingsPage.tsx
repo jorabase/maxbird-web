@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { ModalPortal } from '../components/ModalPortal'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
@@ -858,6 +859,7 @@ export default function SettingsPage({
 
         {/* School search dialog */}
         {showSchoolDialog && (
+          <ModalPortal>
           <div
             className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-4"
             onClick={() => setShowSchoolDialog(false)}
@@ -927,10 +929,12 @@ export default function SettingsPage({
               </div>
             </div>
           </div>
+          </ModalPortal>
         )}
 
         {/* Avatar sheet */}
         {showAvatarSheet && (
+          <ModalPortal>
           <div
             className="fixed inset-0 z-[60] grid place-items-end bg-black/50 sm:place-items-center sm:p-4"
             onClick={() => setShowAvatarSheet(false)}
@@ -996,10 +1000,12 @@ export default function SettingsPage({
               )}
             </div>
           </div>
+          </ModalPortal>
         )}
 
         {/* Discard changes dialog */}
         {showDiscardDialog && (
+          <ModalPortal>
           <div className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-4">
             <div className="surface w-full max-w-sm rounded-[1.5rem] p-6 shadow-2xl">
               <AlertTriangle className="text-amber-600" size={28} />
@@ -1034,6 +1040,7 @@ export default function SettingsPage({
               </div>
             </div>
           </div>
+          </ModalPortal>
         )}
       </section>
     )
@@ -1253,6 +1260,7 @@ export default function SettingsPage({
   )
 
   const logoutDialog = showLogoutDialog ? (
+    <ModalPortal>
     <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-4" role="dialog" aria-modal="true">
       <div className="surface w-full max-w-md rounded-[1.75rem] p-6 shadow-2xl">
         <h3 className="font-display text-lg font-extrabold">
@@ -1284,6 +1292,7 @@ export default function SettingsPage({
         </div>
       </div>
     </div>
+    </ModalPortal>
   ) : null
 
   // Sub-views replace the settings menu (Android screens), never stack below.
@@ -1698,6 +1707,7 @@ export default function SettingsPage({
       )}
 
       {showLanguageDialog && (
+        <ModalPortal>
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-4" role="dialog" aria-modal="true">
           <div className="surface w-full max-w-md rounded-[1.75rem] p-6 shadow-2xl">
             <div className="flex items-center gap-3">
@@ -1762,9 +1772,11 @@ export default function SettingsPage({
             </button>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {showThemeDialog && (
+        <ModalPortal>
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/60 p-4" role="dialog" aria-modal="true">
           <div className="surface w-full max-w-md rounded-[1.75rem] p-6 shadow-2xl">
             <div className="flex items-center gap-3">
@@ -1830,6 +1842,7 @@ export default function SettingsPage({
             </button>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {logoutDialog}

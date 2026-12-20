@@ -1,4 +1,5 @@
 // Round 2: ResponsiveDigitInputField.kt + SessionExpiredDialog.kt ports.
+import { ModalPortal } from './ModalPortal'
 // Round 3A: SetPinScreen.kt / ResetSuccessScreen.kt support (emerald digit
 // accent, labelled fields, success badge). QrSessionUtils.kt raw-token QR
 // import/export is intentionally NOT ported.
@@ -113,6 +114,7 @@ export function SessionExpiredDialog({
     buttonRef.current?.focus()
   }, [])
   return (
+    <ModalPortal>
     <div
       aria-describedby="session-expired-body"
       aria-labelledby="session-expired-title"
@@ -148,6 +150,7 @@ export function SessionExpiredDialog({
         </button>
       </div>
     </div>
+    </ModalPortal>
   )
 }
 

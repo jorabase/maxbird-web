@@ -1,4 +1,5 @@
 // Web port of MaxBirdN ui/components/SlideViewerDialog.kt +
+import { ModalPortal } from './ModalPortal'
 // ui/screens/PdfViewerScreen.kt (browser limits apply): full-screen
 // PDF/image viewer that replaces the underlying view, with bookmark
 // (note_<downloadId>), reading theme (DAY/SEPIA/NIGHT), view mode
@@ -954,6 +955,7 @@ export default function SlideViewerDialog({
     'grid h-10 w-10 shrink-0 place-items-center rounded-full text-white transition hover:bg-white/10 disabled:opacity-30'
 
   return (
+    <ModalPortal>
     <div
       className="fixed inset-0 z-[80] flex h-dvh flex-col overflow-hidden text-white"
       ref={containerRef}
@@ -1541,5 +1543,6 @@ export default function SlideViewerDialog({
         </div>
       )}
     </div>
+    </ModalPortal>
   )
 }

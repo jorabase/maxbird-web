@@ -1,4 +1,5 @@
 // Library list + HTML/PDF reader. Reader ports
+import { ModalPortal } from '../components/ModalPortal'
 // ui/screens/LibraryHtmlReaderScreen.kt + LibraryVoiceSettingsDialog.kt +
 // tts/OfflineBookTtsManager.kt: Original/Light/Sepia/Dark themes, 75-175%
 // text zoom, loadDataWithBaseURL-equivalent relative-asset base, scroll
@@ -1094,6 +1095,7 @@ function Reader({
       {/* Voice settings dialog (LibraryVoiceSettingsDialog, browser voices;
           Android offline/system voice-pack download is excluded on web). */}
       {showVoiceSettings && (
+        <ModalPortal>
         <div
           aria-modal="true"
           className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"
@@ -1101,7 +1103,7 @@ function Reader({
           role="dialog"
         >
           <div
-            className="surface max-h-[90vh] w-full max-w-md overflow-y-auto rounded-[24px] p-6 shadow-2xl"
+            className="surface max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-[24px] p-6 shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center gap-2.5">
@@ -1198,6 +1200,7 @@ function Reader({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {showSlideViewer && (

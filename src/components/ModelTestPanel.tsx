@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ModalPortal } from './ModalPortal'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft, ArrowRight, CheckCircle2, ChevronRight, Clock3, FileText,
@@ -649,8 +650,9 @@ export default function ModelTestPanel({
     </>
   )
   const pdfDialog = pdf && (
+    <ModalPortal>
     <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-3 backdrop-blur-sm">
-      <div className="surface flex max-h-[94vh] w-full max-w-5xl flex-col rounded-[1.75rem] p-4 shadow-2xl">
+      <div className="surface flex max-h-[94dvh] w-full max-w-5xl flex-col rounded-[1.75rem] p-4 shadow-2xl">
         <div className="mb-3 flex items-center justify-between gap-3">
           <h3 className="font-display min-w-0 flex-1 truncate text-lg font-extrabold">{pdf.title}</h3>
           <div className="flex shrink-0 gap-2">
@@ -661,6 +663,7 @@ export default function ModelTestPanel({
         <InlinePdfViewer className="min-h-[70vh] flex-1 rounded-2xl" title={pdf.title} url={pdf.url} />
       </div>
     </div>
+    </ModalPortal>
   )
 
   if (stage === 'dashboard' && dashboard) {
@@ -999,6 +1002,7 @@ export default function ModelTestPanel({
           )}
         </div>
         {exitDialog && (
+          <ModalPortal>
           <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4 backdrop-blur-sm" onClick={() => setExitDialog(false)}>
             <div className="surface w-full max-w-md rounded-[1.75rem] p-6 text-center shadow-2xl" onClick={(e) => e.stopPropagation()}>
               <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-amber-500/12 text-amber-500"><XCircle size={30} /></span>
@@ -1010,8 +1014,10 @@ export default function ModelTestPanel({
               </div>
             </div>
           </div>
+          </ModalPortal>
         )}
         {scorePopup && (
+          <ModalPortal>
           <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4 backdrop-blur-sm">
             <div className="surface w-full max-w-md rounded-[1.75rem] p-7 text-center shadow-2xl">
               <span className="mx-auto grid h-[72px] w-[72px] place-items-center rounded-full bg-gradient-to-br from-[#10B981] to-[#059669] text-white"><Trophy size={38} /></span>
@@ -1027,6 +1033,7 @@ export default function ModelTestPanel({
               </button>
             </div>
           </div>
+          </ModalPortal>
         )}
       </section>
     )
@@ -1059,6 +1066,7 @@ export default function ModelTestPanel({
         </div>
         <button className="primary-btn mt-6 !w-auto px-7" onClick={() => setPracticeFinishDialog(true)} type="button">{tr(language, 'Finish Test', 'টেস্ট শেষ করো')}</button>
         {practiceFinishDialog && (
+          <ModalPortal>
           <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4 backdrop-blur-sm">
             <div className="surface w-full max-w-md rounded-[1.75rem] p-7 text-center shadow-2xl">
               <CheckCircle2 className="mx-auto text-emerald-500" size={44} />
@@ -1069,6 +1077,7 @@ export default function ModelTestPanel({
               </button>
             </div>
           </div>
+          </ModalPortal>
         )}
       </section>
     )
@@ -1298,8 +1307,9 @@ export default function ModelTestPanel({
         {viewQuestionId && (() => {
           const question = cqSession.questions.find((item) => item.id === viewQuestionId)
           return question ? (
+            <ModalPortal>
             <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4 backdrop-blur-sm">
-              <div className="surface max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-[1.75rem] p-6 shadow-2xl">
+              <div className="surface max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-[1.75rem] p-6 shadow-2xl">
                 <div className="mb-4 flex items-center justify-between"><h3 className="font-display text-xl font-extrabold">{tr(language, 'Question Details', 'প্রশ্ন বিবরণী')}</h3>
                   <button aria-label="Close" className="ghost-btn !rounded-full !p-2.5" onClick={() => setViewQuestionId('')} type="button"><X size={18} /></button></div>
                 <RichContent text={question.stimulus} />
@@ -1307,15 +1317,19 @@ export default function ModelTestPanel({
                 <button className="primary-btn mt-5 !w-auto px-7" onClick={() => setViewQuestionId('')} type="button">{tr(language, 'OK', 'ঠিক আছে')}</button>
               </div>
             </div>
+            </ModalPortal>
           ) : null
         })()}
         {previewPage && (previewPage.previewUrl || previewPage.url) && (
+          <ModalPortal>
           <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/80 p-4" onClick={() => setPreviewPage(null)}>
             <button aria-label="Close" className="absolute right-4 top-4 grid h-11 w-11 place-items-center rounded-full bg-white/15 text-white" onClick={() => setPreviewPage(null)} type="button"><X size={22} /></button>
-            <img decoding="async" alt="" className="max-h-[92vh] max-w-full rounded-2xl bg-white object-contain" src={previewPage.previewUrl || previewPage.url} />
+            <img decoding="async" alt="" className="max-h-[92dvh] max-w-full rounded-2xl bg-white object-contain" src={previewPage.previewUrl || previewPage.url} />
           </div>
+          </ModalPortal>
         )}
         {finalDialog && (
+          <ModalPortal>
           <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4 backdrop-blur-sm">
             <div className="surface w-full max-w-md rounded-[1.75rem] p-6 shadow-2xl">
               <h3 className="font-display text-xl font-extrabold">{tr(language, 'Submit this test?', 'তুমি কি টেস্ট সাবমিট করতে চাও?')}</h3>
@@ -1326,6 +1340,7 @@ export default function ModelTestPanel({
               </div>
             </div>
           </div>
+          </ModalPortal>
         )}
       </section>
     )

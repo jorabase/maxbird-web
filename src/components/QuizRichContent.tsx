@@ -1,4 +1,5 @@
 // Port of MaxBirdN ui/components/QuizRichContent.kt: ordered text/image
+import { ModalPortal } from './ModalPortal'
 // segments from Markdown images, HTML <img> tags and bare image URLs,
 // white image cards with loading/error states and a fullscreen zoom
 // dialog. Android renders equation images as images and leaves plain
@@ -291,6 +292,7 @@ function QuizImageZoomDialog({
   const clampScale = (value: number) => Math.min(5, Math.max(0.7, value))
 
   return (
+    <ModalPortal>
     <div
       aria-modal="true"
       className="fixed inset-0 z-[90] bg-black/[0.92]"
@@ -387,6 +389,7 @@ function QuizImageZoomDialog({
         )}
       </div>
     </div>
+    </ModalPortal>
   )
 }
 
